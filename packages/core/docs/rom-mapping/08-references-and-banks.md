@@ -137,4 +137,4 @@ export const db: DbGameRomModule = { /* ... */ memberTypes: { MapPointer: { size
 
 `context` holds `part.location` (the start of the blocks.json part that holds the value, so a table's start), `members` (extraction: the members of the struct read before it, numbers or `{ target }`), `pinned` (`pinnedLayout`), `memoryMode`, and `address(location)`, the CPU address the rebuild writes for a 3-byte pointer.
 
-`!` is an error outside a struct member of a module type. Models: `src/map-pointer.ts` in `gaia-robotrek-baserom` (map-list pointers; a pinned build writes the game's count, others the plain address for a patched loader) and `src/sound-types.ts` in `gaia-brainlord-baserom` (big-endian offsets counted over upper halves, sizes of files, counts).
+`!` is an error outside a struct member of a module type. Models: `games/robotrek/types/` in gaia-games (map-list pointers; a pinned build writes the game's count, others the plain address for a patched loader) and `games/brainlord/types/` (big-endian offsets counted over upper halves, sizes of files, counts).

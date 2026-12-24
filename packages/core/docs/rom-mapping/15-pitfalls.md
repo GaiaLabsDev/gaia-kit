@@ -7,7 +7,7 @@ Every one of these happened, or follows directly from how core works.
 | Mistake | Result | Instead |
 |---|---|---|
 | Baseline judged by a stable SHA-1 only | Brain Lord's first baseline was mostly zeros, with all vectors 0 | Coverage, vectors and boot test, [04](04-workflow-and-gates.md#baseline-gate) |
-| Another game's `config.json` copied | Wrong vectors, 60 bogus sound files | Read the header with the script, [01](01-project-setup.md#5-configjson-from-the-header) |
+| Another game's `config.json` copied | Wrong vectors, 60 bogus sound files | Start with `npm run new`, [01](01-project-setup.md#3-create-the-folder) |
 | "No compression" after looking at graphics only | 12 packed world maps missed in RS1 | Check every class, [11](11-compression.md#check-every-class-of-data) |
 | Verifier relaxed to make a step pass | Errors with equal bytes go unseen | [13](13-core-changes-and-regression.md#verification-tools) |
 | Core and game changes at the same time | Nobody can say what changed the SHA-1 | Core first, committed by User |

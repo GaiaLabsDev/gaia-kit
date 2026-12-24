@@ -1,14 +1,14 @@
 # ROM mapping guide
 
-How to take a SNES ROM from nothing to a baserom repository: a database that `@gaialabs/core` uses to extract the ROM to readable assembly and files, and to rebuild it. Written for agents. It covers setup, the order of work, the database formats, and the mistakes earlier projects made.
+How to take a SNES ROM from nothing to a [game folder](17-game-folders.md): a map that `@gaialabs/core` uses to extract the ROM to readable assembly and files, and to rebuild it. Written for agents. It covers setup, the order of work, the database formats, and the mistakes earlier projects made.
 
 The guide was checked against the core source at version 1.0.14 (2026-12-22). Where it and the code disagree, the code is right: fix the guide.
 
 ## Rules that are not negotiable
 
 1. **User commits, agents do not.** No `commit`, `push`, `tag`, `merge`, `rebase`, `reset` or `revert`. `status`, `diff`, `log` and `add` are fine. End a phase with a suggested commit message.
-2. **Change notes, comments, names and block structure only with** `merge`, `names` and `blocks`, the commands of `@gaialabs/analysis`. If a command lacks a feature, stop and describe it to User: the tools live in the `gaia-analysis` repository. See [14](14-naming-notes-docs.md).
-3. **Node only, no Python.** Analysis scripts live in `scripts/analysis/` and do not write the database. Generators live in `scripts/import/` and write specs.
+2. **Change notes, comments, names and block structure only with** `merge`, `names` and `blocks`, the commands of `@gaialabs/analysis`. If a command lacks a feature, stop and describe it to User: the tools live in `packages/analysis` of gaia-kit. See [14](14-naming-notes-docs.md).
+3. **Node only, no Python.** Scripts for one game live in `local/<game>/scripts/` of gaia-games: analysis scripts do not write the map, generators write specs.
 4. **Do not compare the bytes or locations of the original ROM with the rebuilt ROM.** Compare rebuilds with rebuilds, and take rebuilt locations from `rebuilt/layout.json`. The one exception is the byte-exact test, `npm test`. See [04](04-workflow-and-gates.md#byte-exact-test).
 5. **Never loosen a check to make a step pass.** A failing check is a finding.
 6. **Do not change gaia-core without User's explicit yes.** Look for an existing feature first. See [13](13-core-changes-and-regression.md).
@@ -94,7 +94,7 @@ ExHiROM is only partly supported: the address conversion in core still has a TOD
 
 ## Related documents
 
-- `node_modules/@gaialabs/analysis/AGENTS.md` (repository `gaia-analysis`): commands, rules and spec formats of the mapping tools. For the tools it wins over this guide
+- `node_modules/@gaialabs/analysis/AGENTS.md` (`packages/analysis` in gaia-kit): commands, rules and spec formats of the mapping tools. For the tools it wins over this guide
 - [notes-and-comments.md](../notes-and-comments.md): background and details of `merge`, `names`, `blocks` and `audit`
 - [patch-development.md](../patch-development.md): writing patches on a finished baserom
 - gaia-knowledge, `curated/gaialabs/`: `assembler-syntax.md` (read it before any assembly work), `reference-model.md`, `code-bank-documentation.md`

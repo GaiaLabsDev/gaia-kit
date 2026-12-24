@@ -1,6 +1,6 @@
 # 17 Game folders
 
-A game folder holds a game as data. It needs no `src/index.ts`: `loadGameFolder` reads it. The `gaia-games` repository keeps one per game in `games/<id>/`; its README describes every file, and `schema/v1/` has the JSON schemas. **Format version 1 is a draft.** The older baserom repositories keep working as they are.
+A game folder holds a game as data. It needs no `src/index.ts`: `loadGameFolder` reads it. [gaia-games](https://github.com/GaiaLabsDev/gaia-games) keeps one per game in `games/<id>/`; its README describes every file, and `schema/v1/` has the JSON schemas. **Format version 1 is a draft.** The older baserom repositories keep working as they are.
 
 ```ts
 import { DbRootUtils, gameWorkspace, loadGameFolder, testByteExact } from '@gaialabs/core';
