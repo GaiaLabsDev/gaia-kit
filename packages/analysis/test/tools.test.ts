@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
 import { addressing, placementOf } from '../src/blocks/blocks-verify.ts';
@@ -192,8 +191,7 @@ describe('asm index and audit', () => {
 describe('command line', () => {
     const cli = (cwd: string, ...args: string[]) => spawnSync(process.execPath, [join(PKG, 'src', 'cli.ts'), ...args], { cwd, encoding: 'utf-8' });
     const configured = (fn: (p: TestProject) => void) => withProject(p => {
-        const url = (path: string) => JSON.stringify(pathToFileURL(join(PKG, path)).href);
-        writeText(p.root, 'gaia.config.mjs', `import * as core from ${url('node_modules/@gaialabs/core/dist/index.mjs')};\nexport default { core, defaultRegion: 'us', regions: { us: { db: 'db-us', load() { throw new Error('unused'); } } } };\n`);
+        writeText(p.root, 'gaia.config.mjs', `import * as core from ${JSON.stringify(import.meta.resolve('@gaialabs/core'))};\nexport default { core, defaultRegion: 'us', regions: { us: { db: 'db-us', load() { throw new Error('unused'); } } } };\n`);
         fn(p);
     });
 

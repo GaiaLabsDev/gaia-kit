@@ -16,7 +16,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Azarem/gaia-core.git"
+    "url": "git+https://github.com/GaiaLabsDev/gaia-kit.git",
+    "directory": "packages/core"
   },
   "publishConfig": {
     "access": "public"
@@ -30,13 +31,7 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "type-check": "tsc --noEmit",
-    "clean": "rm -rf dist",
-    "release": "npm run type-check && npm run build && npm publish"
-  },
-  "devDependencies": {
-    "@types/node": "^24.0.0",
-    "tsdown": "^0.23.0",
-    "typescript": "^6.0.3"
+    "test": "node --test \"test/unit/*.test.mjs\""
   },
   "exports": {
     ".": {
