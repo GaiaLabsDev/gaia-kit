@@ -2,13 +2,13 @@
 
 > Part of the [ROM mapping guide](rom-mapping/README.md). For a short overview of which tool to use when, see [14 Naming, notes, docs](rom-mapping/14-naming-notes-docs.md). Examples here use the `db-us/` folder of Illusion of Gaia; newer baseroms use `us/` or `jp/`.
 
-> **The tools are now a package.** `merge`, `names`, `audit` and `blocks` are commands of `@gaialabs/analysis` (repository `gaia-analysis`), set up with `gaia.config.ts` ([01 Project setup](rom-mapping/01-project-setup.md)). Its `AGENTS.md` is the reference for rules and spec formats and wins where this page differs. Some baseroms still run older copies in their own `src/`.
+> **The tools are now a package.** `merge`, `names`, `audit` and `blocks` are commands of `@gaialabs/analysis` (`packages/analysis` in gaia-kit). In gaia-games they need no setup ([01 Project setup](rom-mapping/01-project-setup.md)); other repositories use `gaia.config.ts`. Its `AGENTS.md` is the reference for rules and spec formats and wins where this page differs. Some baseroms still run older copies in their own `src/`.
 
 > **Process rule: only these scripts change notes and names, and agents never write their own.**
 > - Notes and comments: `npm run merge -- <spec.json>` ([Notes Merge](#implemented-notes-merge-npm-run-merge)).
 > - Names (`db-us/names/bankNN.json`): `npm run names -- <spec.json>` ([Names Merge](#implemented-names-merge-npm-run-names)).
 >
-> The `ingest` and `annotate` commands were **removed** (they read the extracted `.asm` back into `notes/`, so a stale or line-tracked extract silently overwrote or duplicated notes). Do not recreate them. If `merge` or `names` lacks a feature, describe the missing feature to User (the tools live in `gaia-analysis`); do not write a throwaway `.py`/`.mjs`/`.sh` script.
+> The `ingest` and `annotate` commands were **removed** (they read the extracted `.asm` back into `notes/`, so a stale or line-tracked extract silently overwrote or duplicated notes). Do not recreate them. If `merge` or `names` lacks a feature, describe the missing feature to User (the tools live in `packages/analysis` of gaia-kit); do not write a throwaway `.py`/`.mjs`/`.sh` script.
 
 The GaiaLabs engine provides a three-tier annotation system for documenting disassembled ROM code. Annotations are stored as JSON files in a `notes/` directory at the **baserom project root** and are **inserted into the extracted `.asm` files during extraction**. They are not embedded in the ROM itself — they are a documentation layer that lives alongside the database files (`blocks.json`, `overrides.json`, `names/bankNN.json`).
 

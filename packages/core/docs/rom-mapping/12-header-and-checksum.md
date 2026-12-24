@@ -10,7 +10,7 @@ Core writes the cartridge header itself, from `config.json`. Never map it as a p
 | `cpuMode` | `"Slow"` or `"Fast"`. With `memoryMode` it gives the map mode byte, and it decides the default bank mirror |
 | `chipset`, `ramSize`, `countryCode`, `developerId`, `gameVersion` | Header bytes, decimal |
 | `gameTitle` | Padded with spaces to 21 characters |
-| `makerCode`, `gameCode` | Extended header. **Written only when `developerId` is 51** (`$33`) |
+| `makerCode`, `gameCode` | Extended header. **Written only when `developerId` is 51** (`$33`). Otherwise core writes 16 zeros there, see [01](01-project-setup.md#3-create-the-folder) |
 | `nativeCop`, `nativeBrk`, `nativeAbort`, `nativeNmi`, `nativeIrq` | Native mode vectors |
 | `emulationCop`, `emulationAbort`, `emulationNmi`, `emulationReset`, `emulationBrk` | Emulation mode vectors |
 | `vectorFFE0`, `vectorFFE2`, `vectorFFEC`, `vectorFFF0`, `vectorFFF2`, `vectorFFF6` | Reserved words, default 0 |
@@ -35,7 +35,7 @@ The ROM size byte, the complement and the checksum are calculated. Do not set th
 A typo or a renamed label therefore gives a ROM that rebuilds, has a stable SHA-1, and does not boot. After every change near a vector, read the vectors of the **rebuilt** ROM:
 
 ```powershell
-node scripts/analysis/read-header.mjs rebuilt/my-game.smc
+node -e "const r=fs.readFileSync(process.argv[1]),b=(r.readUInt16LE(0x7fdc)^r.readUInt16LE(0x7fde))===0xffff?0x7f00:0xff00;for(let i=0xe0;i<256;i+=2)console.log('FF'+i.toString(16),r.readUInt16LE(b+i).toString(16))" local/mygame/rebuilt/us/mygame-us.sfc
 ```
 
 Use a label where the game has a handler, and an integer for unused vectors with a filler value. Brain Lord points most of them at an `RTI` at `$F700`.

@@ -52,6 +52,8 @@ Run `npm test` as well at the end of a phase, and after any change of types, str
 
 ## Byte-exact test
 
+> In gaia-games this is `npm test <game> <region>`, and the exceptions of a ROM are in `regions/<region>/byteExact.json`. The names of files and commands below are those of the older baserom repositories.
+
 **Every ROM has a test mode that rebuilds it byte for byte.** It exists for automated tests: it shows that the database describes the ROM completely and that a core change broke nothing. It is separate from the normal rebuild, which may place things freely and applies patches. Core has it as `testByteExact` (1.0.14 or later); `testPinned` in the `src/index.ts` of each repository calls it, and `npm test` runs that:
 
 ```ts

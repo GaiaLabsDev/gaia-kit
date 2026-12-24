@@ -25,7 +25,7 @@ Search `src/` and this guide. These exist already and were nearly built again:
 | Data with an offset table | A struct with [module member types](08-references-and-banks.md#module-member-types), or a block `base` |
 | A pointer in one operand | `labels.json` |
 
-Then ask whether `@gaialabs/analysis` or a script in the baserom can do it. Only what extraction or rebuild itself must do belongs in core.
+Then ask whether `@gaialabs/analysis` or a script in `local/<game>/` can do it. Only what extraction or rebuild itself must do belongs in core.
 
 ## Ask
 
@@ -40,40 +40,38 @@ Stop and ask User. Describe the problem with one example, the options, the small
 npm run build
 ```
 ```powershell
-node --test test/unit/*.test.mjs
+npm test
 ```
 
 - Document it here and in the page of the topic.
-- **Do not mix core and game changes.** Finish the core change, pass the regression, let User commit core, then use it in the game. Brain Lord and RS1 piled up uncommitted core work next to game work, and it became hard to say which change altered a SHA-1.
+- **Do not mix core and game changes.** They are in two repositories. Finish the core change, pass the regression, let User commit it in gaia-kit, then use it in the game. Brain Lord and RS1 piled up uncommitted core work next to game work, and it became hard to say which change altered a SHA-1.
 
 ## Regression
 
-Compare old core and new core on **every** baserom: Soul Blazer, Illusion of Gaia, Robotrek, Brain Lord, RS1, Terranigma, and the JP modules that rebuild.
+Compare old and new core on **every** region of gaia-games, with core linked there ([01](01-project-setup.md#1-folders)).
 
-**Never extract inside the tracked repositories for this.** Work in scratch copies:
+1. Before the change: `npm run compare <game> <region>` must say "no difference". If a region has no accepted extract, or an old one, ask User to run `accept` first.
+2. Make the change and build it.
+3. `npm test` in gaia-games: the byte-exact test of all regions.
+4. `npm run compare <game> <region>` for each: it shows what changed in the asm, the labels, the layout and the ROM of the normal build.
 
-1. Copy each baserom to a scratch folder without `node_modules`, `.git`, `extracted`, `rebuilt` and `artifacts`. Keep `.env.local`, and do not publish the copy.
-2. Provide two cores: the old one (`git worktree` or a copy of the last commit, built) and the new one. Link one of them as `node_modules/@gaialabs/core` in each copy.
-3. Run `extract:lt` and `rebuild` with both, and the [byte-exact test](04-workflow-and-gates.md#byte-exact-test) with the new one.
-4. Compare the extracted text (`git diff --no-index`), the SHA-1 and the rebuild messages.
-
-One baserom takes seconds, and the copies are independent, so run a few at a time.
+The games are independent, so run a few at a time, but never two commands on the same region.
 
 | Result | Action |
 |---|---|
-| Text and SHA-1 equal everywhere | Pass |
-| SHA-1 differs | List the differing bytes between the two **rebuilds** and explain every one. "Probably the checksum" is not an explanation |
-| Text differs, SHA-1 equal | Read the differences. Patches in the baseroms may depend on the old text |
+| Asm and ROM equal everywhere | Pass |
+| The ROM differs | List the differing bytes between the two **rebuilds** and explain every one. "Probably the checksum" is not an explanation |
+| The asm differs, the ROM is equal | Read the differences. Patches may depend on the old text |
 | The byte-exact test fails where it passed | The change is wrong, or not opt-in |
-| A baserom stops working | The change is not opt-in. Fix it |
+| A game stops working | The change is not opt-in. Fix it |
 
-Record a table in the plan: baserom, old SHA-1, new SHA-1, explanation. Boot-test every ROM whose SHA-1 changed.
+Record a table in the plan: region, old SHA-1, new SHA-1, explanation. Boot-test every ROM whose SHA-1 changed. User accepts the new extracts.
 
-A change also reaches users through the published version. User decides on version and release. Publish with `npm run build`, then `npm publish --access public --ignore-scripts`: the package has a script named `publish`, which npm would otherwise run again after publishing. Then set the new version in the `package.json` of the baseroms and of `gaia-analysis`.
+A change reaches users through the published version. User decides on version and release: `npm run release core` in gaia-kit, see its README. A game that needs the new feature then raises `minCore` in its `game.json`.
 
 ## Verification tools
 
-The checks in `gaia-analysis` (`src/blocks/blocks-verify.ts`, `src/notes/`) protect the work. They serve every baserom, so change them only with User's yes, and with a test in that repository. **When one fails, first assume that it is right.**
+The checks in `packages/analysis` (`src/blocks/blocks-verify.ts`, `src/notes/`) protect the work. They serve every game, so change them only with User's yes, and with a test. **When one fails, first assume that it is right.**
 
 If a check is really too strict for a new operation:
 

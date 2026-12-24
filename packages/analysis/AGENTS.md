@@ -1,6 +1,6 @@
 # Mapping and auditing a ROM with gaia-analysis
 
-This guide is for an AI agent (or a person) working in a `gaia-*-baserom` project. `gaia-analysis help <command>` prints one section of it.
+This guide is for an AI agent (or a person) mapping a game in `gaia-games` or in a baserom project of its own. `gaia-analysis help <command>` prints one section of it.
 
 A baserom project describes a ROM in a database folder (`us/`, `jp/`, ...). `@gaialabs/core` extracts the ROM to `.asm` text in `extracted/` and rebuilds the ROM from it. You map the game by improving the database and the notes, never by editing `extracted/`: the next extraction overwrites it.
 

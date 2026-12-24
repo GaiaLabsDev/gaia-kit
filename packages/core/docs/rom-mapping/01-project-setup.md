@@ -1,179 +1,95 @@
 # 01 Project setup
 
-## 1. Copy the newest well-formed baserom
+New games go into [gaia-games](https://github.com/GaiaLabsDev/gaia-games), one folder each, as data. Its README describes the folder and all commands; [17](17-game-folders.md) says how core loads it. The older `gaia-*-baserom` repositories are no longer the place to start from.
 
-Copy the frame, not the data. State on 2026-12-22:
+## 1. Folders
 
-| Repository | Mapping | Good source for |
-|---|---|---|
-| `gaia-terranigma-baserom` | HiROM | **Start here.** Uses `@gaialabs/analysis`: `gaia.config.ts`, a small `src/`, `AGENTS.md`, two regions |
-| `gaia-blazer-baserom` | LoROM | The [byte-exact test](04-workflow-and-gates.md#byte-exact-test), folder layout, notes |
-| `gaia-brainlord-baserom` | HiROM | `.cursor/rules`, `scripts/analysis/`, US and JP in one repository |
-| `gaia-rs1-baserom` | LoROM | `boot-shot.mjs`, `play-probe.mjs` |
+Clone both repositories next to each other, then build the kit and link it into gaia-games:
 
-The mapping tools (`audit`, `names`, `merge`, `blocks`) come from the package `@gaialabs/analysis`. **Do not copy tool files into a new repository.** Blazer, Brain Lord, Illusion of Gaia and RS1 still run older copies in their own `src/`; [02](02-migration.md#moving-to-gaialabsanalysis) says how to replace them.
-
-Scripts written for one game are collected in `gaia-analysis/games/<name>/scripts/`.
-
-```
-my-game-baserom/
-├── AGENTS.md              agent rules
-├── gaia.config.ts         settings of the mapping tools
-├── .env.local             ROM_PATH=... (ignored by git)
-├── us/ and/or jp/         the database, see the README
-├── notes/                 blockNotes/, partNotes/, comments/ (bankNN.json)
-├── baserom/               patches applied on rebuild
-├── src/                   index.ts, names.ts
-├── scripts/analysis/      read-only analysis (Node)
-├── scripts/import/        generators that write specs (Node)
-├── docs/                  code/, walkthrough/
-├── plans/                 action plan and specs
-├── extracted/ rebuilt/ artifacts/    generated, ignored by git
-├── package.json
-└── tsconfig.json
-```
-
-Files of `src/`: `index.ts` (loads the database; `extract`, `rebuild`, `test`) and `names.ts`, plus `names-jp.ts` for a second region. `version.ts` is generated. The extraction marker (`extractWithSweep`, `assertExtractComplete`, `readExtractState`) comes from core.
-
-`gaia.config.ts` tells the tools about the regions:
-
-```ts
-import * as core from '@gaialabs/core';
-import { defineProject } from '@gaialabs/analysis';
-
-export default defineProject({
-    core,
-    defaultRegion: 'us',
-    regions: {
-        us: {
-            db: 'us',
-            rom: { env: 'ROM_PATH', fallback: 'rebuilt/Game (USA).sfc' },
-            load: async () => (await import('./src/index.ts')).db,
-        },
-    },
-});
-```
-
-A region that is not the default uses `extracted-<region>`, `notes-<region>`, `baserom-<region>` and `src/names-<region>.ts`, unless its entry says otherwise.
-
-**Choose the region folder on purpose.** `us/` for a US ROM, `jp/` for a Japanese one. Set it as `db` in `gaia.config.ts`. Search the copied files for the old name, and also for the old game's title and ROM file name.
-
-**Do not carry over the other game's data.** Brain Lord began with Illusion of Gaia values in `config.json`: wrong vectors, wrong country, and a sound block that extracted 60 bogus `.sfx` files. Its `jp/groups.json` was 206 KB of the other game. Start these files as `{}` and fill them:
-
-`blocks` `files` `groups` `labels` `overrides` `rewrites` `types` `structs` `stringTypes` `copdef` `transforms` `mnemonics`
-
-`mnemonics.json` holds only the game's RAM names. The hardware registers come from core: `mnemonics: { ...snes.vectors, ...mnemonics }`. Direct page variables and the fields of object slots are named there too, at their WRAM addresses ([06](06-code.md#direct-page-names)).
-
-`fileTypes.json` needs at least these entries:
-
-```json
-{
-  "Assembly": { "extension": "asm", "type": "Assembly", "isBlock": true },
-  "Patch": { "extension": "patch.asm", "type": "Patch", "isPatch": true },
-  "Unknown": { "extension": "unk", "type": "Binary" }
-}
-```
-
-## 2. Node and gaia-core
-
-The scripts run TypeScript directly (`node src/index.ts`), so use a Node version that strips types without a flag. 24.21 is the version in use.
-
-Baseroms use the **built** core: its package entry points are in `dist/`. In the workspace, `node_modules/@gaialabs/core` is a link to `../gaia-core`:
-
-```powershell
-New-Item -ItemType Junction -Path node_modules\@gaialabs\core -Target ..\gaia-core
-```
-
-- `npm install` can replace the link with the published version. Check which one is active: `node -p "fs.realpathSync('node_modules/@gaialabs/core')"`.
-- A change in `gaia-core/src` has no effect until `npm run build` in gaia-core. That affects every linked baserom at once.
-- `package.json` names the published version for other users. Because of the link it may differ from what runs, so update it with every core release.
-- `@gaialabs/analysis` is a development dependency, `"file:../gaia-analysis"` in the workspace. It also runs from its `dist/`: build it after a change. Its peer dependency names the oldest core it works with.
-
-## 3. ROM paths
-
-`.env.local`:
-
-```
-ROM_PATH=C:/path/to/game.sfc
-ROM_PATH_JP=C:/path/to/game-jp.sfc
-```
-
-The scripts load it with `node --env-file-if-exists=.env.local`. Add `.env.local` to `.gitignore` before the first commit: it holds a path of one machine. Only Blazer and RS1 ignore it; in Brain Lord, Illusion of Gaia and Robotrek the file is tracked, so do not copy their `.gitignore` unchanged.
-
-Use a ROM without a 512-byte copier header: core has no handling for one, and every offset would be wrong.
-
-## 4. package.json scripts
-
-```json
-"extract": "node --env-file-if-exists=.env.local src/index.ts extract",
-"extract:lt": "node --env-file-if-exists=.env.local src/index.ts extract --linetracking",
-"rebuild": "node src/index.ts rebuild",
-"test": "node --env-file-if-exists=.env.local src/index.ts test",
-"merge": "gaia-analysis merge",
-"names": "gaia-analysis names",
-"audit": "gaia-analysis audit",
-"blocks": "gaia-analysis blocks"
-```
-
-`test` is the [byte-exact test](04-workflow-and-gates.md#byte-exact-test); every repository needs one. `gaia-analysis` reads `.env.local` itself. With a hand-made link there is no `gaia-analysis` command: use `node node_modules/@gaialabs/analysis/dist/cli.mjs`. For a second region add `extract-jp`, `extract-jp:lt` and `rebuild-jp`, and check that `rebuild-jp` really calls the JP rebuild: in two repositories it once called the US one, and Robotrek's still does.
-
-`rebuild` should print the SHA-1, size and checksum, and write `rebuilt/layout.json`. The Brain Lord `src/index.ts` does.
-
-## 5. config.json from the header
-
-Read the values from the ROM. Do not type them from memory or copy them. Save this as `scripts/analysis/read-header.mjs`; it was tested on Brain Lord, Romancing SaGa and Illusion of Gaia:
-
-```js
-import { readFileSync } from 'node:fs';
-const rom = readFileSync(process.argv[2] ?? process.env.ROM_PATH);
-if (rom.length % 0x8000 === 0x200) throw new Error('512-byte copier header: remove it first');
-const u8 = (a) => rom[a], u16 = (a) => rom[a] | (rom[a + 1] << 8);
-const base = [0x7F00, 0xFF00].find((b) => (u16(b + 0xDC) ^ u16(b + 0xDE)) === 0xFFFF && (u8(b + 0xD5) & 1) === (b >> 15));
-if (base === undefined) throw new Error('no LoROM or HiROM header found');
-const at = (n) => base + n, text = (a, n) => rom.toString('latin1', at(a), at(a) + n);
-const vector = (a) => '$' + u16(at(a)).toString(16).toUpperCase().padStart(4, '0');
-console.log(JSON.stringify({
-  memoryMode: base === 0x7F00 ? 'Lo' : 'Hi',
-  cpuMode: u8(at(0xD5)) & 0x10 ? 'Fast' : 'Slow',
-  chipset: u8(at(0xD6)), ramSize: u8(at(0xD8)), countryCode: u8(at(0xD9)),
-  developerId: u8(at(0xDA)), gameVersion: u8(at(0xDB)), gameTitle: text(0xC0, 21).trimEnd(),
-  ...(u8(at(0xDA)) === 0x33 ? { makerCode: text(0xB0, 2), gameCode: text(0xB2, 4).trimEnd() } : {}),
-}, null, 2));
-const names = { FFE0: 'vectorFFE0', FFE2: 'vectorFFE2', FFE4: 'nativeCop', FFE6: 'nativeBrk', FFE8: 'nativeAbort', FFEA: 'nativeNmi',
-  FFEC: 'vectorFFEC', FFEE: 'nativeIrq', FFF0: 'vectorFFF0', FFF2: 'vectorFFF2', FFF4: 'emulationCop', FFF6: 'vectorFFF6',
-  FFF8: 'emulationAbort', FFFA: 'emulationNmi', FFFC: 'emulationReset', FFFE: 'emulationBrk' };
-for (const [a, n] of Object.entries(names)) console.log(n.padEnd(15), vector(parseInt(a, 16) & 0xFF), u16(at(parseInt(a, 16) & 0xFF)));
+```text
+Work/
+├── gaia-kit/      core and the mapping tools
+└── gaia-games/
+    ├── games/<id>/    the map: only data, public
+    └── local/<id>/    extracts, builds, plans, scripts, walkthrough: only on your computer
 ```
 
 ```powershell
-node --env-file=.env.local scripts/analysis/read-header.mjs
+cd gaia-kit; npm install; npm run build
+```
+```powershell
+cd ../gaia-games; npm install; npm install --no-save --no-package-lock ../gaia-kit/packages/core ../gaia-kit/packages/analysis
 ```
 
-It finds the header through the checksum and its complement, so it stops on a ROM whose checksum is wrong. Then:
+- Core and the tools run from `dist/`. A change in `packages/*/src` has no effect until `npm run build`, and then it affects every game at once.
+- A plain `npm install` in gaia-games replaces the links with the published version. Which one is active: `node -p "fs.realpathSync('node_modules/@gaialabs/core')"`.
+- The scripts run TypeScript directly, so use a Node version that strips types without a flag. 24.21 is the version in use.
 
-1. Copy the fields into `config.json`.
-2. For each vector the game uses, choose a label name (`native_nmi_008488`) and make that label exist: a part or a name at that address. Write any other non-zero vector as the integer the script prints. **A vector whose label does not exist is written as 0 and the ROM does not boot.**
-3. Set `"pinnedLayout": true` while you map. Data keeps its place, and data that moves from blocks to files does not shift the rest.
-4. Set `compression` to `null` until you have found an algorithm.
-5. Leave out `bankMirror` for now. Set it after the first extraction with code: if nearly every reference has the same `.bXX` suffix, that is the value. See [08](08-references-and-banks.md#bank-mirrors).
-6. LoROM: set `defaultBank` if the game's usual data bank is not `$81`, which is the default (RS1 uses 0).
+## 2. ROM path
+
+`.env.local` in gaia-games, one line per ROM, named `<GAME>_<REGION>_ROM`:
+
+```
+MYGAME_US_ROM=C:/path/to/game.sfc
+```
+
+Git ignores the file. Use a ROM without a 512-byte copier header: every offset would be wrong.
+
+## 3. Create the folder
+
+```powershell
+npm run new mygame us
+```
+
+The ID is the folder name and part of the npm name. The region is `us`, `jp` or `eu`, by the ROM you have. The command reads the header of the ROM and writes:
+
+| File | Content |
+|---|---|
+| `game.json`, `package.json`, `README.md`, `NOTICE.md`, `LICENSE` | The frame, with the title from the ROM and its SHA-1. Put in the proper title |
+| `regions/us/config.json` | The header fields. All vectors that are not zero, **as numbers** |
+| `regions/us/blocks.json` | Every byte as `Binary`, one block per 32 KB page, without the header: core writes that itself |
+| `regions/us/fileTypes.json` | The three entries that every game needs |
+
+**Do not copy the map of another game to start from.** Brain Lord began with Illusion of Gaia values in `config.json`: wrong vectors, wrong country, and a sound block that extracted 60 bogus `.sfx` files.
+
+**The 16 bytes before the header** (`0x7FB0` in LoROM, `0xFFB0` in HiROM) belong to it only when `developerId` is 51. In other ROMs they can hold anything, often `FF`. Core writes zeros there and has no setting for it yet, so such a ROM cannot pass the byte-exact test: 16 bytes and the checksum differ. The command says so and marks the region as `unfinished`. The Japanese ROMs of Soul Blazer, Illusion of Gaia and Robotrek are of this kind.
+
+## 4. First baseline
+
+```powershell
+npm test mygame us
+```
+```powershell
+npm run rebuild mygame us
+```
+
+The test must pass at once and must keep passing after every step. Then pass the rest of the [baseline gate](04-workflow-and-gates.md#baseline-gate), with the boot test in Mesen, and ask User to commit.
+
+## 5. Settings to look at while mapping
 
 All fields are described in [12](12-header-and-checksum.md).
 
-## 6. First baseline
+- **Vectors.** Once a handler is mapped as code, replace the number in `config.json` with its label. **A vector whose label does not exist is written as 0, and the ROM does not boot.**
+- `pinnedLayout` is `true`: data keeps its place, and data that moves from blocks to files does not shift the rest.
+- `compression` stays `null` until you have found an algorithm.
+- `bankMirror`: set it after the first extraction with code. If nearly every reference has the same `.bXX` suffix, that is the value. See [08](08-references-and-banks.md#bank-mirrors).
+- `defaultBank` (LoROM): set it if the game's usual data bank is not `$81`, which is the default. RS1 uses 0.
+- `mnemonics.json` holds only the RAM names of the game. The hardware registers come from core. Direct page variables and the fields of object slots are named there too, at their WRAM addresses ([06](06-code.md#direct-page-names)).
 
-1. Cover **every byte** with `Binary` parts, one block per 32 KB page. No part may cross a page.
-2. Leave the header out of the parts: `0x7FB0`–`0x7FFF` in LoROM, `0xFFB0`–`0xFFFF` in HiROM. Core writes it.
-3. Extract, rebuild, and pass the [baseline gate](04-workflow-and-gates.md#baseline-gate). It has three parts: full coverage, a stable SHA-1, and a boot test in Mesen.
-4. Record the SHA-1 in the action plan, and ask User to commit.
+## A second region
+
+Add it to `regions` in `game.json`, with `"extends": "us"` and `"unfinished": true`, and give it `regions/<region>/config.json` and `blocks.json`. [17](17-game-folders.md#what-a-region-takes-from-the-one-it-extends) lists what it takes over. To get its config and first blocks, run `npm run new` under a temporary ID, move the two files, and delete that folder. Port the map from the finished region, see [04](04-workflow-and-gates.md).
+
+## Scripts for one game
+
+Analysis scripts and generators of specs go to `local/<id>/scripts/`, plans and specs to `local/<id>/plans/`. They are not published. Models to look at, where you have them: `local/rs1/from-gaia-analysis/` and `local/terranigma/from-gaia-analysis/` (`boot-shot.mjs`, `play-probe.mjs`, `coverage.mjs`).
 
 ## Setup checklist
 
-- [ ] No name, path or value of the source project left in `src/`, the database or `package.json`
-- [ ] `.env.local`, `extracted/`, `rebuilt/`, `artifacts/` ignored by git
 - [ ] The linked core is the one you expect, and it is built
-- [ ] `config.json` matches the header script
-- [ ] `npm test` exists and passes for every region
-- [ ] `extract:lt`, `rebuild`, `names -- --check` and `audit` run. `merge -- --check` works once some code is mapped, because it needs address tags
+- [ ] `config.json` holds no value of another game, and the title is the proper one in all four files
+- [ ] `npm test` passes, and `npm run check` too
+- [ ] `rebuild`, `audit` and `names -- --check` run. `merge -- --check` works once some code is mapped, because it needs address tags
 - [ ] Baseline gate passed
-- [ ] `docs/walkthrough/` started, see [05](05-research-and-walkthrough.md)
+- [ ] The game is in the table of the README of gaia-games
+- [ ] The walkthrough is started in `local/<id>/walkthrough/`, see [05](05-research-and-walkthrough.md)

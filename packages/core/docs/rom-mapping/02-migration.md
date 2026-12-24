@@ -1,5 +1,7 @@
 # 02 Migrating an old repository
 
+> All six GaiaLabs games are game folders in [gaia-games](https://github.com/GaiaLabsDev/gaia-games) now, and new ones start there ([01](01-project-setup.md)). This page is for a baserom repository of your own that uses an older core.
+
 For a baserom that last worked with an older core. Finish the migration before you map anything new. The worked example is `gaia-brainlord-baserom/plans/core-migration.md`, which followed the one in `gaia-blazer-baserom/plans/core-migration.md`.
 
 ## Procedure
@@ -41,7 +43,7 @@ For a repository that has its own copies of the tools. `gaia-terranigma-baserom`
 
 1. Record the SHA-1 and the output of `audit`, `merge -- --check` and `names -- --check`.
 2. Compare the tools in `src/` with the package. Stop and tell User if the repository has a feature that the package lacks (Illusion of Gaia has its own `flags` and `export`; those stay).
-3. Add the development dependency and `gaia.config.ts`, and change the four scripts, see [01](01-project-setup.md#4-packagejson-scripts). RS1's tolerant comparison is the setting `blocks.tolerantReferences`.
+3. Add the development dependency and `gaia.config.ts`, and let the scripts `audit`, `names`, `merge` and `blocks` call `gaia-analysis <command>`, see its README. RS1's tolerant comparison is the setting `blocks.tolerantReferences`.
 4. Import `extractWithSweep`, `assertExtractComplete` and `readExtractState` from `@gaialabs/core`.
 5. Run the four commands again. The results must be the same.
 6. Remove the old tool files and their cases in `src/index.ts`.
