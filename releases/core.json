@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "package": "core",
+  "version": "1.0.17",
+  "date": "2026-12-24",
+  "folder": "2d3eea557368c65c62f3065e7921aed19a9a2897",
+  "gamesCommit": "cc86f3ab8059b035e0328b86d9f55b3fb4f9542d",
+  "games": {
+    "blazer": {
+      "us": "pass",
+      "jp": "unfinished"
+    },
+    "brainlord": {
+      "us": "pass",
+      "jp": "pass"
+    },
+    "iog": {
+      "us": "pass",
+      "jp": "unfinished"
+    },
+    "robotrek": {
+      "us": "pass",
+      "jp": "unfinished"
+    },
+    "rs1": {
+      "jp": "pass"
+    },
+    "terranigma": {
+      "eu": "pass",
+      "jp": "pass"
+    }
+  }
+}
