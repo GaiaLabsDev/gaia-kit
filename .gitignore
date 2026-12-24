@@ -1,0 +1,23 @@
+node_modules/
+/packages/*/dist/
+package-lock.json
+*.tgz
+*.tsbuildinfo
+*.log
+.env
+.env.*
+.DS_Store
+.vscode/
+.idea/
+# Local work
+/plans/
+/truth/
+/working/
+/temp/
+/tmp/
+# Never: ROMs, saves and traces
+*.sfc
+*.smc
+*.srm
+*.mss
+*.cdl

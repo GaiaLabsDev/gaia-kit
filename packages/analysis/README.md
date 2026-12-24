@@ -70,16 +70,9 @@ See "Game folders" in [AGENTS.md](AGENTS.md).
 ## Repository
 
 - `src/`: the package. `npm run build`, `npm run type-check`, `npm test`.
-- `games/<name>/scripts/`: scripts written for one game, copied unchanged from its baserom on 2026-12-22. They still expect to be run inside that baserom, and some name local paths. They are not in the npm package.
-
-## Credits
-
-`games/rs1/` builds on data and code of [ViewtifulSlayer/rs1-baserom](https://github.com/ViewtifulSlayer/rs1-baserom), used under the MIT License; see [games/rs1/NOTICE.md](games/rs1/NOTICE.md).
 
 ## License
 
 Licensed under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`); see [LICENSE](LICENSE).
 
 Game data, and disassembly derived from the ROMs, belong to their respective rights holders and are not covered by this license.
-
-Parts imported from ViewtifulSlayer/rs1-baserom keep their MIT License notice; see [games/rs1/NOTICE.md](games/rs1/NOTICE.md).

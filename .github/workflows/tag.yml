@@ -1,0 +1,23 @@
+# Adds the Git tag and GitHub release of a version once it is on npm, which is after User approved it.
+name: Tag releases
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/release.mjs tag
+        env:
+          GH_TOKEN: ${{ github.token }}

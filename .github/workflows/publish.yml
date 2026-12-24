@@ -1,0 +1,26 @@
+# Merge into main: builds the packages with a new version and stages them on npm.
+# Nothing is public before User approves it on npmjs.com. There is no npm token: npm trusts this file by its name.
+name: Publish
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: publish
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm install --global npm@11.19.0
+      - run: npm install --no-package-lock --no-audit --no-fund
+      - run: npm run build
+      - run: npm test
+      - run: node scripts/release.mjs stage
