@@ -94,9 +94,10 @@ export function sweepStaleFiles(dir: string, startMs: number): SweepResult {
  * `running` when `run` throws, so a following rebuild refuses the partial tree.
  */
 export async function extractWithSweep(dir: string, mode: ExtractMode, run: () => Promise<void>): Promise<SweepResult> {
-    const start = Date.now();
-    const startedAt = new Date(start).toISOString();
+    const startedAt = new Date().toISOString();
     writeExtractState(dir, { status: 'running', mode, startedAt });
+    // The clock of the file system, not Date.now(): on Linux new files are stamped some milliseconds behind it
+    const start = statSync(join(dir, EXTRACT_STATE_FILE)).mtimeMs;
 
     await run();
 

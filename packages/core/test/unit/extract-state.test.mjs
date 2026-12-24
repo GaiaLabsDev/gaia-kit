@@ -37,6 +37,15 @@ test('a finished run sweeps files it did not write and marks the tree complete',
   assertExtractComplete(dir, 'npm run extract');
 }));
 
+test('files of this run stay when the file system clock is behind Date.now(), as on Linux', () => withTree(async (dir) => {
+  const { now } = Date;
+  Date.now = () => now() + 1000;
+  try {
+    const result = await extractWithSweep(dir, 'tagged', async () => writeFileSync(join(dir, 'system', 'new.asm'), 'new'));
+    assert.deepEqual(result, { removed: ['system/old.asm'], kept: 1 });
+  } finally { Date.now = now; }
+}));
+
 test('a run that throws keeps the old files and leaves the tree marked incomplete', () => withTree(async (dir) => {
   await assert.rejects(extractWithSweep(dir, 'plain', async () => { throw new Error('boom'); }), /boom/);
   assert.equal(existsSync(join(dir, 'system', 'old.asm')), true);
