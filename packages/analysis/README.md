@@ -1,6 +1,6 @@
 # @gaialabs/analysis
 
-Tools with which AI agents (and people) map and audit SNES ROMs in [GaiaLabs](https://github.com/sponsors/Azarem) baserom projects. An agent describes a change as a JSON spec; the tool checks the whole spec against the ROM's extraction and applies all of it or nothing.
+Tools with which AI agents (and people) map and audit SNES ROMs in [GaiaLabs](https://github.com/sponsors/GaiaLabsDev) baserom projects. An agent describes a change as a JSON spec; the tool checks the whole spec against the ROM's extraction and applies all of it or nothing.
 
 | Command | Purpose |
 |---|---|
