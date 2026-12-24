@@ -71,6 +71,10 @@ See "Game folders" in [AGENTS.md](AGENTS.md).
 
 - `src/`: the package. `npm run build`, `npm run type-check`, `npm test`.
 
+## Support
+
+GaiaLabs is free. If you would like to help it along: [GitHub Sponsors](https://github.com/sponsors/GaiaLabsDev), [Patreon](https://www.patreon.com/GaiaLabs) or [Ko-fi](https://ko-fi.com/gaialabs).
+
 ## License
 
 Licensed under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`); see [LICENSE](LICENSE).
