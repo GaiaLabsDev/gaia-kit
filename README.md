@@ -46,6 +46,10 @@ The report holds Git's ID of the package folder, so any later change to the pack
 
 **Once per package:** `npm trust github @gaialabs/core --file publish.yml --repo GaiaLabsDev/gaia-kit --allow-stage-publish`, and the same for `@gaialabs/analysis`. npm drops the connection if nothing is published within two days, so do it right before a release.
 
+## Support
+
+GaiaLabs is free. If you would like to help it along: [GitHub Sponsors](https://github.com/sponsors/GaiaLabsDev), [Patreon](https://www.patreon.com/GaiaLabs) or [Ko-fi](https://ko-fi.com/gaialabs).
+
 ## License
 
 GNU General Public License, version 3 or (at your option) any later version; see [LICENSE](LICENSE). Game data, and disassembly derived from the ROMs, belong to their rights holders and are not covered.

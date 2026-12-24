@@ -1,6 +1,6 @@
 # @gaialabs/analysis
 
-Tools with which AI agents (and people) map and audit SNES ROMs in [GaiaLabs](https://github.com/sponsors/Azarem) baserom projects. An agent describes a change as a JSON spec; the tool checks the whole spec against the ROM's extraction and applies all of it or nothing.
+Tools with which AI agents (and people) map and audit SNES ROMs in [GaiaLabs](https://github.com/sponsors/GaiaLabsDev) baserom projects. An agent describes a change as a JSON spec; the tool checks the whole spec against the ROM's extraction and applies all of it or nothing.
 
 | Command | Purpose |
 |---|---|
@@ -70,6 +70,10 @@ See "Game folders" in [AGENTS.md](AGENTS.md).
 ## Repository
 
 - `src/`: the package. `npm run build`, `npm run type-check`, `npm test`.
+
+## Support
+
+GaiaLabs is free. If you would like to help it along: [GitHub Sponsors](https://github.com/sponsors/GaiaLabsDev), [Patreon](https://www.patreon.com/GaiaLabs) or [Ko-fi](https://ko-fi.com/gaialabs).
 
 ## License
 
