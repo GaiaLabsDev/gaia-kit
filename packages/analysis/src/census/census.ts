@@ -16,7 +16,8 @@
  * taken: a Code part up to the next part), `pointerTargets` (routines the code points at but never ran: a Code part up to
  * the first RTS, RTL, RTI, JMP, JML, BRA or BRL, with 16-bit M and X), `keepLabels` (hex offsets of data the code refers to
  * whose `binary_X` label must stay: a Binary part starts there) and `keepRanges` ({ "X": "Y" }: data at X..Y inside a
- * Code part). Labels typed `Code` in types.json are taken as branch targets and leave types.json.
+ * Code part), and `redecide` (hex offsets of labels whose type in types.json goes, so that `--resolve` decides them again,
+ * after a census that typed them wrongly). Labels typed `Code` in types.json are taken as branch targets and leave types.json.
  */
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, appendFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -183,7 +184,10 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const mx = (i: number) => ({ ...((db.overrides as any)?.[i] ?? {}), ...(overrides[i] ?? {}), M: (f[i] & M8) ? 1 : 0, X: (f[i] & X8) ? 1 : 0 });
     const types = { ...((db.types ?? {}) as Record<string, string>) };
     const typeSet: Record<string, string | null> = {};
-    const targetSpec = options.targets ? JSON.parse(readFileSync(options.targets, 'utf-8')) as { branchTargets?: string[]; pointerTargets?: string[]; keepLabels?: string[]; keepRanges?: Record<string, string> } : {};
+    const targetSpec = options.targets ? JSON.parse(readFileSync(options.targets, 'utf-8')) as { branchTargets?: string[]; pointerTargets?: string[]; keepLabels?: string[]; keepRanges?: Record<string, string>; redecide?: string[] } : {};
+    // labels whose type an earlier census got wrong: their type goes, and --resolve decides them again
+    let redecided = 0;
+    for (const h of targetSpec.redecide ?? []) { const k = parseInt(h, 16); if (types[k] !== undefined) { typeSet[k] = null; redecided++; } }
     const extra = [...Object.entries(types).filter(([, v]) => v === 'Code').map(([k]) => +k), ...(targetSpec.branchTargets ?? []).map(h => parseInt(h, 16))];
     for (const k of extra) if (types[k] !== undefined) typeSet[k] = null;
 
@@ -273,12 +277,14 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const overrideSet = Object.fromEntries(Object.entries(overrides).filter(([k, v]) => JSON.stringify(current[k]) !== JSON.stringify(v)).sort((x, y) => +x[0] - +y[0]));
     if (Object.keys(overrideSet).length) ops.push({ op: 'overrides', set: overrideSet });
     if (Object.keys(typeSet).length) ops.push({ op: 'types', set: typeSet });
-    const summary = `${runs.length} runs, ${merged.length} after joining, ${typed} Code parts (${extra.length} branch targets, ${swept} pointer targets, ${kept} kept data labels), ${bytes} bytes; ${Object.keys(overrideSet).length} M/X entries (${entries} at jump targets, entries and returns)`;
+    const summary = `${redecided ? `${redecided} label type(s) to decide again; ` : ''}${runs.length} runs, ${merged.length} after joining, ${typed} Code parts (${extra.length} branch targets, ${swept} pointer targets, ${kept} kept data labels), ${bytes} bytes; ${Object.keys(overrideSet).length} M/X entries (${entries} at jump targets, entries and returns)`;
     return { ops, summary, skipped, flags: f, typeSet };
 }
 
 const LABEL = /^(\w+) \{/, OP = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/;
 const FLOWREF = /(?:loc|code)_([0-9A-F]{6})\b(?!\+)/g;
+/** Code pointers among the operands of a COP command (a script that goes on elsewhere) */
+const COPREF = /[&@](?:[a-z]+)_([0-9A-F]{6})\b(?!\+)/g;
 
 /**
  * `--resolve`: applies the census in memory and types as Binary the starts of never-executed labels that decode as
@@ -306,6 +312,8 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
             const found = new Map<number, string>();
             const labels: { label: string; first: number; last: number; file: string }[] = [];
             const edges: { src: number; dst: number }[] = [];
+            /** target offset -> never-executed labels whose COP operands point at it */
+            const copRefs = new Map<number, { first: number; label: string }[]>();
             for (const file of listAsmFiles(extracted)) {
                 let label: string | null = null, first: number | null = null, rec: typeof labels[number] | null = null;
                 for (const line of readFileSync(file, 'utf-8').split(/\r?\n/)) {
@@ -314,9 +322,14 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                     const o = OP.exec(line);
                     if (!o) continue;
                     const at = +o[3];
-                    if (first === null) { first = at; if (/^(loc|code)_/.test(label ?? '')) labels.push(rec = { label: label!, first, last: at, file }); }
+                    if (first === null) { first = at; if (/^[a-z]+_[0-9A-F]{6}$/.test(label ?? "")) labels.push(rec = { label: label!, first, last: at, file }); }
                     if (rec) rec.last = at;
                     if (/^(JSR|JSL|JMP|JML|BRL|BRA|B[A-Z]{2}|PER)$/.test(o[1])) for (const m of line.matchAll(FLOWREF)) edges.push({ src: at, dst: parseInt(m[1], 16) });
+                    if (o[1] === 'COP') for (const m of line.matchAll(COPREF)) {
+                        const dst = parseInt(m[1], 16);
+                        edges.push({ src: at, dst });
+                        if (label && first !== null && !(flags[first] & CODE) && !(flags[at] & CODE)) copRefs.set(dst, [...(copRefs.get(dst) ?? []), { first, label }]);
+                    }
                     const bad = (o[1] === 'COP' && /^\s*#/.test(o[2])) || ['WDM', 'STP', 'BRK'].includes(o[1]);
                     if (bad && !(flags[at] & CODE) && label && !(flags[first] & CODE) && !codeTyped.has(first) && !found.has(first)) found.set(first, `${o[1]}${o[2].trim() ? ' ' + o[2].trim() : ''} at ${hex(at)} in ${label}, never executed`);
                 }
@@ -349,9 +362,27 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
             const rel = /Invalid (?:relative )?operand '(?:\w+\.)?(?:loc|code|binary)_([0-9A-F]{6})'/.exec(message);
             if (rel) {
                 const at = parseInt(rel[1], 16);
+                // a COP operand of never-executed code that points at a label nobody defines: that code is data
+                const fromCop = /\(COP /.test(message) ? (copRefs.get(at) ?? []).filter(r => types[r.first] !== 'Code') : [];
+                if (fromCop.length) {
+                    for (const r of fromCop) { added[r.first] = 'Binary'; decisions.push(`| ${hex(r.first)} | Binary | test: a COP operand in ${r.label} points at ${rel[1]}, which has no label; never executed |`); }
+                    console.log(`pass ${pass}: ${fromCop.length} label(s) with a COP operand to ${rel[1]} typed Binary`);
+                    continue;
+                }
                 if (codeTyped.has(at)) { decisions.push(`| ${rel[1]} | | a branch lands here, typed Code and still without a label: settle by hand |`); return { added, decisions, passed: false, message }; }
                 added[at] = 'Code'; decisions.push(`| ${rel[1]} | Code | a branch lands here |`);
                 console.log(`pass ${pass}: branch target ${rel[1]} typed Code`);
+                continue;
+            }
+            // a block that grew: code decoded past the end of its part (a COP list read into the next one); the
+            // never-executed label that holds the last instruction of the block is typed Binary
+            const room = /No bank has room for (\w+) \((\d+) bytes\)/.exec(message);
+            if (room) {
+                const own = labels.filter(r => r.file.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`) && !(flags[r.first] & CODE) && types[r.first] !== 'Code');
+                const last = own.sort((x, y) => y.last - x.last)[0];
+                if (!last) return { added, decisions, passed: false, message: `${message} (no never-executed label in it: settle by hand)` };
+                added[last.first] = 'Binary'; decisions.push(`| ${hex(last.first)} | Binary | test: ${room[1]} grew to ${room[2]} bytes; ${last.label} holds its last instruction, never executed |`);
+                console.log(`pass ${pass}: ${room[1]} grew; ${last.label} typed Binary`);
                 continue;
             }
             const m = /Error processing (\S+) at line (\d+): (.*)/.exec(message);

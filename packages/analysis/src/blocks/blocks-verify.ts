@@ -30,7 +30,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DbGameRomModule } from '@gaialabs/core';
-import { canonicalUnitText, listAssetNames, loadAsmTree } from '../lib/asm-index.ts';
+import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import type { MemoryMode, Project } from '../project.ts';
 
@@ -217,7 +217,19 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         // `code_008AD0`): the same address, so the same label
         const GEN = /^(?:loc|code|sub)_([0-9A-F]{6})$/;
         const renamedGen = (l: string, tree: AsmTree) => { const m = GEN.exec(l); return !!m && labelsMayAppear && ['loc', 'code', 'sub'].some(k => tree.labels.has(`${k}_${m[1]}`)); };
-        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree));
+        // a generated label inside a part that is now typed (a string, a table) that nothing refers to: the extractor made it
+        // up while the part was raw data, and the new type has no line there (the byte-exact test checks the bytes)
+        const retypedRanges: [number, number][] = [];
+        for (const g of Object.values(after.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (retyped.has(n)) retypedRanges.push([q.start, q.end]);
+        const referenced = new Set(b.tree.refs.map(r => r.to));
+        const unreferencedInRetyped = (l: string) => {
+            if (!retypedRanges.length || !AUTO_LABEL.test(l) || referenced.has(l)) return false;
+            const o = parseInt(l.slice(-6), 16);
+            return retypedRanges.some(([s, e]) => o >= s && o < e);
+        };
+        const dropped = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && unreferencedInRetyped(l));
+        if (dropped.length) report.info.push(`labels: ${dropped.length} unreferenced generated label(s) inside retyped parts gone: ${sample(dropped)}`);
+        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree) && !dropped.includes(l));
         if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...toFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
         const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l));
         const splitSources = new Set([...binarySplits.values(), ...retyped]);
@@ -325,12 +337,13 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         const regrouped = [...pa].some(([n, v]) => pb.has(n) && pb.get(n) !== v) || pa.size !== pb.size;
         if (project.tolerantReferences && regrouped && !exactAfter) report.errors.push('blocks.tolerantReferences compares references by address, so this regroup must keep the byte-exact test passing');
         if (binarySplits.size || (project.tolerantReferences && regrouped)) {
-            const raw = (s: string) => s.replace(/\$&([A-Za-z_][A-Za-z0-9_]*)(?:\+([0-9A-F]+))?/g, (m, n, off) => {
+            // 3-byte references too: `$@binary_12C75E+35` before a cut and `$@word_pointers` after it name the same byte
+            const raw = (s: string) => s.replace(/\$([&@])([A-Za-z_][A-Za-z0-9_]*)(?:\+([0-9A-F]+))?/g, (m, kind, n, off) => {
                 // a part start, or a generated label whose name ends in its file offset (`loc_000194`)
                 const at = partStart.get(n) ?? (/_([0-9A-F]{6})$/.test(n) ? parseInt(n.slice(-6), 16) : undefined);
                 if (at === undefined) return m;
                 const o = at + (off ? parseInt(off, 16) : 0);
-                return `$${nearAddress(o)}`;
+                return kind === '@' ? `$@${longAddress(o)}` : `$${nearAddress(o)}`;
             });
             // the RAM/register names (<db>/mnemonics.json) that a block defines depend on what else is in the block: write
             // `$party_record0_name_lo` back as `$0000`
