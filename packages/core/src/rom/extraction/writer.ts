@@ -624,8 +624,10 @@ export class BlockWriter {
         if (str[six] === '[' || str[six] === '{') {
           const eix = str.indexOf(str[six] === '[' ? ']' : '}', six);
           const parts = str.substring(six + 1, eix).split(/[,: ]/);
-          const use = parts[0] === '--' ? undefined : stringObj.type.resolveCommand(parts);
-          if(parts[0] === '--') {
+          const use = parts[0] === '--' || parts[0] === '>' ? undefined : stringObj.type.resolveCommand(parts);
+          if(parts[0] === '>') {
+            mix--; // the open end [>] has no byte
+          } else if(parts[0] === '--') {
             // a layer switch, [--] or [--:n], is its one 'on' byte
           } else if(use) {
             mix += use.command.operandSize((ix) => parseInt(use.operands[ix], 16)) ?? use.operands.length;

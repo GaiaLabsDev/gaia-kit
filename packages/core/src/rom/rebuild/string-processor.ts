@@ -133,6 +133,7 @@ export class StringProcessor {
     //const charMap = stringType.characterMap;
     //const shift = this.getShiftUp(stringType.shiftType);
     let lastCmd: DbStringCommand | null = null;
+    let openEnd = false;
 
     // A raw string (type marked `!`, such as a dictionary's own entries on ROM) is written as it is; any other
     // string has every dictionary entry it contains replaced by the entry's command.
@@ -150,6 +151,13 @@ export class StringProcessor {
           .filter(p => p.length > 0);
 
         x = endIx;
+
+        // [>]: the string runs on into the next one, so no terminator is written; only as its last token
+        if (parts.length === 1 && parts[0] === '>') {
+          if (endIx !== str.length - 1) throw new Error(`String open end [>] must be the last token: ${str}`);
+          openEnd = true;
+          continue;
+        }
 
         // A layer switch the reader kept ([--:n]): one the writer would not make before the next character
         if (parts[0] === '--') {
@@ -222,7 +230,7 @@ export class StringProcessor {
     if(this.fixedStr) {
       let count = this.fixedStr - this.totalSize;
       while(count--) this.memBuffer.push(stringType.terminator ?? 0);
-    } else if (stringType.terminator !== undefined && (lastCmd === null || !lastCmd.halt)) {
+    } else if (!openEnd && stringType.terminator !== undefined && (lastCmd === null || !lastCmd.halt)) {
       this.memBuffer.push(stringType.terminator);
     }
 

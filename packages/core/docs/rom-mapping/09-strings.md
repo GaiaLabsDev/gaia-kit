@@ -112,6 +112,17 @@ On rebuild every entry found in a text is replaced by its code. Two things must 
 
 **Kanji** that take a prefix byte and an index are a dictionary with `command`, not a new feature (RS1: command 63, name `K`; Robotrek JP: three, commands 128–130). If a string stores a kanji in a form the dictionary would not choose, make it raw. There is no prefix-byte option in layers.
 
+## Open end
+
+A string that the game reads on into the next one, with no end byte and no `halt` command between them, ends in `[>]` in the `.asm`. The extractor writes it when a string stops at the next referenced string or at the end of the part without its end byte, and the rebuild then writes no end byte. Both strings keep their labels and references. Example (Soul Blader JP, a line the game runs on into the next one because its jump is missing):
+
+```
+asciistring_024F30 |[10] あらっ˳ あなた[N] やくそうを もっているじゃないの˳[FIN][>]|
+asciistring_024F4E |[10] あーあ˳[N] また はずれちゃったな···˳[JMP:&asciistring_0271AF]|
+```
+
+`[>]` is only the last token of a string, and only in a type with a `terminator`. If the second string is not referenced on its own, it is one string with a `[::]` marker instead.
+
 ## Fixed size
 
 `NameString(A)` is a field of `$A` bytes, padded with the end byte, or 0 without one. The number is **hex in a type name** and **decimal in the `.asm`** (`` `Albert`(10) ``). A table of names is one part of this type.

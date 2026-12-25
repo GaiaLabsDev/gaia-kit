@@ -19,6 +19,8 @@ import { indexOfAny } from '../../utils';
  * Converted from GaiaLib/Rom/Extraction/StringReader.cs
  */
 export class StringReader {
+  /** Ends a string that has no terminator and runs on into the next one (06-code.md, Strings). */
+  static readonly OPEN_END = '[>]';
   public static readonly STRING_REFERENCE_CHARACTERS = ['~', '^'];
 
   /** `type:byte` of the null map slots that a text used, warned once each (the text keeps them as `[XX]` values). */
@@ -141,10 +143,13 @@ export class StringReader {
     const terminator = stringType.terminator;
     const modifiers = stringType.modifiers;
     let currentLayer = stringType.layers[0];
+    // false while the string has not ended by itself: it stopped at the next referenced string or the part's end
+    let ended = false;
 
     do {
       const c = this._romDataReader.readByte();
       if (c === terminator) {
+        ended = true;
         if (stringType.greedyTerminator) {
           while (this._romDataReader.peekByte() === terminator && this._blockReader.partCanContinue()) {
             this._romDataReader.position++;
@@ -164,6 +169,7 @@ export class StringReader {
       } else if ((cmd = commands[c]) && !this.operandsCrossEntry(cmd)) {
         this.resolveCommand(cmd, builder);
         if (cmd.halt) {
+          ended = true;
           break;
         }
       } else if (cmd) {
@@ -225,6 +231,8 @@ export class StringReader {
     } while (this._blockReader.partCanContinue());
 
     if(fixedSize && this._romDataReader.position < strLoc + fixedSize) this._romDataReader.position = strLoc + fixedSize;
+    // runs on into the bytes after it (the next string) without a terminator: [>] tells the rebuild to write none
+    if (!ended && !fixedSize && terminator !== undefined) builder.push(StringReader.OPEN_END);
 
     return {
       string: builder.join(''),
