@@ -82,6 +82,18 @@ Records whose address is not fixed (a heap, a C stack frame) are read through a 
 - **Output**: an indexed absolute operand (`$0004, X`) reads the field that starts at that offset, or the one before it up to the next field (`posX+1`): `STA $R_formationCell_posX, X`, with a define `!R_formationCell_posX 0004` at the top of the file. The bytes stay the same. An offset past the start of the last field keeps its number.
 - Edit records.json with `json` (`{ "file": "records", "path": ["formationCell"], "set": { "fields": { ... }, "pointers": [ ... ] } }`); a pointer must be a name of mnemonics.json.
 
+### Through a direct page long pointer
+
+Code that reaches a record through `[dp]` or `[dp], Y` names its fields by number: `LDA #$71`, `STA $1C`, `LDA [$1C]` reads field `$71`; `LDY #$0074`, `LDA [$1C], Y` reads field `$74`. Name the pointer and the routines that set it to the start of a record (low byte 0) in `longPointers`. It needs direct page names (`directPage`).
+
+```json
+{ "battleUnit": { "fields": { "place": 112, "action": 113 }, "longPointers": { "temp121C": ["BattleUnitPointer"] } } }
+```
+
+- After a call of a listed routine (`JSR`, `JSL`), the pointer is at the start of the record. `LDA #imm` stored to its low byte (`STA $1C`) prints as `LDA #$RB_battleUnit_action` (one byte, two-digit define); `LDY #imm` before a `[dp], Y` read prints as `LDY #$R_battleUnit_target` while the low byte is 0. The bytes stay the same.
+- A write to the pointer's other two bytes, a call of any other routine, and the end of the flow forget it; a store to the low byte that is not an immediate makes its place unknown (`[dp], Y` is no longer named), `INC` and `DEC` move it by one.
+- The pointer name is the RAM name of its low byte; each routine must be a name of the ROM (names.json).
+
 ### Parts, names or types?
 
 | You want to | Use |

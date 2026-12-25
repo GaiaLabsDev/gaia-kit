@@ -363,6 +363,10 @@ export class DbRootUtils {
         if (!Number.isInteger(offset) || offset < 0 || offset > 0xFFFF) throw new Error(`records.json: field '${name}.${field}' must be a byte offset from 0 to 65535`);
       }
       for (const pointer of record.pointers ?? []) if (!names.has(pointer)) throw new Error(`records.json: pointer '${pointer}' of '${name}' is not a name of mnemonics.json`);
+      for (const [pointer, setters] of Object.entries(record.longPointers ?? {})) {
+        if (!names.has(pointer)) throw new Error(`records.json: long pointer '${pointer}' of '${name}' is not a name of mnemonics.json`);
+        if (!Array.isArray(setters) || setters.length === 0 || setters.some(s => typeof s !== 'string' || !ident.test(s))) throw new Error(`records.json: long pointer '${pointer}' of '${name}' must list the routines that set it`);
+      }
     }
     return records;
   }

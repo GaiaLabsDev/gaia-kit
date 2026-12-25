@@ -21,6 +21,7 @@ import {
   FieldAddress,
   Word,
   Byte,
+  TypedNumber,
 } from '../../types';
 import type { StringWrapper } from '../../types';
 
@@ -91,6 +92,12 @@ export class BlockReader {
   private _recordPending = new Map<number, RecordRegs>();
   /** The instruction before ended the flow: only branches reach the next one */
   private _recordFlowEnds = false;
+  /** records.json `longPointers`: setter routine location -> pointer and record (built on first use) */
+  private _longSetters?: Map<number, { address: number; record: string }>;
+  /** The operand of the instruction before when it was `LDA #imm` (a store to a long pointer's low byte names it) */
+  private _lastImmA?: { operands: unknown[]; value: number };
+  /** The operand of the last `LDY #imm`, while Y holds it (a `[dp], Y` read of a record names it) */
+  private _immY?: { operands: unknown[]; value: number };
   /** overrides.json `recordX` / `recordY`: file offset -> the record the register points at there */
   public _recordOverrides = new Map<number, RecordRegs>();
   /** RAM address (as mnemonics.json keys it) -> the record whose address it holds (records.json `pointers`) */
@@ -955,6 +962,7 @@ export class BlockReader {
     else if (pending) this._records = RecordTracking.merge(this._records, pending);
     const forced = this._recordOverrides.get(position);
     if (forced) this._records = { ...this._records, ...forced };
+    if (pending || this._recordFlowEnds) { this._lastImmA = undefined; this._immY = undefined; }
   }
 
   /** The record that X (or Y) points at before the instruction being read, if known */
@@ -970,14 +978,39 @@ export class BlockReader {
   public trackRecords(mnem: string, mode: string, operands: unknown[]): void {
     if (!this._root.records || Object.keys(this._root.records).length === 0) return;
     if (this._recordPointers.size === 0) this._recordPointers = RecordTracking.pointers(this._root);
+    this._longSetters ??= RecordTracking.setters(this._root);
     const target = operands[0] instanceof LocationWrapper ? operands[0].location : undefined;
     const next = RecordTracking.step(this._records, mnem, mode, operands[0], this._recordPointers);
+    if (this._longSetters.size) {
+      // a direct page long pointer at a record (rs1-R8): name the immediates that are field offsets
+      const at = RecordTracking.readL(this._records);
+      const { at: after, named } = RecordTracking.stepLong(at, mnem, operands[0], target, this._longSetters, this._lastImmA?.value);
+      if (named !== undefined && at) this.nameRecordImmediate(this._lastImmA!.operands, at.record, named);
+      if (at && at.low === 0 && mode === 'DirectPageIndirectLongIndexedY' && this._immY && operands[0] instanceof DirectByte && operands[0].address === at.address)
+        this.nameRecordImmediate(this._immY.operands, at.record, this._immY.value);
+      next.L = RecordTracking.writeL(after);
+      const imm = mode === 'Immediate' && operands[0] instanceof TypedNumber ? operands[0].value : undefined;
+      this._lastImmA = mnem === 'LDA' && imm !== undefined ? { operands, value: imm } : undefined;
+      if (mnem === 'LDY' && imm !== undefined) this._immY = { operands, value: imm };
+      else if (['LDY', 'INY', 'DEY', 'PLY', 'TAY', 'TXY', 'JSR', 'JSL'].includes(mnem)) this._immY = undefined;
+    }
     if (RecordTracking.BRANCHES.has(mnem) && target !== undefined && target > this._romDataReader.position - 1) {
       const pending = this._recordPending.get(target);
       this._recordPending.set(target, pending ? RecordTracking.merge(pending, this._records) : { ...this._records });
     }
     this._records = next;
     if (RecordTracking.ENDS.has(mnem)) this._recordFlowEnds = true;
+  }
+
+  /** An immediate that is the offset of a field: it becomes `#$R_<record>_<field>`, with the same bytes */
+  private nameRecordImmediate(operands: unknown[], record: string, offset: number): void {
+    const imm = operands[0];
+    if (!(imm instanceof TypedNumber)) return;
+    const at = RecordTracking.fieldAt(this._root.records[record].fields, offset);
+    if (at === undefined) return;
+    const field = new FieldAddress(0, offset, this._root.config.memoryMode, true);
+    field.record = { name: record, field: at.field, extra: at.extra, size: imm.size === 1 ? 1 : 2 };
+    operands[0] = field;
   }
 
   /** Starts a part: nothing is known of the records */
@@ -1001,10 +1034,14 @@ export class BlockReader {
    */
   private resolveField(obj: FieldAddress): void {
     if (obj.record !== undefined) {
-      // R_<record>_<field>: the offset of the field, defined in the chunk; an operand past the field's start adds to it
-      const { name, field, extra } = obj.record;
-      const key = `R_${name}_${field}`;
-      this._currentChunk!.mnemonics[key] = (this._root.records[name].fields[field] & 0xFFFF).toString(16).toUpperCase().padStart(4, '0');
+      // R_<record>_<field>: the offset of the field, defined in the chunk; an operand past the field's start adds to it.
+      // A one-byte immediate (rs1-R8) is RB_<record>_<field>, with a two-digit define, as D_ is to F_.
+      const { name, field, extra, size = 2 } = obj.record;
+      const key = `${size === 1 ? 'RB' : 'R'}_${name}_${field}`;
+      const value = (this._root.records[name].fields[field] & 0xFFFF).toString(16).toUpperCase().padStart(size * 2, '0');
+      const had = this._currentChunk!.mnemonics[key];
+      if (had !== undefined && had.length !== value.length) return;
+      this._currentChunk!.mnemonics[key] = value;
       obj.label = extra ? `${key}+${extra.toString(16).toUpperCase()}` : key;
       return;
     }
