@@ -46,6 +46,7 @@ New project: 01, 03, 04, 05, then the topic pages as you reach them. Old reposit
 | [15 Pitfalls](15-pitfalls.md) | Before you start, and when something looks odd |
 | [16 Quintet reference](16-quintet-reference.md) | The game is Soul Blazer, Illusion of Gaia or Robotrek |
 | [17 Game folders](17-game-folders.md) | The game is a folder with `game.json` in `gaia-games`, not a repository of its own |
+| [18 Agent prompts](18-agent-prompts.md) | You are a person who starts agents: project instructions, and prompts for mapping and audits |
 
 ## The database
 

@@ -14,6 +14,7 @@ The maps are in [gaia-games](https://github.com/GaiaLabsDev/gaia-games). Neither
 - [How to map a ROM](packages/core/docs/rom-mapping/README.md)
 - [Game folders](packages/core/docs/rom-mapping/17-game-folders.md)
 - [Writing patches](packages/core/docs/patch-development.md)
+- [Instructions and prompts for AI agents](packages/core/docs/rom-mapping/18-agent-prompts.md): `CLAUDE.md` text, mapping and audit prompts to copy
 
 Questions, ideas or bug reports? Join the [GaiaLabs Discord](https://discord.com/invite/TbeN7YA2F7).
 
