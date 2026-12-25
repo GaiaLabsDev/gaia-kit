@@ -25,13 +25,15 @@
  *             first part, so this also catches a part moved into a block of another bank.
  */
 
-import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DbGameRomModule } from '@gaialabs/core';
 import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
+import { findOverruns, opcodeTable } from '../lib/overruns.ts';
+import { listAsmFiles } from '../lib/notes-common.ts';
 import type { MemoryMode, Project } from '../project.ts';
 
 /**
@@ -199,7 +201,15 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     } catch (error) {
         exactFailure = error instanceof Error ? error.message : String(error);
     }
-    return { tree, assets, rom, failure, exact, exactFailure };
+    // a block that grew: name the instructions that need more bytes than their part has
+    const grew = (msg: string | null) => {
+        const room = msg && /No bank has room for (\w+) \(\d+ bytes\)/.exec(msg);
+        if (!room) return msg;
+        const files = listAsmFiles(extracted).filter(p => p.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`));
+        const over = findOverruns(files, new Uint8Array(readFileSync(romPath)), opcodeTable(project.core.snes.addressingModes as any));
+        return over.length ? `${msg} (it grows at ${over.map(o => `${o.op} at ${o.at.toString(16).toUpperCase().padStart(6, '0')} in ${o.label}: ${o.size} bytes, ${o.room} before the next line`).join('; ')})` : msg;
+    };
+    return { tree, assets, rom, failure: grew(failure), exact, exactFailure: grew(exactFailure) };
 }
 
 /**

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { copOperandSize, copPartSize, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
+import { copOperandSize, copPartSize, findOverruns, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { CopLists } from '../src/census/census.ts';
@@ -39,6 +39,19 @@ describe('census', () => {
         assert.equal(name('code', 0x0E8400), 'code_0E8400');      // the one of the cut's kind first
         assert.equal(name('code', 40000), 'code_009C40');         // a name the extract does not have does not count
         assert.equal(name('code', 0x0E8500), 'code_0E8500');
+    });
+
+    test('an instruction that needs bytes of the next part is found', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'census-overrun-'));
+        const file = join(dir, 'chunk_000000.asm');
+        writeFileSync(file, [
+            'code_000000 {', '    ORA $34, S            ; {0}', '    JSR $01A9             ; {2}', '}', '',
+            'code_000003 {', '    LDA #$0001            ; {3}', '    COP [Cop60] ( #58, #$01A4, #34 ) ; {6}', '}', '',
+            'binary_000009 #A401', '',
+        ].join('\n'));
+        const rom = new Uint8Array([0x03, 0x34, 0x20, 0xA9, 0x01, 0x00, 0x02, 0x60, 0x58, 0xA4, 0x01]);
+        const found = findOverruns([file], rom, opcodeTable(core.snes.addressingModes as any));
+        assert.deepEqual(found.map(o => [o.label, o.op, o.at, o.size, o.room]), [['code_000000', 'JSR', 2, 3, 1], ['code_000003', 'COP', 6, 6, 3]]);
     });
 
     test('COP operand types have their sizes', () => {

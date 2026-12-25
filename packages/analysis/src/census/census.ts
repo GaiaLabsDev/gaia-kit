@@ -30,6 +30,8 @@ import { planBlocks } from '../blocks/blocks-edit.ts';
 import { moduleOf, quiet } from '../blocks/blocks-verify.ts';
 import type { Project } from '../project.ts';
 import { followCode } from './follow.ts';
+import { opcodeTable, findOverruns } from '../lib/overruns.ts';
+export { opcodeTable, findOverruns } from '../lib/overruns.ts';
 
 export interface CensusOptions {
     out: string;
@@ -53,7 +55,6 @@ export function readCdl(path: string): Uint8Array {
     return new Uint8Array(data.buffer, data.byteOffset + 9, data.length - 9);
 }
 
-/** Operand bytes after the opcode, by addressing mode; 'm' / 'x' = immediate sized by M / X, 'c' = COP. */
 /**
  * Names a cut so that a label the current extract already has at that offset survives it: a name from the names
  * files (keyed by file offset), else a generated label of any kind (`code_`, `loc_`, `text_`, `binary_`, ...) whose
@@ -75,16 +76,6 @@ export function labelsAtOffsets(known: Set<string>, namesDir: string | null, hex
     };
 }
 
-export function opcodeTable(addressingModes: Record<string, { size: number; instructions?: Record<string, number> }>): (number | 'm' | 'x' | 'c')[] {
-    const BY_M = new Set(['ADC', 'AND', 'BIT', 'CMP', 'EOR', 'LDA', 'ORA', 'SBC']), BY_X = new Set(['CPX', 'CPY', 'LDX', 'LDY']);
-    const table: (number | 'm' | 'x' | 'c')[] = new Array(256).fill(1);
-    for (const [mode, m] of Object.entries(addressingModes)) {
-        for (const [mnemonic, op] of Object.entries(m.instructions ?? {})) {
-            table[op] = mode === 'Immediate' && BY_M.has(mnemonic) ? 'm' : mode === 'Immediate' && BY_X.has(mnemonic) ? 'x' : mnemonic === 'COP' ? 'c' : m.size - 1;
-        }
-    }
-    return table;
-}
 
 /** Bytes of one COP operand type (`Byte`, `Word`, `&Code`, `@Code`, `Address`, `^`, `*`, with or without a bank hint). */
 export function copPartSize(type: string): number {
@@ -350,6 +341,7 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
     let unreachedPass = options.unreached !== false;
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-census-'));
     const { DbRootUtils, extractWithSweep, testByteExact } = project.core;
+    const romBytes = new Uint8Array(readFileSync(project.romPath())), opcodes = opcodeTable(project.core.snes.addressingModes as any);
     try {
         for (let pass = 1; pass <= (options.max ?? 30); pass++) {
             const types = { ...(w.database.after('types') ?? db.types ?? {}), ...added } as Record<string, string>;
@@ -444,6 +436,10 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                 // never-executed label that holds the last instruction of the block is typed Binary
                 const room = /No bank has room for (\w+) \((\d+) bytes\)/.exec(error);
                 if (room) {
+                    // first the instructions that need more bytes than their part has: their never-executed label is data
+                    const chunk = listAsmFiles(extracted).filter(p => p.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`));
+                    const over = findOverruns(chunk, romBytes, opcodes).filter(o => !(flags[o.first] & CODE) && types[o.first] !== 'Code');
+                    if (over.length) return over.map(o => [o.first, 'Binary', `test: ${room[1]} grew to ${room[2]} bytes; ${o.op} at ${hex(o.at)} in ${o.label} needs ${o.size} bytes, the next line starts after ${o.room}; never executed`]);
                     const last = labels.filter(r => r.file.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`) && !(flags[r.first] & CODE) && types[r.first] !== 'Code').sort((x, y) => y.last - x.last)[0];
                     return last ? [[last.first, 'Binary', `test: ${room[1]} grew to ${room[2]} bytes; ${last.label} holds its last instruction, never executed`]] : `${error} (no never-executed label in it: settle by hand)`;
                 }
