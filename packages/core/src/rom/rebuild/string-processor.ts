@@ -1,3 +1,4 @@
+import { resolveCompression } from '../../compression';
 import { DbRoot, DbStringCommand, DbStringLayer, DbStringType, layerFor } from '../../database';
 import { MemberType, StringMarker } from '../../types';
 import type { Assembler } from './assembler';
@@ -135,6 +136,9 @@ export class StringProcessor {
     let lastCmd: DbStringCommand | null = null;
     let openEnd = false;
 
+    const block = this.context.currentBlock!;
+    const objStart = block.objList.length, sizeStart = block.size;
+
     // A raw string (type marked `!`, such as a dictionary's own entries on ROM) is written as it is; any other
     // string has every dictionary entry it contains replaced by the entry's command.
     if (!isRaw) str = StringProcessor.applyDictionaries(str, stringType);
@@ -235,6 +239,22 @@ export class StringProcessor {
     }
 
     this.flushBuffer(stringType, true);
+    if (stringType.compression) this.packString(stringType, objStart, sizeStart);
+  }
+
+  /** A string type with `compression`: the plain bytes of the string just written, packed by its codec. */
+  private packString(stringType: DbStringType, objStart: number, sizeStart: number): void {
+    const block = this.context.currentBlock!;
+    const pieces = block.objList.slice(objStart);
+    if (pieces.some(piece => !(piece instanceof Uint8Array))) {
+      throw new Error(`String of ${stringType.name} in ${block.label ?? 'a block'}: a packed string holds bytes only, no pointer or marker`);
+    }
+    const plain = new Uint8Array(pieces.reduce((n, piece) => n + (piece as Uint8Array).length, 0));
+    let at = 0;
+    for (const piece of pieces as Uint8Array[]) { plain.set(piece, at); at += piece.length; }
+    const packed = resolveCompression(stringType.compression, undefined, this.root.codecs)!.compact(plain);
+    block.objList.splice(objStart, pieces.length, Uint8Array.from(packed));
+    block.size = sizeStart + packed.length;
   }
 
   private processStringCommand(cmd: DbStringCommand, stringType: DbStringType, parts: string[]): void {

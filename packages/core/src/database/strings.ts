@@ -189,6 +189,12 @@ export class DbStringType {
    */
   public dictionaryWordStart: boolean;
   public modifiers?: Record<number, Record<string, string>>;
+  /**
+   * A codec (built-in or of the game's module, as `compression` of files) that packs each string of this type on its
+   * own: extraction expands the stored bytes and reads them as a plain string of this type, the rebuild packs them
+   * again. A string the codec does not pack back to its original bytes is kept as raw bytes.
+   */
+  public compression?: string;
 
   constructor(data: Partial<DbStringType>) {
     if(!data.name) throw new Error('Name is required');
@@ -203,6 +209,7 @@ export class DbStringType {
     this.layers = data.layers;
     this.greedyTerminator = data.greedyTerminator ?? false;
     this.dictionaries = data.dictionaries ?? {};
+    this.compression = data.compression ?? undefined;
     this.commandLookup = Object.values(this.commands).reduce((acc, x) => {
       acc[x.id] = x;
       return acc;
