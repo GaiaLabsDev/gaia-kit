@@ -40,6 +40,8 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | Find notes that no longer point at anything | `merge --check` |
 | Group routines into modules, cut or retype data, rename a block | `blocks` |
 | Change label types, M/X overrides or COP definitions | `blocks` (`types`, `overrides`, `copdef`) |
+| Write a bank number or an address in code as a label | `blocks` (`labels`, `rewrites`) |
+| Find names and code that are likely wrong | `audit --suspects` |
 | Turn an emulator code/data log into Code parts | `census`, then `blocks` |
 | Fix a character of a string map, a struct member, a file type or a group | `json` |
 

@@ -107,26 +107,15 @@ If the test fails, these are the usual causes:
 
 A new project passes from its all-`Binary` baseline on, so add the test there and keep it passing.
 
-State on 2026-12-22 with core 1.0.14, measured with the steps above:
-
-| ROM | Byte-exact | Command |
-|---|---|---|
-| Soul Blazer US | Yes | `npm test` |
-| Brain Lord US, JP | Yes | `npm test`, `npm run test-jp` |
-| Romancing SaGa JP | Yes | `npm test` |
-| Terranigma EU, JP | Yes | `npm test`, `npm run test-jp` |
-| Illusion of Gaia US | Yes | `npm run test:rom`; `npm test` runs the tests of the tools |
-| Robotrek US | Yes | `npm test` |
+Which regions pass, and which are unfinished, is in each `game.json` of gaia-games (`unfinished`); `npm test` there runs all of them.
 
 `pinnedLayout` in `config.json` is for the normal build, never for this test, which sets it by itself. An unfinished region may have it until its pointer tables are mapped: a build that moves data which nothing refers to does not boot. Take it out then. Romancing SaGa does not fit without it (`frozen_lake_01_map`).
-
-The JP tests of Illusion of Gaia and Robotrek fail because those mappings are not finished. Illusion of Gaia (`test:rom-jp`) does not extract: six palettes in `db-jp/files.json` end before they start. Robotrek (`test-jp`) finds no room for `unk36_list_0FD000` and `tilemap_157F4D`; ten blocks come back with another size. Soul Blazer JP has no test: its ROM is not set up.
 
 ## Baseline gate
 
 A stable SHA-1 proves only that the same input gives the same output. It says nothing about whether the output is a working ROM. A baseline needs all of these:
 
-1. **Coverage.** Every byte is in a part, a file or the header. Brain Lord's `scripts/analysis/coverage.mjs` counts it. The unmapped total must be 0, or explained.
+1. **Coverage.** Every byte is in a part, a file or the header. The byte-exact test names each range that differs because nothing covers it. Uncovered zeros do not show there, because the rebuilt ROM is zero in empty places too.
 2. **Size** equals the size of the original.
 3. **Vectors** of the rebuilt ROM are the values the header script printed. None is 0 that was not 0.
 4. **Boot test** in Mesen, see [03](03-emulator-and-tracing.md#boot-test).
@@ -140,8 +129,8 @@ Brain Lord's first baseline (`e81c5e5c…`) passed on SHA alone and had two sepa
 |---|---|
 | Rebuild with an earlier rebuild, whole file or byte by byte | Yes. This is the main gate |
 | The pinned test build with the original | Yes, in `npm test` only |
-| Rebuild with the all-`Binary` rebuild | Yes. Use `compare-rebuilds.mjs` (Brain Lord) to class the differences |
-| Bytes or locations of the original with the normal rebuild | No. See `.cursor/rules/no-rom-comparison.mdc` |
+| Rebuild with the all-`Binary` rebuild | Yes |
+| Bytes or locations of the original with the normal rebuild | No |
 | Bytes of the original with a decoder under test, for example compress(expand(x)) = x | Yes. This does not involve a rebuilt ROM |
 
 An original and its rebuild may differ for good reasons (checksum, bank mirrors, packing), and chasing those differences wastes time. If the SHA-1 of a rebuild happens to equal that of the original, note it: RS1 (`6ab826e7…`), Brain Lord (US `1398a08d…`, JP `fa656abd…`) and Terranigma reach this. It is not required of the normal rebuild, only of the [byte-exact test](#byte-exact-test).

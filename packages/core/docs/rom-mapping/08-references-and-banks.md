@@ -57,9 +57,7 @@ Written byte by byte (a DMA source, for example), it needs three:
 
 Every bank loaded as a number (`LDA #$C5`, `PEA`, a compare, an `MVN` operand) breaks when its target moves. Convert them all.
 
-**Generate the file; do not write it by hand.** `propose-labels.mjs` in Brain Lord and RS1 finds pairs of loads that are stored to `p` and `p+2` in one straight run of instructions, and accepts a pair only if its target is known. Brain Lord got 4,542 entries this way.
-
-Exceptions that no rule finds go into a spec which the generator reads (Brain Lord: `plans/mapping/specs/p14-bank-numbers.json`), with address and target. A later run then keeps them.
+A script may find them: it reads the extract for pairs of loads that are stored to `p` and `p+2` in one straight run of instructions, accepts a pair only if its target is known, and writes a `blocks` spec with a [`labels`](../../../analysis/AGENTS.md#blocks) operation. Brain Lord got 4,542 entries this way. It never writes `labels.json` itself. Add what no rule finds with a spec of its own; `blocks` keeps the entries that are there.
 
 - Code that picks a target from a table: name any one of the targets. They must share a bank anyway, because the table holds 2-byte pointers.
 - Numbers `$7E` and `$7F` are RAM, and many others are masks or counts. Do not convert those.
