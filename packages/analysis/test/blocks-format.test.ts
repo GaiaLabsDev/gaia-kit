@@ -249,6 +249,13 @@ describe('blocks: part', () => {
         try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.changed, false); } finally { r.cleanup(); }
     });
 
+    test('a cut named for another offset is flagged (terranigma-R5)', async () => {
+        const r = await plan([{ op: 'split-part', part: 'diary_like', at: 40050, name: 'code_009C71' }]);
+        try { assert.deepEqual(r.errors, []); assert.match(r.warnings.join('\n'), /'code_009C71' names offset 009C71 \(40049\), but 'at' is 40050 \(009C72\)/); } finally { r.cleanup(); }
+        const ok = await plan([{ op: 'split-part', part: 'diary_like', at: 40050, name: 'code_009C72' }]);
+        try { assert.doesNotMatch(ok.warnings.join('\n'), /names offset/); } finally { ok.cleanup(); }
+    });
+
     test('moves a part to another block', async () => {
         const r = await plan([
             { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' },
