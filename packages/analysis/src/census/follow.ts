@@ -1,7 +1,7 @@
 /**
  * The code a log did not see run but executed code leads to: the other side of a branch, and the direct targets of jumps
  * and calls in it. M and X are known at each executed instruction, so the code from there on can be read as the CPU would.
- * On the finished maps of three games, 3 of about 16,300 instructions found this way start where the map has none.
+ * On the finished maps of three games, 2 of about 16,300 instructions found this way start where the map has none.
  *
  * A path is taken over only as a whole, up to where it ends or meets known code. One that decodes something no game runs,
  * reaches bytes the log saw read as data, or meets known code in another state or inside an instruction, or jumps there, is left out.
