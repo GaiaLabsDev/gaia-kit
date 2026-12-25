@@ -36,3 +36,24 @@ test('records.json is checked: identifiers, offsets, pointers that are RAM names
   assert.throws(() => DbRootUtils.checkRecords({ formationCell: cell }, {}), /pointer 'formationGrid' of 'formationCell' is not a name of mnemonics.json/);
   assert.throws(() => DbRootUtils.checkRecords({ c: { fields: { x: -1 } } }, {}), /must be a byte offset/);
 });
+
+test('a direct page long pointer: a setter call, a store of an immediate to its low byte, INC, and a write to its bank (rs1-R8)', async () => {
+  const { DirectByte } = await import('../../dist/index.mjs');
+  const setters = new Map([[0x4CD2, { address: 0x121C, record: 'battleUnit' }]]);
+  let { at } = RecordTracking.stepLong(undefined, 'JSR', undefined, 0x4CD2, setters, undefined);
+  assert.deepEqual(at, { address: 0x121C, record: 'battleUnit', low: 0 });
+  const low = new DirectByte(0x1C, 0x121C), bank = new DirectByte(0x1E, 0x121E);
+  let r = RecordTracking.stepLong(at, 'STA', low, undefined, setters, 0x71);
+  assert.equal(r.named, 0x71);
+  assert.equal(r.at.low, 0x71);
+  assert.equal(RecordTracking.stepLong(r.at, 'INC', low, undefined, setters, undefined).at.low, 0x72);
+  assert.equal(RecordTracking.stepLong(r.at, 'STA', low, undefined, setters, undefined).at.low, undefined);
+  assert.equal(RecordTracking.stepLong(r.at, 'STA', bank, undefined, setters, undefined).at, undefined);
+  assert.equal(RecordTracking.stepLong(r.at, 'JSR', undefined, 0x9999, setters, undefined).at, undefined);
+  assert.equal(RecordTracking.writeL(RecordTracking.readL({ L: RecordTracking.writeL(r.at) })), RecordTracking.writeL(r.at));
+});
+
+test('records.json long pointers are checked', () => {
+  assert.throws(() => DbRootUtils.checkRecords({ u: { fields: { a: 0 }, longPointers: { temp121C: [] } } }, { 4636: 'temp121C' }), /must list the routines that set it/);
+  assert.throws(() => DbRootUtils.checkRecords({ u: { fields: { a: 0 }, longPointers: { nope: ['Set'] } } }, { 4636: 'temp121C' }), /long pointer 'nope'/);
+});

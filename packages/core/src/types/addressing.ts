@@ -221,7 +221,7 @@ export class Address {
 export class FieldAddress extends Address {
   field?: number;
   /** A field of a record of records.json that X or Y points at: the record, the field, and the operand less its offset */
-  record?: { name: string; field: string; extra: number };
+  record?: { name: string; field: string; extra: number; size?: 1 | 2 };
   /** Name chosen for it (set while resolving the chunk's names); undefined: written as a number */
   label?: string;
 
