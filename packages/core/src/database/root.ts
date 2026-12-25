@@ -338,8 +338,20 @@ export class DbRootUtils {
       codecs,
       transformWarnings
     };
+    DbRootUtils.resolveOrigins(root);
 
     return root;
+  }
+
+  /** A block's `origin` gives it the `base` of its original place: block start - start of the file or block named */
+  public static resolveOrigins(root: DbRoot): void {
+    for (const block of root.blocks) {
+      if (block.origin === undefined) continue;
+      if (block.base !== undefined) throw new Error(`blocks.json: block '${block.name}' has both 'base' and 'origin': keep one`);
+      const start = root.files.find(f => f.name === block.origin)?.start ?? root.blocks.find(b => b.name === block.origin)?.location;
+      if (start === undefined) throw new Error(`blocks.json: block '${block.name}': origin '${block.origin}' is not the name of a file or block`);
+      block.base = block.location - start;
+    }
   }
 
   /** Gives a source file of the rebuild what the database knows about it: its original place and how it is packed */
@@ -372,6 +384,7 @@ export class DbRootUtils {
         if (runs.length > 1) chunkFile.originalRuns = runs;
         chunkFile.upper = sourceBlock.upper ?? (root.config.memoryMode === MemoryMapMode.Lo || (chunkFile.location & 0x8000) !== 0);
         chunkFile.base = sourceBlock.base ?? chunkFile.base;
+        chunkFile.origin = sourceBlock.origin;
         chunkFile.crossPage = sourceBlock.crossPage ?? chunkFile.crossPage;
       }
     } else if (type.isPatch) {

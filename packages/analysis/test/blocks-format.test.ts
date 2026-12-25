@@ -198,6 +198,9 @@ describe('chains', () => {
         // HiROM: a record that ends a half goes on in the same half of the next bank
         const hop = { s: { '': { a: { start: 0x10000, end: 0x18000, type: 'Sound', chain: 'c', upper: false }, b: { start: 0x20000, end: 0x20010, type: 'Sound', chain: 'c', upper: false } } } };
         assert.deepEqual(chainErrors(hop as any, 16), []);
+        // files.json may group a chain's files in another order: they are checked in the order of their start (rs1-R3)
+        const grouped = { a: { '': { late: { start: 0x10100, end: 0x10200, type: 'Sound', chain: 'c' } } }, b: { '': { early: { start: 0x10000, end: 0x10100, type: 'Sound', chain: 'c' } } } };
+        assert.deepEqual(chainErrors(grouped as any, 15), []);
         assert.equal(chainErrors(hop as any, 15).length, 1); // LoROM runs straight on
     });
 });
@@ -336,6 +339,26 @@ describe('blocks: a block named like its only part', () => {
             assert.deepEqual(r.errors, []);
             assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.alpha_block.parts), ['alpha_block', 'diary_tail']);
         } finally { r.cleanup(); }
+    });
+});
+
+describe('blocks: set origin', () => {
+    const plan = async (ops: unknown[]) => {
+        const p = makeProject();
+        const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try { return { plan: await planBlocks(project, ops, errors, warnings), errors, cleanup: p.cleanup }; }
+        finally { console.log = log; }
+    };
+
+    test('sets and removes the origin of a block, never together with base (rs1-R3)', async () => {
+        const r = await plan([{ op: 'set', block: 'diary_like', origin: 'alpha_block' }]);
+        try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.blocks.engine.diary_like.origin, 'alpha_block'); } finally { r.cleanup(); }
+        const both = await plan([{ op: 'set', block: 'diary_like', origin: 'alpha_block', base: 4 }]);
+        try { assert.match(both.errors.join('\n'), /'base' or 'origin', not both/); } finally { both.cleanup(); }
+        const bad = await plan([{ op: 'set', block: 'diary_like', origin: 4 }]);
+        try { assert.match(bad.errors.join('\n'), /'origin' must be the name/); } finally { bad.cleanup(); }
     });
 });
 

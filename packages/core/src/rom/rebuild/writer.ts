@@ -364,8 +364,14 @@ export class RomWriter {
           throw new Error('Assembly was not based properly');
         }
         
-        // Parse assembly parts
-        RomWriter.parseAssembly(this.root, file.parts, fileLookup, file.includeLookup!, this.outBuffer!, file.base, this.crossBank, fileSizes, errors);
+        // Parse assembly parts. With an origin the pointers count from where it is placed now: target - origin
+        let base = file.base;
+        if (file.origin !== undefined) {
+          const origin = fileLookup[file.origin.toUpperCase()];
+          if (origin === undefined) throw new Error(`Block ${file.name}: its origin '${file.origin}' is not in the build`);
+          base = file.parts[0].location - origin;
+        }
+        RomWriter.parseAssembly(this.root, file.parts, fileLookup, file.includeLookup!, this.outBuffer!, base, this.crossBank, fileSizes, errors);
       }
     }
 
@@ -572,6 +578,9 @@ export class RomWriter {
             if(addrOffset !== undefined) {
               loc += addrOffset;
               loc -= rootLoc;
+              // an offset from an origin (blocks.json `base` or `origin`) that a moved target no longer fits
+              if (type === AddressType.Offset && (loc < 0 || loc > 0xFFFF))
+                throw new Error(`Offset out of range in ${block.label ?? block.file?.name}: '${label}' is ${loc} bytes from the origin of the block, which does not fit in 2 bytes`);
             } else if(!isRelative && type !== AddressType.Location) {
               const address = Address.fromLocation(loc, root.config.memoryMode, root.config.cpuMode, root.config.bankMirror);
               loc = address.toInt();

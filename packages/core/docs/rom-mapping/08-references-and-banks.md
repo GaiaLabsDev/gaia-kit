@@ -99,9 +99,13 @@ If most references carry the same suffix, set it as the default: `"bankMirror": 
 
 ## Tables of offsets
 
-Some tables hold offsets from an origin instead of addresses. `base` on the **block** makes every 2-byte pointer in it `target − (block start − base)`. So `base` = block start − origin.
+Some tables hold offsets from an origin instead of addresses. Name the origin on the **block**: `"origin": "map_stream_16_8000"`, a file or block, makes every 2-byte pointer in it `target − origin`, wherever the build places that file. Set it with `blocks`: `{ "op": "set", "blocks": ["crystal_city_01_map"], "base": null, "origin": "map_stream_16_8000" }`.
 
-RS1's command pool counts from two origins, so its table is two blocks with their own `base`. Such a block must keep its place (`pinnedLayout`) and must not have holes.
+The older `base` counts from the block's own start: every 2-byte pointer is `target − (block start − base)`, so `base` = block start − origin, and the block must keep its place (`pinnedLayout`). A block has `base` or `origin`, not both.
+
+An offset that does not fit in 2 bytes fails the build: `Offset out of range in map_record_8BCD: 'map_stream_16_A4E9' is 247801 bytes from the origin of the block, which does not fit in 2 bytes`. In a free layout that means the targets moved away from the origin: keep them together, for example as a [chain](10-files-graphics-audio.md#chains-records-a-loader-walks).
+
+RS1 counts from three origins: the map streams ($16:8000, 227 map record blocks) and the two command pools ($1A:8000 and $1C:8000, one index block each).
 
 ## transforms.json
 

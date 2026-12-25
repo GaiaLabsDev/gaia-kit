@@ -62,7 +62,7 @@ export function addressing(memoryMode: MemoryMode) {
 export type BlocksFile = Record<string, Record<string, any>>;
 
 /** Block properties; the other keys of a one-part block (`{ "start", "end", "type", "scene" }`) belong to its part. */
-export const BLOCK_KEYS = new Set(['scene', 'movable', 'order', 'base', 'postProcess', 'group']);
+export const BLOCK_KEYS = new Set(['scene', 'movable', 'order', 'base', 'origin', 'postProcess', 'group']);
 
 /**
  * gaia-core also reads a block of one part written without `parts` (`"name": { "start": 1, "end": 2, "type": "Code" }`,

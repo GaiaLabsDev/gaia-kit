@@ -82,7 +82,7 @@ export class RomLayout {
   private bestRemain = 0;
   private root: DbRoot;
   private config: DbConfig;
-  /** The files of each chain (files.json `chain`): those files.json lists in its order, then added ones by name */
+  /** The files of each chain (files.json `chain`): those files.json lists in the order of their original place, then added ones by name */
   public readonly chains = new Map<string, ChunkFile[]>();
 
   constructor(files: ChunkFile[], root: DbRoot) {
@@ -102,7 +102,9 @@ export class RomLayout {
       chain.push(file);
       this.chains.set(file.chain, chain);
     }
-    const rank = (f: ChunkFile) => order.get(f.name) ?? Infinity;
+    // listed files in ROM order, whatever order files.json groups them in (a walked list lies back to back in ROM order)
+    const startOf = new Map(root.files.map(f => [f.name, f.start]));
+    const rank = (f: ChunkFile) => order.has(f.name) ? startOf.get(f.name)! : Infinity;
     for (const chain of this.chains.values()) chain.sort((a, b) => rank(a) - rank(b) || (rank(a) === Infinity ? a.name.localeCompare(b.name) : 0));
 
     // Filter out zero-size files and order: assembly first, then by size desc
