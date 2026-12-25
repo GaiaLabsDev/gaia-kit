@@ -249,19 +249,43 @@ export class BlockReader {
   private static readonly _entryReported = new Set<number>();
 
   /**
+   * Whether the code from `loc` on reads differently with other flags: an immediate operand of their size comes before
+   * the code sets them or ends. Follows no branch or call; what those reach is compared where they reach it.
+   */
+  private sizeMatters(loc: number, flags: number, differ: number): boolean {
+    const rom = this._romDataReader.romData;
+    for (let at = loc, open = differ; at < rom.length;) {
+      const code = rom[at];
+      if (code === 0xC2 || code === 0xE2) {         // REP, SEP
+        open &= ~rom[at + 1];
+        if (!open) return false;
+        flags = code === 0xE2 ? flags | rom[at + 1] : flags & ~rom[at + 1];
+        at += 2;
+        continue;
+      }
+      // the code ends: BRK, COP, RTI, RTS, RTL, BRA, BRL, JMP, JML; or PLP brings back another state
+      if ([0x00, 0x02, 0x40, 0x60, 0x6B, 0x80, 0x82, 0x4C, 0x5C, 0x6C, 0x7C, 0xDC, 0x28].includes(code)) return false;
+      const op = this._root.opCodes[code];
+      if (!op) return true;
+      if (op.mode === 'Immediate') {
+        const flag = (code & 0x1F) === 0x09 ? StatusFlags.AccumulatorMode : StatusFlags.IndexMode;
+        if (open & flag) return true;
+        at += flags & flag ? 2 : 3;
+      } else at += this._root.addrLookup[op.mode].size;
+    }
+    return false;
+  }
+
+  /**
    * A routine or label is reached with another M or X than the one it is read with (the first way in decides). Warns
-   * once per location, unless an override there settles it or the routine sets the size itself first. Mostly a sign of a misread: a caller or the routine is read
+   * once per location, unless an override there settles it or the code reads the same either way. Mostly a sign of a misread: a caller or the routine is read
    * with the wrong state, or a callee before it returns in another state (an override after the call settles that).
    */
   private reportEntryDisagreement(loc: number, stored: number, other: number): void {
     const mask = StatusFlags.AccumulatorMode | StatusFlags.IndexMode;
     const differ = (stored ^ other) & mask;
     if (!differ || this._stateManager.flagOverrides.has(loc) || BlockReader._entryReported.has(loc)) return;
-    // a routine that sets the size itself (SEP or REP first, after pushes such as PHP) reads the same either way
-    const rom = this._romDataReader.romData;
-    let at = loc;
-    while ([0x08, 0x8B, 0xDA, 0x5A, 0x48, 0x0B, 0x4B].includes(rom[at])) at++;
-    if ((rom[at] === 0xE2 || rom[at] === 0xC2) && (rom[at + 1] & differ) === differ) return;
+    if (!this.sizeMatters(loc, stored, differ)) return;
     BlockReader._entryReported.add(loc);
     const f = (p: number) => `M=${p & StatusFlags.AccumulatorMode ? 1 : 0} X=${p & StatusFlags.IndexMode ? 1 : 0}`;
     const from = this._romDataReader.position.toString(16).toUpperCase().padStart(6, '0');

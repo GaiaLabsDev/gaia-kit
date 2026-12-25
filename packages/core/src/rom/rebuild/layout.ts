@@ -320,8 +320,9 @@ export class RomLayout {
       return free;
     };
     const large = this.unmatchedFiles.filter(f => !pinned.has(f) && !f.split && f.size > PAGE).sort((a, b) => b.size - a.size);
+    const tooLarge = large.filter(f => this.config.memoryMode === MemoryMapMode.Lo || f.size > BANK);
+    if (tooLarge.length) throw new Error(`larger than a page and cannot be placed: ${tooLarge.map(f => `${f.name} (${f.size} bytes)`).join(", ")}`);
     for (const f of large) {
-      if (this.config.memoryMode === MemoryMapMode.Lo || f.size > BANK) throw new Error(`${f.name} (${f.size} bytes) is larger than a page and cannot be placed`);
       const own = f.originalLocation !== undefined ? Math.min(Math.floor(f.originalLocation / BANK), banks - 1) : 0;
       const order = [...Array.from({ length: banks - own }, (_, i) => own + i), ...Array.from({ length: own }, (_, i) => own - 1 - i)];
       let at = -1;

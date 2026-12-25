@@ -127,7 +127,7 @@ function describeDifferences(original: Uint8Array, built: Uint8Array, files: Chu
     };
     const where = (at: number): string => {
         const file = last(placed, at, item => item.location);
-        if (!file || at >= file.location + file.size) return 'no block or file covers it';
+        if (!file || at >= file.location + file.size) return at < 0x10000 && (at & 0x7FFC) === 0x7FDC ? 'the checksum in the header, which follows the rest' : 'no block or file covers it';
         const label = last(named, at, item => item.at);
         return label && label.at >= file.location && label.name !== file.name ? `${file.name}, ${label.name}` : file.name;
     };
