@@ -355,63 +355,88 @@ export class RomLayout {
     console.log(`Pinned layout: ${kept} files at their original location, ${rest.length} to place`);
     if (displaced.length) console.log(`  moved, their place is taken: ${displaced.join(', ')}`);
 
-    let page: number;
-    for (page = 0; page < maxPages; page++) {
-      const pageStart = page * PAGE, pageEnd = pageStart + PAGE;
-      if (this.unmatchedFiles.length === 0 && pageStart >= maxEnd) break;
-      if (this.unmatchedFiles.length === 0) continue;
+    // Packs the files left into the free gaps of each page, largest first; returns the pages used. In a free layout that
+    // grows the ROM past its original pages, the gaps are packed again by subset sum (fillExactly), and the layout that
+    // uses fewer pages is kept (rs1-R4).
+    const pack = (exact: boolean, log: (line: string) => void): number => {
+      let page: number;
+      for (page = 0; page < maxPages; page++) {
+        const pageStart = page * PAGE, pageEnd = pageStart + PAGE;
+        if (this.unmatchedFiles.length === 0 && pageStart >= maxEnd) break;
+        if (this.unmatchedFiles.length === 0) continue;
 
-      this.currentUpper = this.config.memoryMode === MemoryMapMode.Lo || (page & 1) !== 0;
-      this.currentBank = this.config.memoryMode === MemoryMapMode.Lo ? page : (page >> 1);
+        this.currentUpper = this.config.memoryMode === MemoryMapMode.Lo || (page & 1) !== 0;
+        this.currentBank = this.config.memoryMode === MemoryMapMode.Lo ? page : (page >> 1);
 
-      // free gaps of this page between the reserved ranges
-      let pos = pageStart;
-      const gaps: [number, number][] = [];
-      for (const [a, b] of reserved) {
-        if (b <= pos || a >= pageEnd) continue;
-        if (a > pos) gaps.push([pos, a]);
-        pos = Math.max(pos, b);
-      }
-      if (pos < pageEnd) gaps.push([pos, pageEnd]);
-
-      for (const [gapStart, gapEnd] of gaps) {
-        if (this.unmatchedFiles.length === 0) break;
-        this.bestDepth = 0;
-        this.bestRemain = gapEnd - gapStart;
-        this.bestOffset = 0;
-        this.testDepth(0, this.bestDepth, this.bestRemain, true);
-        this.bestOffset = this.bestDepth;
-        this.testDepth(0, this.bestDepth, this.bestRemain, false);
-
-        let position = gapStart;
-        for (let i = 0; i < this.bestDepth;) {
-          const file = this.unmatchedFiles[this.bestResult[i++]];
-          file.location = position;
-          console.log(`  ${position.toString(16).toUpperCase().padStart(6, '0')}: ${file.name}`);
-          position += file.size;
+        // free gaps of this page between the reserved ranges
+        let pos = pageStart;
+        const gaps: [number, number][] = [];
+        for (const [a, b] of reserved) {
+          if (b <= pos || a >= pageEnd) continue;
+          if (a > pos) gaps.push([pos, a]);
+          pos = Math.max(pos, b);
         }
-        if (this.bestDepth) console.log(`Gap ${gapStart.toString(16).toUpperCase().padStart(6, '0')} matched with ${this.bestDepth} files ${this.bestRemain} remaining`);
-        this.commitPage();
+        if (pos < pageEnd) gaps.push([pos, pageEnd]);
 
-        // The room left at the end of a page goes to a split file that is too large for it: it runs on in the same half
-        // of the next bank, as the loader reads it.
-        // It starts at an even address: a loader that reads words (Brain Lord) would read the last byte of a half and
-        // the first of the next bank together.
-        const at = position + (position & 1);
-        if (free && gapEnd === pageEnd && at < gapEnd && this.config.memoryMode !== MemoryMapMode.Lo) {
-          const room = gapEnd - at;
-          const index = this.unmatchedFiles.findIndex(f => f.split && f.size > room && (f.upper ?? this.currentUpper) === this.currentUpper
-            && dataRanges(at, f.size, true).every(([s, e]) => e <= maxPages * PAGE && !reserved.some(([a, b]) => s < b && e > a)));
-          if (index >= 0) {
-            const [file] = this.unmatchedFiles.splice(index, 1);
-            file.location = at;
-            reserved.push(...dataRanges(at, file.size, true));
-            reserved.sort((a, b) => a[0] - b[0]);
-            console.log(`  ${at.toString(16).toUpperCase().padStart(6, '0')}: ${file.name} (split, runs on into the next bank)`);
+        for (const [gapStart, gapEnd] of gaps) {
+          if (this.unmatchedFiles.length === 0) break;
+          this.bestDepth = 0;
+          this.bestRemain = gapEnd - gapStart;
+          this.bestOffset = 0;
+          this.testDepth(0, this.bestDepth, this.bestRemain, true);
+          this.bestOffset = this.bestDepth;
+          if (exact) this.fillExactly();
+          else this.testDepth(0, this.bestDepth, this.bestRemain, false);
+
+          let position = gapStart;
+          for (let i = 0; i < this.bestDepth;) {
+            const file = this.unmatchedFiles[this.bestResult[i++]];
+            file.location = position;
+            log(`  ${position.toString(16).toUpperCase().padStart(6, '0')}: ${file.name}`);
+            position += file.size;
+          }
+          if (this.bestDepth) log(`Gap ${gapStart.toString(16).toUpperCase().padStart(6, '0')} matched with ${this.bestDepth} files ${this.bestRemain} remaining`);
+          this.commitPage();
+
+          // The room left at the end of a page goes to a split file that is too large for it: it runs on in the same half
+          // of the next bank, as the loader reads it.
+          // It starts at an even address: a loader that reads words (Brain Lord) would read the last byte of a half and
+          // the first of the next bank together.
+          const at = position + (position & 1);
+          if (free && gapEnd === pageEnd && at < gapEnd && this.config.memoryMode !== MemoryMapMode.Lo) {
+            const room = gapEnd - at;
+            const index = this.unmatchedFiles.findIndex(f => f.split && f.size > room && (f.upper ?? this.currentUpper) === this.currentUpper
+              && dataRanges(at, f.size, true).every(([s, e]) => e <= maxPages * PAGE && !reserved.some(([a, b]) => s < b && e > a)));
+            if (index >= 0) {
+              const [file] = this.unmatchedFiles.splice(index, 1);
+              file.location = at;
+              reserved.push(...dataRanges(at, file.size, true));
+              reserved.sort((a, b) => a[0] - b[0]);
+              log(`  ${at.toString(16).toUpperCase().padStart(6, '0')}: ${file.name} (split, runs on into the next bank)`);
+            }
           }
         }
       }
+      return page;
+    };
+    const romPages = Math.ceil(this.allFiles.reduce((m, f) => Math.max(m, (f.originalLocation ?? 0) + (f.originalSize ?? 0)), maxEnd) / PAGE);
+    const files0 = [...this.unmatchedFiles], reserved0 = reserved.map(r => [...r] as [number, number]);
+    const attempt = (exact: boolean) => {
+      this.unmatchedFiles.splice(0, this.unmatchedFiles.length, ...files0);
+      reserved.splice(0, reserved.length, ...reserved0.map(r => [...r] as [number, number]));
+      const lines: string[] = [];
+      const pages = pack(exact, line => lines.push(line));
+      return { pages: this.unmatchedFiles.length ? Infinity : pages, lines };
+    };
+    let result = attempt(false);
+    if (free && result.pages > romPages) {
+      const exact = attempt(true);
+      if (exact.pages < result.pages) result = exact;
+      else result = attempt(false);
+      if (result === exact) console.log(`Packed by subset sum: ${exact.pages} pages, against more largest first`);
     }
+    for (const line of result.lines) console.log(line);
+    const page = result.pages === Infinity ? maxPages : result.pages;
 
     if (this.unmatchedFiles.length > 0) throw new LayoutError(this.describeUnplaced(maxPages));
 
@@ -493,6 +518,39 @@ export class RomLayout {
       };
     });
     return items.sort((a, b) => (a.expectedBank ?? Infinity) - (b.expectedBank ?? Infinity) || a.name.localeCompare(b.name));
+  }
+
+  /**
+   * Free layout: the files not bound to a bank that fill the room left in the gap best, by subset sum. The largest-first
+   * search of testDepth stops with up to 32 bytes left in each page, which together can leave no room for the last
+   * small files, so the ROM grows past its original size (rs1-R4). Adds them to bestResult after the bank-bound ones.
+   */
+  private fillExactly(): void {
+    const room = this.bestRemain;
+    const chosen = new Set(this.bestResult.slice(0, this.bestDepth));
+    const items: number[] = [];
+    this.unmatchedFiles.forEach((file, i) => {
+      if (chosen.has(i) || !file.size || file.size > room || (file.parts && file.bank !== undefined)) return;
+      const isUpper = file.upper ?? (file.type.isPatch || file.type.isBlock ? true : this.currentUpper);
+      if (isUpper === this.currentUpper) items.push(i);
+    });
+    // from[s]: the file whose addition first reached the sum s (-1: not reached); a 0/1 knapsack read back from the best sum
+    const from = new Int32Array(room + 1).fill(-1);
+    const reached = new Uint8Array(room + 1);
+    reached[0] = 1;
+    let best = 0;
+    for (const i of items) {
+      const size = this.unmatchedFiles[i].size;
+      for (let s = room; s >= size; s--) {
+        if (!reached[s] && reached[s - size]) { reached[s] = 1; from[s] = i; if (s > best) best = s; }
+      }
+      if (best === room) break;
+    }
+    const picked: number[] = [];
+    for (let s = best; s > 0; s -= this.unmatchedFiles[from[s]].size) picked.push(from[s]);
+    picked.sort((a, b) => a - b);
+    for (const i of picked) this.bestResult[this.bestDepth++] = i;
+    this.bestRemain = room - best;
   }
 
   private testDepth(startIndex: number, depth: number, remain: number, asmMode: boolean): boolean {

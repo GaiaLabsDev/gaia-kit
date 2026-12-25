@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · rs1-R4 · rebuild (free layout)
+A free layout (no `pinnedLayout`) that would make the ROM larger than the original is packed again, each page filled as fully as its files allow, and the layout with fewer pages is kept. This applies in a region with a `crossPage` file or a `split` file larger than a page. Pinned builds and the byte-exact test are unchanged.
+Run: `npm run rebuild <game> <region>` without `pinnedLayout`. Expect: "Packed by subset sum" when it helped, and the original size (rs1 jp: 1048576 bytes).
+
 ## 2026-12-25 · terranigma-R5 · blocks
 `split-part` warns when its `name` ends in six hex digits that are not `at`, such as `code_0ECCD5` for 970005 (0x0ECD15). Such a name was another label of the part, so the dry run failed with a duplicate label and a label that disappears. A cut at a code label inside a Binary part works when `name` is that label.
 Run: `{"op":"split-part","part":"binary_0ECCA5","at":970005,"name":"code_0ECD15"}` with `--dry-run`. Expect: text identical and the byte-exact test passing.
