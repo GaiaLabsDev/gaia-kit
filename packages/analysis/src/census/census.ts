@@ -35,6 +35,8 @@ export interface CensusOptions {
     resolve?: boolean;
     max?: number;
     unreached?: boolean;
+    /** Percent of the decoded labels that the "not reached" pass may type Binary before it is skipped as a sign of a thin log (default 25) */
+    unreachedMax?: number;
     log?: string;
 }
 
@@ -233,13 +235,13 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const parts: Part[] = [];
     for (const g of Object.values(db.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [name, p] of Object.entries<any>(blk.parts ?? {})) parts.push({ name, start: p.start, end: p.end, type: p.type });
     const ops: Record<string, unknown>[] = [];
-    let typed = 0, bytes = 0;
+    let typed = 0, bytes = 0, inCode = 0;
     for (const [a0, b0] of pieces) {
         for (let a = a0; a < b0;) {
             const p = parts.find(q => q.start <= a && a < q.end);
             if (!p) { skipped.push(`${hex(a)} outside every part`); break; }
             const b = Math.min(b0, p.end);
-            if (p.type !== 'Binary') { if (p.type !== 'Code') skipped.push(`${hex(a)}-${hex(b)} in ${p.type} part ${p.name}`); a = b; continue; }
+            if (p.type !== 'Binary') { if (/^&?Code$/.test(p.type)) inCode += b - a; if (p.type !== 'Code') skipped.push(`${hex(a)}-${hex(b)} in ${p.type} part ${p.name}`); a = b; continue; }
             let cur = p;
             if (a > p.start) {
                 const name = cutName('code', a);
@@ -278,7 +280,15 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     if (Object.keys(overrideSet).length) ops.push({ op: 'overrides', set: overrideSet });
     if (Object.keys(typeSet).length) ops.push({ op: 'types', set: typeSet });
     const summary = `${redecided ? `${redecided} label type(s) to decide again; ` : ''}${runs.length} runs, ${merged.length} after joining, ${typed} Code parts (${extra.length} branch targets, ${swept} pointer targets, ${kept} kept data labels), ${bytes} bytes; ${Object.keys(overrideSet).length} M/X entries (${entries} at jump targets, entries and returns)`;
-    return { ops, summary, skipped, flags: f, typeSet };
+    // coverage of the log against the map: how much of what the map types Code the log saw run
+    let mapCode = 0, mapCodeRun = 0, logCode = 0;
+    for (const p of parts) if (/^&?Code$/.test(p.type)) for (let i = p.start; i < p.end && i < f.length; i++) { mapCode++; if (f[i] & CODE) mapCodeRun++; }
+    for (let i = 0; i < f.length; i++) if (f[i] & CODE) logCode++;
+    const coverage = mapCode ? mapCodeRun / mapCode : 1;
+    const hints: string[] = [`log: ${logCode} bytes ran; the map types ${mapCode} bytes Code, ${mapCodeRun} of them ran (${(100 * coverage).toFixed(1)} %)`];
+    if (inCode > bytes) hints.push(`${inCode} bytes of the runs lie in parts the map already types Code, which census does not cut: if those parts are a skeleton (whole ranges typed Code), retype them Binary first with a blocks spec (\`type\` or \`part\`; a region that does not build yet takes it as a bootstrap spec)`);
+    if (coverage < 0.5) hints.push('the log covers less than half of the code the map has: --resolve skips the "not reached" pass when it would type more than --unreached-max (25 %) of the labels; prefer --no-unreached until the log is broader');
+    return { ops, summary, skipped, flags: f, typeSet, hints };
 }
 
 const LABEL = /^(\w+) \{/, OP = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/;
@@ -292,7 +302,7 @@ const COPREF = /[&@](?:[a-z]+)_([0-9A-F]{6})\b(?!\+)/g;
  * a branch into Binary types its target Code, an error inside never-executed code types that label Binary. Repeats until
  * the test passes or `max` passes. Returns the types to add and the decisions.
  */
-export async function resolveCensus(project: Project, ops: Record<string, unknown>[], flags: Uint8Array, options: { max?: number; unreached?: boolean } = {}) {
+export async function resolveCensus(project: Project, ops: Record<string, unknown>[], flags: Uint8Array, options: { max?: number; unreached?: boolean; unreachedMax?: number } = {}) {
     const errors: string[] = [], warnings: string[] = [];
     const plan = await quiet(() => planBlocks(project, ops, errors, warnings));
     if (!plan) throw new Error(`the census spec does not apply: ${errors.join('; ')}`);
@@ -345,7 +355,13 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                     else { const so = owner(e.src); if (so) { if (!from.has(so)) from.set(so, []); from.get(so)!.push(t); } }
                 }
                 while (queue.length) for (const t of from.get(queue.shift()!) ?? []) if (!reached.has(t)) { reached.add(t); queue.push(t); }
-                for (const r of byStart) if (!reached.has(r) && !found.has(r.first) && types[r.first] !== 'Code') found.set(r.first, `${r.label} is not reached from executed code`);
+                const unreached = byStart.filter(r => !reached.has(r) && !found.has(r.first) && types[r.first] !== 'Code');
+                const limit = (options.unreachedMax ?? 25) / 100;
+                if (labels.length && unreached.length > limit * labels.length) {
+                    const msg = `"not reached" pass skipped: it would type ${unreached.length} of ${labels.length} labels Binary (over ${Math.round(limit * 100)} %), a sign that the log is too thin; give a broader log, or --unreached-max=<percent> to allow it`;
+                    console.log(`pass ${pass}: ${msg}`);
+                    decisions.push(`| | | ${msg} |`);
+                } else for (const r of unreached) found.set(r.first, `${r.label} is not reached from executed code`);
                 unreachedPass = false;
             }
             if (found.size) {
@@ -385,6 +401,13 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                 console.log(`pass ${pass}: ${room[1]} grew; ${last.label} typed Binary`);
                 continue;
             }
+            const dup = /Duplicate label in (\S+): (\S+)/.exec(message);
+            if (dup) {
+                // two definitions of one label: name both places, the decision needs a person (which of the two is real code)
+                const file = listAsmFiles(extracted).find(p => p.replace(/\\/g, '/').endsWith(`/${dup[1]}.asm`));
+                const at = file ? readFileSync(file, 'utf-8').split(/\r?\n/).flatMap((l, i) => new RegExp(`^\\s*${dup[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(l) ? [`line ${i + 1}`] : []) : [];
+                return { added, decisions, passed: false, message: `${message}${at.length ? ` (${at.join(', ')} of ${dup[1]}.asm)` : ''}: settle by hand` };
+            }
             const m = /Error processing (\S+) at line (\d+): (.*)/.exec(message);
             const file = m && listAsmFiles(extracted).find(p => p.replace(/\\/g, '/').endsWith(`/${m[1]}.asm`));
             if (!m || !file) return { added, decisions, passed: false, message };
@@ -403,8 +426,9 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
 }
 
 export async function runCensus(project: Project, cdlPath: string, options: CensusOptions): Promise<boolean> {
-    const { ops, summary, skipped, flags, typeSet } = await buildCensus(project, cdlPath, options);
+    const { ops, summary, skipped, flags, typeSet, hints } = await buildCensus(project, cdlPath, options);
     console.log(`Census: ${summary}`);
+    for (const h of hints) console.log(`  ${h}`);
     if (skipped.length) console.log(`  skipped: ${skipped.slice(0, 20).join('; ')}${skipped.length > 20 ? `; ... (+${skipped.length - 20})` : ''}`);
     let ok = true;
     if (options.resolve) {

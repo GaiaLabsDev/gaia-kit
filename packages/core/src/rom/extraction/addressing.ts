@@ -263,14 +263,30 @@ export class AddressingModeHandler {
     operands.push(new Byte(this._dataReader.readByte()));
   }
 
+  /** File offsets of COP instructions whose id has no copdef entry, warned once each. */
+  private static readonly _unknownCops = new Set<number>();
+
+  /**
+   * A COP whose id copdef does not define. It is written as `COP #$XX`, which the rebuild refuses
+   * (`Unknown COP command XX`). Usually data decoded as code (or code read with the wrong M/X before it), sometimes a
+   * command copdef lacks. Warned once per offset, with the part, so every site shows at extraction, not one per build.
+   */
+  public static reportUnknownCop(cmd: number, location: number, part: string | undefined): void {
+    if (AddressingModeHandler._unknownCops.has(location)) return;
+    AddressingModeHandler._unknownCops.add(location);
+    const hex = (v: number, n: number) => v.toString(16).toUpperCase().padStart(n, '0');
+    console.warn(`Warning: COP #$${hex(cmd, 2)} at ${hex(location, 6)}${part ? ` in ${part}` : ''} has no copdef entry; written as raw COP, which the rebuild refuses: data read as code, wrong M/X, or a missing command`);
+  }
+
   private handleStackInterruptMode(mnemonic: string, operands: unknown[], context: OperationContext, reg: Registers): void {
+    const at = this._dataReader.position - 1;
     const cmd = this._dataReader.readByte();
     operands.push(new Byte(cmd));
 
     if (mnemonic === 'COP') {
       const copDef = this._blockReader._root.copDef[cmd];
       if (!copDef) {
-        //throw new Error('Unknown COP command');
+        AddressingModeHandler.reportUnknownCop(cmd, at, this._blockReader._currentAsmBlock?.label);
         return;
       }
 

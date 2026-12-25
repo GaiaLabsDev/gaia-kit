@@ -91,7 +91,11 @@ export class Assembler {
       state.processText();
     } catch (error: any | Error) {
       //console.error(error);
-      error.message = `Error processing ${this.file.name} at line ${this.currentLineIndex - 1}: ${error.message}`;
+      // the source line (with its `; {offset}` tag when the extract is tagged) and the label it belongs to
+      const source = this.lines[this.currentLineIndex - 1]?.trim();
+      const label = this.currentBlock?.label;
+      const where = [source ? `"${source}"` : '', label ? `in ${label}` : ''].filter(Boolean).join(' ');
+      error.message = `Error processing ${this.file.name} at line ${this.currentLineIndex - 1}: ${error.message}${where ? ` (${where})` : ''}`;
       throw error;
     }
 
