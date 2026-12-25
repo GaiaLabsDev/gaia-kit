@@ -138,6 +138,7 @@ export class RomProcessor {
     // Assign locations
     const layout = new RomLayout(allFiles, this.writer.root);
     const pages = layout.organize();
+    this.writer.moved = layout.moved;
 
     // Rebase assemblies
     for (const file of asmFiles) ChunkFileUtils.rebase(file);
@@ -163,6 +164,11 @@ export class RomProcessor {
     }
     errors.throwIfAny();
     this.writer.crossBank.throwIfAny();
+
+    // config.moveTest: the old ranges of the moved blocks hold only the filler (no file was placed there)
+    const fill = this.writer.root.config.moveTest?.fill ?? 0;
+    const rom = this.writer.outBuffer!;
+    for (const m of layout.moved) for (const [a, b] of m.from) rom.fill(fill, Math.min(a, rom.length), Math.min(b, rom.length));
 
     return masterLookup;
   }
