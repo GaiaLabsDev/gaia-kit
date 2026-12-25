@@ -69,6 +69,8 @@ export class TransformProcessor {
         ? parseInt(transform.substring(1), 16) 
         : Address.resolveBank(this._romDataReader.position, this._blockReader._root.config.memoryMode);
         const adrs = new Address(bank, offset, this._blockReader._root.config.memoryMode, true);
+        // a bank of work RAM ($7E, $7F): the value is a RAM address, printed by its name in mnemonics.json (rs1-R6)
+        if (adrs.isWram && typeof offset === 'number') return adrs;
         loc = adrs.toLocation();
     } else if(transform.match(/^[<>][A-Fa-f0-9]{6}$/)) {
       // one byte of an address loaded byte by byte (`<` low, `>` high): the label must still hold that byte

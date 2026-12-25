@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · rs1-R6 · labels.json
+A labels.json value `"$7E"` or `"$7F"` on an immediate makes its 16-bit value a work RAM address, printed by the RAM name of mnemonics.json: `LDX #$8188` becomes `LDX #$S_bg1Scroll`. The bytes stay the same.
+Run: `{ "op": "labels", "set": { "313354": "$7F" } }` with `blocks --dry-run` (rs1 jp). Expect: the byte-exact test passing and the labels that use it read differently; after the change, `LDX #$S_bg1Scroll` in the extract.
+
 ## 2026-12-25 · rs1-R4 · rebuild (free layout)
 A free layout (no `pinnedLayout`) that would make the ROM larger than the original is packed again, each page filled as fully as its files allow, and the layout with fewer pages is kept. This applies in a region with a `crossPage` file or a `split` file larger than a page. Pinned builds and the byte-exact test are unchanged.
 Run: `npm run rebuild <game> <region>` without `pinnedLayout`. Expect: "Packed by subset sum" when it helped, and the original size (rs1 jp: 1048576 bytes).
