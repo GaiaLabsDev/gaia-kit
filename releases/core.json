@@ -1,14 +1,14 @@
 {
   "format": 1,
   "package": "core",
-  "version": "1.0.17",
-  "date": "2026-12-24",
-  "folder": "2d3eea557368c65c62f3065e7921aed19a9a2897",
-  "gamesCommit": "cc86f3ab8059b035e0328b86d9f55b3fb4f9542d",
+  "version": "1.0.18",
+  "date": "2026-12-25",
+  "folder": "78016a6df9afb69630b9ace8af1c8a32984b3a41",
+  "gamesCommit": "c07b30c828e2fb72caea9f0da1c3c761164d232b",
   "games": {
     "blazer": {
       "us": "pass",
-      "jp": "unfinished"
+      "jp": "pass"
     },
     "brainlord": {
       "us": "pass",
@@ -16,7 +16,7 @@
     },
     "iog": {
       "us": "pass",
-      "jp": "unfinished"
+      "jp": "pass"
     },
     "robotrek": {
       "us": "pass",
