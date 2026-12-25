@@ -153,3 +153,17 @@ test('a block that cannot be placed is reported with its bank, the room there an
   assert.deepEqual(u.takenBy, ['gfx']);
   assert.match(caught.message, /^Unable to match 1 files\r\nchunk_018000: block system, 28672 bytes; was 018000\.\.01E000 \(24576 bytes\); bound to bank \$01 upper: 16384 free, largest gap 16384; largest usable gap 16384 in bank \$01, short by 12288; rules: bank-bound/);
 });
+
+test('the 16 bytes before the header are free unless the extended header is written', async () => {
+  const { snes } = await import('../../dist/index.mjs');
+  const rom = new Uint8Array(0x20000).fill(0xFF);
+  const place = (developerId) => {
+    const entries = [{ name: 'pad', start: 0xF000, end: 0xFFC0 }];
+    const files = entries.map((e) => load(e, rom));
+    const layoutRoot = { ...root, headers: snes.headers, config: { ...config, developerId }, files: entries.map((e) => new DbFile({ type: 'Bin', ...e })) };
+    new RomLayout(files, layoutRoot).organize();
+    return files[0].location;
+  };
+  assert.equal(place(180), 0xF000);
+  assert.notEqual(place(51), 0xF000);
+});

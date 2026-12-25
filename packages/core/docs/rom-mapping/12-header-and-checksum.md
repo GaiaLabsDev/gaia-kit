@@ -10,7 +10,7 @@ Core writes the cartridge header itself, from `config.json`. Never map it as a p
 | `cpuMode` | `"Slow"` or `"Fast"`. With `memoryMode` it gives the map mode byte, and it decides the default bank mirror |
 | `chipset`, `ramSize`, `countryCode`, `developerId`, `gameVersion` | Header bytes, decimal |
 | `gameTitle` | Padded with spaces to 21 characters |
-| `makerCode`, `gameCode` | Extended header. **Written only when `developerId` is 51** (`$33`). Otherwise core writes 16 zeros there, see [01](01-project-setup.md#3-create-the-folder) |
+| `makerCode`, `gameCode` | Extended header. **Written only when `developerId` is 51** (`$33`). Otherwise those 16 bytes belong to the bank and are mapped like the rest of it, see [01](01-project-setup.md#3-create-the-folder) |
 | `nativeCop`, `nativeBrk`, `nativeAbort`, `nativeNmi`, `nativeIrq` | Native mode vectors |
 | `emulationCop`, `emulationAbort`, `emulationNmi`, `emulationReset`, `emulationBrk` | Emulation mode vectors |
 | `vectorFFE0`, `vectorFFE2`, `vectorFFEC`, `vectorFFF0`, `vectorFFF2`, `vectorFFF6` | Reserved words, default 0 |

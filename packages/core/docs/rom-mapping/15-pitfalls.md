@@ -67,7 +67,7 @@ Every one of these happened, or follows directly from how core works.
 | Wrong `dictionaryOrder` | Same text, other bytes | Try the other |
 | `compressed: false` on raw data | Two bytes are lost as a header | Leave the property out |
 | Vector label misspelled or renamed | Vector 0, no message, no boot | Read the vectors of the rebuilt ROM |
-| `makerCode` set, `developerId` not 51 | It is not written | Nothing to do; the header has no such field then |
+| `makerCode` set, `developerId` not 51 | It is not written | Nothing to do; the header has no such field then, and the 16 bytes before it are mapped with the bank |
 | ROM with a 512-byte copier header | Every offset wrong | Remove it first |
 
 ## Tools

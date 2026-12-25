@@ -52,7 +52,7 @@ The ID is the folder name and part of the npm name. The region is `us`, `jp` or 
 
 **Do not copy the map of another game to start from.** Brain Lord began with Illusion of Gaia values in `config.json`: wrong vectors, wrong country, and a sound block that extracted 60 bogus `.sfx` files.
 
-**The 16 bytes before the header** (`0x7FB0` in LoROM, `0xFFB0` in HiROM) belong to it only when `developerId` is 51. In other ROMs they can hold anything, often `FF`. Core writes zeros there and has no setting for it yet, so such a ROM cannot pass the byte-exact test: 16 bytes and the checksum differ. The command says so and marks the region as `unfinished`. The Japanese ROMs of Soul Blazer, Illusion of Gaia and Robotrek are of this kind.
+**The 16 bytes before the header** (`0x7FB0` in LoROM, `0xFFB0` in HiROM) belong to it only when `developerId` is 51. In other ROMs they are part of the bank, often the end of its `FF` padding: map them like the bytes before them (the bank's filler ends at `0xFFC0`, or `0x7FC0`). Core then writes nothing of the header there, and the layout keeps only the header itself free. The Japanese ROMs of Soul Blazer, Illusion of Gaia and Robotrek are of this kind.
 
 ## 4. First baseline
 

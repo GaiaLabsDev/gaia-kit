@@ -268,10 +268,13 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         // `code_008AD0`): the same address, so the same label
         const GEN = /^(?:loc|code|sub)_([0-9A-F]{6})$/;
         const renamedGen = (l: string, tree: AsmTree) => { const m = GEN.exec(l); return !!m && labelsMayAppear && ['loc', 'code', 'sub'].some(k => tree.labels.has(`${k}_${m[1]}`)); };
-        // a generated label inside a part that is now typed (a string, a table) that nothing refers to: the extractor made it
-        // up while the part was raw data, and the new type has no line there (the byte-exact test checks the bytes)
+        // a generated label inside a part that is now typed (a string, a table) or now a file, that nothing refers to: the
+        // extractor made it up while the part was raw data, and the new type or the file has no line there (the byte-exact
+        // test checks the bytes)
         const retypedRanges: [number, number][] = [];
         for (const g of Object.values(after.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (retyped.has(n)) retypedRanges.push([q.start, q.end]);
+        const afterFiles = after.files ?? db.files ?? {};
+        for (const g of Object.values<any>(afterFiles)) for (const scene of Object.values<any>(g)) for (const [n, f] of Object.entries<any>(scene)) if (toFiles.has(n)) retypedRanges.push([f.start, f.end]);
         const referenced = new Set(b.tree.refs.map(r => r.to));
         const unreferencedInRetyped = (l: string) => {
             if (!retypedRanges.length || !AUTO_LABEL.test(l) || referenced.has(l)) return false;
@@ -279,7 +282,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             return retypedRanges.some(([s, e]) => o >= s && o < e);
         };
         const dropped = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && unreferencedInRetyped(l));
-        if (dropped.length) report.info.push(`labels: ${dropped.length} unreferenced generated label(s) inside retyped parts gone: ${sample(dropped)}`);
+        if (dropped.length) report.info.push(`labels: ${dropped.length} unreferenced generated label(s) inside retyped parts or new files gone: ${sample(dropped)}`);
         const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree) && !dropped.includes(l));
         if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...toFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
         const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l));

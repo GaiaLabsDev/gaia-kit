@@ -223,11 +223,22 @@ function exactBlocks(source: any, rawRanges: Record<string, RawRange[]>, names: 
     return blocks;
 }
 
-/** Splits a one-part block around ranges kept as bytes. Only the first part has the pointer table of an `&` type. */
+/**
+ * Splits a one-part block around ranges kept as bytes. Only the first part has the pointer table of an `&` type.
+ * The block may be written in the one-part form or with `parts` holding a single part; the first piece keeps that part's name.
+ */
 function splitRaw(name: string, block: any, ranges: RawRange[], names: Record<number, string>): any {
+    let first = name;
+    if (block.parts) {
+        const entries = Object.entries<any>(block.parts);
+        if (entries.length !== 1) throw new Error(`rawRanges: ${name} has to be a block of one part`);
+        const { parts: _, ...props } = block;
+        [first] = entries[0];
+        block = { ...props, ...entries[0][1] };
+    }
     const { start, end, type, ...rest } = block;
-    if (block.parts || start === undefined) throw new Error(`rawRanges: ${name} has to be a block of one part`);
-    const label = (at: number) => names[at] ?? (at === start ? name : `${name}_${at.toString(16).toUpperCase().padStart(6, '0')}`);
+    if (start === undefined) throw new Error(`rawRanges: ${name} has to be a block of one part`);
+    const label = (at: number) => names[at] ?? (at === start ? first : `${name}_${at.toString(16).toUpperCase().padStart(6, '0')}`);
     const parts: Record<string, unknown> = {};
     let next: string = type;
     const typed = (from: number, to: number) => {

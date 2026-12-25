@@ -1,6 +1,6 @@
 import { RomProcessingConstants } from '../../types/constants';
 import { ChunkFile } from '../../types/files';
-import { MemoryMapMode } from '../../types/addressing';
+import { Address, MemoryMapMode } from '../../types/addressing';
 import type { DbConfig } from '../../database/config';
 import type { DbRoot } from '../../database/root';
 import { dataRanges } from '../halves';
@@ -118,6 +118,24 @@ export class RomLayout {
       });
   }
 
+  /**
+   * The internal header: from the first header the writer writes (snes/headers.json, the same conditions on config.json)
+   * to the page end. The 16 bytes before $FFC0 (HiROM) belong to it only when the extended header is written
+   * (developerId 51); otherwise they hold the bank's own bytes, often padding.
+   */
+  private headerRange(): [number, number] | undefined {
+    const end = this.config.memoryMode === MemoryMapMode.Lo ? RomProcessingConstants.PAGE_SIZE
+      : this.config.memoryMode === MemoryMapMode.Hi ? 2 * RomProcessingConstants.PAGE_SIZE : 0;
+    if (!end) return undefined;
+    // `values` is the name the header conditions use, as in RomWriter.writeHeaders
+    const values = { ...this.config } as any;
+    const starts = (this.root.headers ?? [])
+      .filter(h => !h.condition || eval(h.condition))
+      .map(h => new Address(h.bank ?? 0, h.address, this.config.memoryMode).toLocation())
+      .filter(at => at < end && at >= end - RomProcessingConstants.SNES_HEADER_SIZE);
+    return [starts.length ? Math.min(...starts) : end - RomProcessingConstants.SNES_HEADER_SIZE, end];
+  }
+
   public organize(): number {
     if (this.config.pinnedLayout) return this.organizePinned(false);
     // files across a page, and split files larger than a page: placed by organizePinned in its free mode
@@ -129,6 +147,7 @@ export class RomLayout {
       : 0x40;
     const PAGE = RomProcessingConstants.PAGE_SIZE;
     const reserved = this.placeChains([], maxPages, true);
+    const header = this.headerRange();
     const chainEnd = reserved.reduce((m, r) => Math.max(m, r[1]), 0);
     for (page = 0; page < maxPages; page++) {
       if (this.unmatchedFiles.length === 0) break;
@@ -142,7 +161,7 @@ export class RomLayout {
 
       if ((page === 0 && this.config.memoryMode === MemoryMapMode.Lo) ||
           (page === 1 && this.config.memoryMode === MemoryMapMode.Hi)) {
-        remain -= RomProcessingConstants.SNES_HEADER_SIZE;
+        remain -= header ? header[1] - header[0] : RomProcessingConstants.SNES_HEADER_SIZE;
       }
 
       this.currentUpper = this.config.memoryMode === MemoryMapMode.Lo || (page & 1) !== 0;
@@ -257,9 +276,8 @@ export class RomLayout {
 
     // Ranges no packed file may use: the internal header, then every pinned file
     const reserved: [number, number][] = [];
-    const header = this.config.memoryMode === MemoryMapMode.Lo ? PAGE
-      : this.config.memoryMode === MemoryMapMode.Hi ? 2 * PAGE : 0;
-    if (header) reserved.push([header - RomProcessingConstants.SNES_HEADER_SIZE, header]);
+    const header = this.headerRange();
+    if (header) reserved.push(header);
 
     // Chains go first: pinned, at their original location; free, from the page they were in
     this.placeChains(reserved, maxPages, free);
@@ -406,8 +424,8 @@ export class RomLayout {
     const hi = this.config.memoryMode !== MemoryMapMode.Lo;
     const left = new Set(this.unmatchedFiles);
     const taken: { range: [number, number]; name: string }[] = [];
-    const header = this.config.memoryMode === MemoryMapMode.Lo ? PAGE : this.config.memoryMode === MemoryMapMode.Hi ? 2 * PAGE : 0;
-    if (header) taken.push({ range: [header - RomProcessingConstants.SNES_HEADER_SIZE, header], name: 'internal header' });
+    const header = this.headerRange();
+    if (header) taken.push({ range: header, name: 'internal header' });
     for (const f of this.allFiles) {
       if (left.has(f) || !(f.size > 0)) continue;
       for (const range of dataRanges(f.location, f.size, f.split ?? false)) taken.push({ range, name: f.name });
