@@ -14,3 +14,5 @@ export type { BlocksOptions, BlocksResult } from './blocks/blocks-edit.ts';
 export { buildCensus, resolveCensus, runCensus, readCdl, opcodeTable, copOperandSize, copPartSize } from './census/census.ts';
 export type { CensusOptions, CopLists } from './census/census.ts';
 export { planBlocks } from './blocks/blocks-edit.ts';
+export { applyJson, editText, stringSlots } from './json/json-edit.ts';
+export type { JsonOptions, JsonResult } from './json/json-edit.ts';

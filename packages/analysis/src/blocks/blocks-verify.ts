@@ -71,6 +71,8 @@ export interface Snapshot {
     copdef?: Record<string, any>;
     rewrites?: Record<string, number>;
     labels?: Record<string, string>;
+    /** Other parts of the module as they would be after a change (`json`: strings, structs, fileTypes, groups). */
+    module?: Partial<DbGameRomModule>;
 }
 
 export interface VerifyReport {
@@ -125,6 +127,7 @@ export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
         copdef: structuredClone(s.copdef ?? db.copdef),
         ...(s.rewrites ? { rewrites: structuredClone(s.rewrites) } : {}),
         ...(s.labels ? { labels: structuredClone(s.labels) } : {}),
+        ...(s.module ? structuredClone(s.module) : {}),
         config: { ...db.config, emitLineTracking: true },
     };
 }
@@ -223,7 +226,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             beforeFailure = `the current blocks do not extract (${error instanceof Error ? error.message : error})`;
         }
         if (beforeFailure !== null) {
-            if (!bootstrapOk) { report.errors.push(`${beforeFailure}; fix the project before regrouping (a spec of only types, overrides, copdef, rewrites, labels, file, add-block, part, file-tail, type, split-part and move-part operations may fix it)`); return report; }
+            if (!bootstrapOk) { report.errors.push(`${beforeFailure}; fix the project before regrouping (a spec of only types, overrides, copdef, rewrites, labels, json, file, add-block, part, file-tail, type, split-part and move-part operations may fix it)`); return report; }
             await verifyAlone(project, db, after, join(scratch, 'after'), beforeFailure, report);
             return report;
         }

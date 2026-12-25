@@ -6,7 +6,7 @@ A baserom project describes a ROM in a database folder (`us/`, `jp/`, ...). `@ga
 
 ## Rules
 
-1. Change names, notes and blocks only with `names`, `merge` and `blocks`. Each takes a JSON spec, checks all of it first and writes nothing when one entry is wrong. Do not write a script or edit the JSON by hand for something these commands do.
+1. Change names, notes and blocks only with `names`, `merge` and `blocks`, and the other JSON files of a region (`stringTypes.json`, `structs.json`, `fileTypes.json`, `groups.json`) only with `json`. Each takes a JSON spec, checks all of it first and writes nothing when one entry is wrong. Do not write a script or edit the JSON by hand for something these commands do.
    Never write a script of your own that changes the database: not `blocks.json`, `files.json`, `types.json`, `overrides.json`, `copdef.json`, names or notes, not in a scratch copy, and not to port one region to another. A script may only read (the ROM, the extraction, an `audit --json` report) and write a spec or a report. If no command can make the change you need, or a command refuses a state you have to get out of, stop and request the feature from the user: say what it should do and which case needs it.
 2. Run every spec with `--dry-run` first and read the report.
 3. Run `npm run extract:lt` before you write a spec. It puts a `; {39414}` tag (decimal file offset) on each line; specs use these offsets. The tools refuse a tree that is incomplete or has no tags where they need them.
@@ -41,6 +41,7 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | Group routines into modules, cut or retype data, rename a block | `blocks` |
 | Change label types, M/X overrides or COP definitions | `blocks` (`types`, `overrides`, `copdef`) |
 | Turn an emulator code/data log into Code parts | `census`, then `blocks` |
+| Fix a character of a string map, a struct member, a file type or a group | `json` |
 
 `--region=<name>` selects another region of the project (pass it to the `--check` commands too), `--project=<dir>` another project folder.
 
@@ -158,7 +159,7 @@ The spec is an array of operations, applied in order. The tool extracts and rebu
 
 Splitting data, `type`, `join-parts`, `to-file` and `file-tail` require the byte-exact test to pass.
 
-Bootstrap: when the region does not extract, rebuild or pass the byte-exact test yet (a region still being mapped), a spec of only `types`, `overrides`, `copdef`, `rewrites`, `labels`, `file`, `add-block`, `part`, `file-tail`, `type`, `split-part` and `move-part` is checked on the state after it alone: it must extract, rebuild and pass the byte-exact test, without duplicate labels or dangling includes. Until it does nothing is written, and `--dry-run` prints the first error left, so the spec can grow one fix at a time. Any other operation still needs a passing state before.
+Bootstrap: when the region does not extract, rebuild or pass the byte-exact test yet (a region still being mapped), a spec of only `types`, `overrides`, `copdef`, `rewrites`, `labels`, `json`, `file`, `add-block`, `part`, `file-tail`, `type`, `split-part` and `move-part` is checked on the state after it alone: it must extract, rebuild and pass the byte-exact test, without duplicate labels or dangling includes. Until it does nothing is written, and `--dry-run` prints the first error left, so the spec can grow one fix at a time. Any other operation still needs a passing state before.
 
 To see why a verified state fails, run `blocks` with `GAIA_BLOCKS_KEEP=1`: it keeps the scratch folder (it prints the path), with the extracts, the ROMs and the logs of the tools (`extract.log`, `rebuild.log`, `byte-exact.log`: which files the pinned layout could not keep in place).
 
@@ -173,8 +174,43 @@ Five operations change how the extractor reads the ROM instead of the blocks: ne
 | `{ "op": "copdef", "set": { "Cop09": { "id": 9, "parts": ["Word", "&Code"] } } }` | One COP command (`copdef.json`), the whole entry, list parts included. A region that takes its copdef from the region it extends edits it there. |
 | `{ "op": "rewrites", "set": { "575459": 575426 } }` | `rewrites.json`: every reference to the first offset is written as the label at the second plus the distance (`&loc_08C7C2+21`): a pointer or jump into the middle of an instruction, a table or a file. The second offset must have a label. `null` removes an entry. |
 | `{ "op": "labels", "set": { "34587": "$3" } }` | `labels.json`: the operand text written for the instruction at an offset (a bank number, `^label`, `""`), in the form the region's labels.json uses. `null` removes an entry. |
+| `{ "op": "json", "file": "stringTypes", "path": [...], "set": "一" }` | One operation of the `json` command (see there), for a region that does not pass its byte-exact test yet: checked together with the rest of the spec. |
 
 They may change the text anywhere and make generated labels (`code_0A1B2C`) come and go, so the checks are different: the normal build must assemble, the byte-exact test must pass after the change, and no label with a name of its own may disappear. They go in the same spec as the regroup they need, so a new COP layout and the parts its operands now fill are checked together, in one step.
+
+## json
+
+Sets or removes single values in the region's `stringTypes.json`, `structs.json`, `fileTypes.json` and `groups.json`: a character slot of a string map, a struct member, a file type field. Use it instead of a script or a hand edit.
+
+```
+npm run json -- <spec.json> --game=<id> --region=<region> [--dry-run]
+```
+
+The spec is an array of operations, applied in order:
+
+```json
+[
+  { "file": "stringTypes", "path": ["DialogString", "dictionaries", "kanji1", "entries", "$69"], "set": "一",
+    "note": "glyph 一 in kanji_font_1; the text reads 一人, 一度" },
+  { "file": "structs", "path": ["actor-def", "tail"], "remove": true }
+]
+```
+
+- `file`: the name without `.json` or folder. It must be the region's own file; a region that takes the file from the region it extends edits it there.
+- `path`: object keys, and array indexes as numbers, decimal strings or `$hex` strings (`"$69"` is 105).
+- `set`: the new value; it replaces the old text where it stands, and the rest of the file keeps its layout. A new key goes at the end of its object, a new array element only at the end of the array. `remove: true` removes an object key; array elements cannot be removed (their index is their meaning), set them to `null`.
+- `note`: printed with the change.
+
+Only these four files. Every other file of a region has a command that checks what its values mean, and an edit by path would skip those checks, so `json` refuses it and names the command: `blocks` for blocks, files, transforms, types, overrides, copdef, rewrites and labels; `names` for names and aliases; `merge` for notes and comments. `config.json` is edited by hand, and never `pinnedLayout`.
+
+Checks, before anything is written:
+
+- The root of the file stays an object, and each top-level entry keeps its kind (object, array, value); a new top-level entry is an object.
+- In `stringTypes.json`, a character slot (`layers[n].map[i]`, `dictionaries.<name>.entries[i]`) must exist: its index is the byte, so slots are not added here. It takes a non-empty string without the type's delimiter, or `null` for a byte that is not a character. A dictionary entry may be several characters (`"the "`).
+- No string may be mapped to two slots of one string type: the extractor reads both, and the rebuild writes one back as the other, so the byte-exact test fails. A duplicate that was there before is a warning.
+- Then the region is extracted and rebuilt in a scratch folder before and after, as in `blocks`: the new state must rebuild and pass the byte-exact test.
+
+While the region does not pass its byte-exact test yet, `json` writes nothing: put the operations into the `blocks` spec that fixes the region, as `{ "op": "json", "file": ..., "path": ..., "set": ... }`. There they are bootstrap operations, checked together with the rest of the spec. `--dry-run` prints the changed lines.
 
 ## census
 

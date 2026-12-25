@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, BOOTSTRAP_OPS } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson } from './helpers.ts';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const known = (b: any) => new Set(Object.values<any>(b).flatMap(m => Object.keys(m)));
 
@@ -204,8 +206,31 @@ describe('blocks: part', () => {
     });
 
     test('split-part and move-part may bootstrap', () => {
-        for (const op of ['part', 'split-part', 'move-part', 'file', 'add-block', 'rewrites', 'labels']) assert.ok(BOOTSTRAP_OPS.has(op));
+        for (const op of ['part', 'split-part', 'move-part', 'file', 'add-block', 'rewrites', 'labels', 'json']) assert.ok(BOOTSTRAP_OPS.has(op));
         for (const op of ['merge', 'rename', 'set', 'join-parts', 'to-file']) assert.ok(!BOOTSTRAP_OPS.has(op));
+    });
+});
+
+describe('blocks: json operations', () => {
+    test('are bootstrap operations, checked like the json command', async () => {
+        const p = makeProject();
+        writeFileSync(join(p.project.dbDir, 'stringTypes.json'), '{\n  "S": { "layers": [ { "map": ["a", "b"] } ] }\n}\n');
+        const project = { ...p.project, fileTypes: {}, loadDb: async () => ({ types: {}, overrides: {}, copdef: {}, rewrites: {}, labels: {}, strings: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try {
+            const ok = await planBlocks(project, [{ op: 'json', file: 'stringTypes', path: ['S', 'layers', 0, 'map', 1], set: 'c' }], errors, warnings);
+            assert.deepEqual(errors, []);
+            assert.equal(ok!.bootstrapOk, true);
+            assert.equal(ok!.w.json.size, 1);
+            assert.deepEqual((ok!.w.json.module({} as any) as any).strings.S.layers[0].map, ['a', 'c']);
+            const dup = await planBlocks(project, [{ op: 'json', file: 'stringTypes', path: ['S', 'layers', 0, 'map', 1], set: 'a' }], errors, warnings);
+            assert.equal(dup, null);
+            assert.match(errors.join('\n'), /'a' is mapped to layers\[0\]\[\$00\] and layers\[0\]\[\$01\]/);
+            errors.length = 0;
+            assert.equal(await planBlocks(project, [{ op: 'json', file: 'types', path: ['1'], set: 'Code' }], errors, warnings), null);
+            assert.match(errors.join('\n'), /op "types"/);
+        } finally { console.log = log; p.cleanup(); }
     });
 });
 

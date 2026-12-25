@@ -16,9 +16,10 @@ export const CompressionAlgorithms = {
 /**
  * The provider of a file: its own algorithm (files.json or fileTypes.json `compression`), or else the ROM's default.
  */
-export function resolveCompression(name: string | undefined, fallback?: ICompressionProvider): ICompressionProvider | undefined {
+export function resolveCompression(name: string | undefined, fallback?: ICompressionProvider, codecs?: Record<string, () => ICompressionProvider>): ICompressionProvider | undefined {
     if (!name) return fallback;
-    const create = CompressionAlgorithms[name];
-    if (!create) throw new Error(`Unknown compression: ${name} (known: ${Object.keys(CompressionAlgorithms).join(', ')})`);
+    // a codec of the game itself (its code module, `compression`) before the built-in ones
+    const create = (codecs && Object.hasOwn(codecs, name) ? codecs[name] : undefined) ?? CompressionAlgorithms[name];
+    if (!create) throw new Error(`Unknown compression: ${name} (known: ${[...new Set([...Object.keys(codecs ?? {}), ...Object.keys(CompressionAlgorithms)])].join(', ')})`);
     return create();
 }

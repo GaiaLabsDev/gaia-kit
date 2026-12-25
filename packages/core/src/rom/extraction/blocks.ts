@@ -417,7 +417,7 @@ export class BlockReader {
     for (const dbFile of this._root.files) {
       const fileType = this._root.fileTypes[dbFile.type];
       const chunkFile = new ChunkFile(fileType, dbFile.name);
-      chunkFile.enrichWithRawDataFromDbFile(dbFile, this._romDataReader.romData, this._root.compression);
+      chunkFile.enrichWithRawDataFromDbFile(dbFile, this._romDataReader.romData, this._root.compression, this._root.codecs);
       this._enrichedChunks.push(chunkFile);
     }
   }

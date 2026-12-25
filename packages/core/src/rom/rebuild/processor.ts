@@ -60,7 +60,7 @@ export class RomProcessor {
     }
 
     for(const file of allFiles) {
-      const compression = file.compressed === true ? resolveCompression(file.compression, defaultCompression) : undefined;
+      const compression = file.compressed === true ? resolveCompression(file.compression, defaultCompression, this.writer.root.codecs) : undefined;
       if(compression) {
         if(this.writer.root.config.uncompress && !compression.alwaysPacked){
           file.compressed = false;

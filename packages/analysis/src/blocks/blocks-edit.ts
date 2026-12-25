@@ -79,6 +79,9 @@
  *   { "op": "types" | "overrides" | "copdef", "set": { ... } }
  *       Change types.json, overrides.json or copdef.json, checked in the same scratch rebuild: src/blocks/database-edit.ts.
  *
+ *   { "op": "json", "file": "stringTypes", "path": [...], "set": ... }
+ *       A `json` operation (src/json/json-edit.ts), for a region that does not pass yet: checked with the rest of the spec.
+ *
  *   { "op": "file", "name": "map_fr35", "end": 973309 }
  *   { "op": "file", "name": "filler_0EB9FD", "group": "unused", "scene": "", "start": 973309, "end": 973312, "type": "Filler" }
  *   { "op": "file", "name": "palette_1B4166", "remove": true }
@@ -103,7 +106,7 @@
  *       Re-appliable.
  *
  * A project whose current blocks do not extract or rebuild (a region being mapped) can still take `types`, `overrides`,
- * `copdef`, `rewrites`, `labels`, `file`, `add-block`, `part`, `file-tail`, `type`, `split-part` and `move-part` operations: then only the new
+ * `copdef`, `rewrites`, `labels`, `json`, `file`, `add-block`, `part`, `file-tail`, `type`, `split-part` and `move-part` operations: then only the new
  * state is checked, and it must extract, rebuild and pass the byte-exact test. A dry run reports the first error the new state still has, so a spec
  * can be grown until it passes, and applied once.
  *
@@ -131,6 +134,7 @@ import { bankFileName, loadJsonFile, serializeJson } from '../lib/notes-common.t
 import { replaceWords } from '../lib/asm-index.ts';
 import { verifyRegroup } from './blocks-verify.ts';
 import { DatabaseEdits, TYPE_NAME } from './database-edit.ts';
+import { JsonEdits, JSON_OP_KEYS } from '../json/json-edit.ts';
 import type { BlocksFile, Snapshot } from './blocks-verify.ts';
 import { relPath } from '../project.ts';
 import type { Project } from '../project.ts';
@@ -161,6 +165,7 @@ const ALLOWED: Record<string, string[]> = {
     'overrides': ['op', 'set', 'row', 'note'],
     'copdef': ['op', 'set', 'row', 'note'],
     'rewrites': ['op', 'set', 'row', 'note'],
+    'json': ['op', ...JSON_OP_KEYS],
     'labels': ['op', 'set', 'row', 'note'],
     'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'remove', 'row', 'note'],
     'add-block': ['op', 'block', 'group', 'scene', 'movable', 'order', 'parts', 'createGroup', 'row', 'note'],
@@ -168,7 +173,7 @@ const ALLOWED: Record<string, string[]> = {
 };
 
 /** Operations that a project whose current blocks do not extract or rebuild may take (only the new state is checked). */
-export const BOOTSTRAP_OPS = new Set(['types', 'overrides', 'copdef', 'rewrites', 'labels', 'file', 'add-block', 'part', 'file-tail', 'type', 'split-part', 'move-part']);
+export const BOOTSTRAP_OPS = new Set(['types', 'overrides', 'copdef', 'rewrites', 'labels', 'json', 'file', 'add-block', 'part', 'file-tail', 'type', 'split-part', 'move-part']);
 
 interface Work {
     blocks: BlocksFile;
@@ -191,6 +196,8 @@ interface Work {
     sortedGroups: Set<string>;
     /** types, overrides and copdef operations (src/blocks/database-edit.ts) */
     database: DatabaseEdits;
+    /** json operations: stringTypes, structs, fileTypes, groups (src/json/json-edit.ts) */
+    json: JsonEdits;
     /** Files that a `file` operation added, changed or removed. */
     filesEdited: Set<string>;
     /** Parts that an `add-block` operation created. */
@@ -1063,6 +1070,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         joined: new Set(),
         sortedGroups: new Set(Object.entries(current).filter(([, m]) => isSorted(m)).map(([g]) => g)),
         database: new DatabaseEdits(project, db),
+        json: new JsonEdits(project),
         filesEdited: new Set(),
         addedParts: new Set(),
         partsEdited: new Set(),
@@ -1088,6 +1096,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
             case 'to-file': opToFile(w, spec, where, errors, fileNames, fileTypes); break;
             case 'file-tail': opFileTail(w, spec, where, errors, fileNames); break;
             case 'types': case 'overrides': case 'copdef': case 'rewrites': case 'labels': w.log.push(...w.database.apply(spec, where, errors)); break;
+            case 'json': w.log.push(...w.json.apply(spec, where, errors)); break;
             case 'file': opFile(w, spec, where, errors, fileNames, fileTypes); break;
             case 'add-block': opAddBlock(w, spec, where, errors, fileNames); break;
             case 'part': opPart(w, spec, where, errors, warnings, fileNames); break;
@@ -1095,6 +1104,8 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     });
     w.database.finish(errors);
     if (w.database.size) w.changed = true;
+    w.json.finish(errors, warnings);
+    if (w.json.size) w.changed = true;
     console.log(`Blocks: ${raw.length} operation(s)`);
     for (const l of w.log) console.log(l);
     if (errors.length > 0) return null;
@@ -1145,8 +1156,8 @@ export async function applyBlocks(project: Project, specPath: string, options: B
 
     // ------------------------------------------------------------------ verification (scratch extract + rebuild, before and after)
     const snap = (blocks: BlocksFile, transforms: Record<string, any>, notes: Map<string, string>, files: Snapshot['files']): Snapshot => ({ blocks, transforms, blockNotes: Object.fromEntries(notes), files });
-    const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels') };
-    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, bootstrapOk);
+    const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: w.json.module(db) };
+    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0 || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, bootstrapOk);
     for (const e of verify.errors) errors.push(e);
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);
@@ -1170,6 +1181,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     if (JSON.stringify(w.files) !== JSON.stringify(currentFiles)) writes.set(filesJsonPath, withEol(serializeFiles(w.files, filesText), eolOf(filesText)));
     if (JSON.stringify(w.transforms) !== JSON.stringify(currentTransforms)) writes.set(transformsPath, withEol(JSON.stringify(w.transforms, null, 4) + '\n', eolOf(transformsText)));
     for (const [p, text] of w.database.writes()) writes.set(p, text);
+    for (const [p, , text] of w.json.writes()) writes.set(p, text);
 
     // text that mentions a renamed block (names that are also labels are left alone)
     const textMap = new Map<string, string>();

@@ -12,6 +12,7 @@ import { applyNames, checkNames } from './notes/names.ts';
 import { runAudit } from './audit/audit.ts';
 import { applyBlocks } from './blocks/blocks-edit.ts';
 import { runCensus } from './census/census.ts';
+import { applyJson } from './json/json-edit.ts';
 
 type Values = Record<string, string | boolean | undefined>;
 interface Command {
@@ -62,6 +63,14 @@ const COMMANDS: Record<string, Command> = {
         options: { 'dry-run': flag },
         async run(project, args, v) {
             return args.length !== 1 ? null : (await applyBlocks(project, args[0], { dryRun: v['dry-run'] === true })).ok;
+        },
+    },
+    json: {
+        usage: 'json <spec.json> [--dry-run]',
+        summary: 'set or remove values in stringTypes.json, structs.json, fileTypes.json, groups.json, verified by a scratch rebuild',
+        options: { 'dry-run': flag },
+        async run(project, args, v) {
+            return args.length !== 1 ? null : (await applyJson(project, args[0], { dryRun: v['dry-run'] === true })).ok;
         },
     },
     census: {

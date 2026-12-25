@@ -1,0 +1,167 @@
+// `json`: path-addressed edits of a region's plain JSON files, in the file's own layout, and the stringTypes checks.
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { editText, stringSlots, applyJson, diffLines } from '../src/json/json-edit.ts';
+import { makeProject } from './helpers.ts';
+
+type Key = string | number;
+
+const strings = `{
+  "DialogString": {
+    "delimiter": "\`",
+    "layers": [
+      {
+        "map": [
+          "a", "b", "c", "d",
+          "e", " ", null, "h"
+        ]
+      }
+    ],
+    "dictionaries": {
+      "kanji1": { "command": 128, "entries": ["一", "ー", "x"] }
+    }
+  }
+}
+`;
+
+describe('json: editText', () => {
+    test('replaces one value where it stands and keeps the rest of the layout', () => {
+        const out = editText(strings, ['DialogString', 'dictionaries', 'kanji1', 'entries', '$1'], { set: '口' });
+        assert.equal(out, strings.replace('"ー"', '"口"'));
+        assert.equal(editText(strings, ['DialogString', 'layers', 0, 'map', 6], { set: 'g' }), strings.replace('null', '"g"'));
+        assert.equal(editText(strings, ['DialogString', 'layers', '0', 'map', '$6'], { set: 'g' }), strings.replace('null', '"g"'));
+    });
+
+    test('adds a key at the end of its object, on its own line in a multi-line object', () => {
+        const out = editText(strings, ['DialogString', 'terminator'], { set: 204 });
+        assert.match(out, /"dictionaries": \{[\s\S]*?\n {4}\},\n {4}"terminator": 204\n {2}\}/);
+        assert.deepEqual(JSON.parse(out).DialogString.terminator, 204);
+        const one = editText(strings, ['DialogString', 'dictionaries', 'kanji1', 'base'], { set: 0 });
+        assert.match(one, /"entries": \["一", "ー", "x"\], "base": 0 \}/);
+    });
+
+    test('removes a key, first, middle or last', () => {
+        for (const key of ['command', 'entries']) {
+            const out = editText(strings, ['DialogString', 'dictionaries', 'kanji1', key], { remove: true });
+            const want = JSON.parse(strings); delete want.DialogString.dictionaries.kanji1[key];
+            assert.deepEqual(JSON.parse(out), want);
+        }
+        const out = editText(strings, ['DialogString', 'delimiter'], { remove: true });
+        assert.deepEqual(Object.keys(JSON.parse(out).DialogString), ['layers', 'dictionaries']);
+    });
+
+    test('appends at the array length, and refuses what does not fit', () => {
+        assert.deepEqual(JSON.parse(editText(strings, ['DialogString', 'dictionaries', 'kanji1', 'entries', 3], { set: 'y' })).DialogString.dictionaries.kanji1.entries, ['一', 'ー', 'x', 'y']);
+        assert.throws(() => editText(strings, ['DialogString', 'dictionaries', 'kanji1', 'entries', 5], { set: 'y' }), /past the end/);
+        assert.throws(() => editText(strings, ['DialogString', 'dictionaries', 'kanji1', 'entries', 1], { remove: true }), /set it to null/);
+        assert.throws(() => editText(strings, ['DialogString', 'nope', 'x'], { set: 1 }), /does not exist/);
+        assert.throws(() => editText(strings, ['DialogString', 'layers', 'x'], { set: 1 }), /not an index/);
+    });
+
+    test('keeps CRLF line ends', () => {
+        const crlf = strings.replace(/\n/g, '\r\n');
+        assert.equal(editText(crlf, ['DialogString', 'dictionaries', 'kanji1', 'entries', 1], { set: '口' }), crlf.replace('"ー"', '"口"'));
+    });
+});
+
+describe('json: stringTypes', () => {
+    test('slots of every character, by layer and dictionary', () => {
+        const slots = stringSlots(JSON.parse(strings)).get('DialogString')!;
+        assert.deepEqual(slots.get('ー'), ['kanji1[$01]']);
+        assert.deepEqual(slots.get(' '), ['layers[0][$05]']);
+        assert.equal(slots.has('null'), false);
+    });
+
+    const run = async (spec: unknown[], text = strings) => {
+        const p = makeProject();
+        writeFileSync(join(p.project.dbDir, 'stringTypes.json'), text);
+        const specPath = join(p.root, 'spec.json');
+        writeFileSync(specPath, JSON.stringify(spec));
+        const project = { ...p.project, loadDb: async () => ({ strings: JSON.parse(text), blocks: {}, transforms: {} }) as any };
+        const saved = [console.log, console.warn, console.error];
+        console.log = console.warn = console.error = () => {};
+        try { return { r: await applyJson(project, specPath), text: () => readFileSync(join(p.project.dbDir, 'stringTypes.json'), 'utf-8'), cleanup: p.cleanup }; }
+        finally { [console.log, console.warn, console.error] = saved; }
+    };
+
+    test('refuses a character mapped to two slots, and a non-string slot', async () => {
+        const dup = await run([{ file: 'stringTypes', path: ['DialogString', 'dictionaries', 'kanji1', 'entries', 0], set: 'ー' }]);
+        try {
+            assert.equal(dup.r.ok, false);
+            assert.match(dup.r.errors.join('\n'), /'ー' is mapped to kanji1\[\$00\] and kanji1\[\$01\]/);
+            assert.equal(dup.text(), strings);
+        } finally { dup.cleanup(); }
+        const num = await run([{ file: 'stringTypes', path: ['DialogString', 'layers', 0, 'map', 0], set: 5 }]);
+        try { assert.match(num.r.errors.join('\n'), /non-empty string/); } finally { num.cleanup(); }
+    });
+
+    test('refuses the files other commands own, naming the command', async () => {
+        for (const [file, re] of [
+            ['blocks', /npm run blocks/], ['files', /npm run blocks/], ['transforms', /npm run blocks/], ['types', /op "types"/],
+            ['overrides', /op "overrides"/], ['copdef', /op "copdef"/], ['rewrites', /op "rewrites"/], ['labels', /op "labels"/],
+            ['names', /npm run names/], ['aliases', /npm run names/], ['comments', /npm run merge/], ['blockNotes', /npm run merge/],
+            ['config', /hand edit; never pinnedLayout/], ['byteExact', /npm test/], ['other', /edits only stringTypes.json/],
+        ] as const) {
+            const t = await run([{ file, path: ['x'], set: 1 }]);
+            try { assert.match(t.r.errors.join('\n'), re, file); } finally { t.cleanup(); }
+        }
+    });
+
+    test('refuses a file outside the region folder', async () => {
+        for (const file of ['../us/stringTypes', 'regions/us/stringTypes', '..\\stringTypes', '/etc/stringTypes', 'notes/x']) {
+            const t = await run([{ file, path: ['DialogString'], set: {} }]);
+            try { assert.match(t.r.errors.join('\n'), /without folder/, file); } finally { t.cleanup(); }
+        }
+    });
+
+    test('refuses bad operations', async () => {
+        for (const [op, re] of [
+            [{ file: 'stringTypes', path: ['DialogString'], set: {}, remove: true }, /either 'set'/],
+            [{ file: 'stringTypes', path: ['DialogString'] }, /either 'set'/],
+            [{ file: 'stringTypes', path: ['DialogString'], remove: false }, /'remove' must be true/],
+            [{ file: 'stringTypes', path: ['DialogString'], value: 1 }, /unknown key/],
+            [{ file: 'stringTypes', path: [], set: 1 }, /non-empty array/],
+            [{ op: 'json', file: 'stringTypes', path: ['DialogString'], set: {} }, /belongs to a blocks spec/],
+            [{ file: 'structs', path: ['x'], set: {} }, /no structs.json of its own/],
+        ] as const) {
+            const t = await run([op]);
+            try { assert.match(t.r.errors.join('\n'), re, JSON.stringify(op)); } finally { t.cleanup(); }
+        }
+    });
+
+    test('refuses a slot that does not exist or a bad character', async () => {
+        const slot = (k: Key, value: unknown, table: Key[] = ['dictionaries', 'kanji1', 'entries']) => ({ file: 'stringTypes', path: ['DialogString', ...table, k], set: value });
+        for (const [op, re] of [
+            [slot('$03', 'y'), /no such slot: the table has 3 slots \(\$00-\$2\)/],
+            [slot(8, 'y', ['layers', 0, 'map']), /no such slot: the map has 8 slots/],
+            [slot('$01', ''), /non-empty string/],
+            [slot('$01', 5), /non-empty string/],
+            [slot('$01', 'a`b'), /contains the delimiter/],
+            [{ file: 'stringTypes', path: ['DialogString', 'dictionaries', 'kanji1', 'entries', 1, 'x'], set: 'y' }, /last step of the path/],
+        ] as const) {
+            const t = await run([op]);
+            try { assert.match(t.r.errors.join('\n'), re, JSON.stringify(op)); assert.equal(t.text(), strings); } finally { t.cleanup(); }
+        }
+    });
+
+    test('refuses a change of the top-level shape', async () => {
+        for (const [op, re] of [
+            [{ file: 'stringTypes', path: ['DialogString'], set: 'x' }, /would change from object to value/],
+            [{ file: 'stringTypes', path: ['NewString'], set: [1] }, /must be an object/],
+        ] as const) {
+            const t = await run([op]);
+            try { assert.match(t.r.errors.join('\n'), re, JSON.stringify(op)); } finally { t.cleanup(); }
+        }
+    });
+
+    test('a change that sets what is there is nothing to change', async () => {
+        const t = await run([{ file: 'stringTypes', path: ['DialogString', 'dictionaries', 'kanji1', 'entries', 1], set: 'ー' }]);
+        try { assert.equal(t.r.ok, true); assert.deepEqual(t.r.filesChanged, []); } finally { t.cleanup(); }
+    });
+});
+
+test('json: diffLines shows the changed lines with their numbers', () => {
+    assert.deepEqual(diffLines('a\nb\nc\n', 'a\nB\nc\n'), ['-2: b', '+2: B']);
+});

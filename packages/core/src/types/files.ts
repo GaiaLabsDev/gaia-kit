@@ -79,7 +79,7 @@ export class ChunkFile {
     this.upper = type.upper ?? undefined;
   }
   
-  public enrichWithRawDataFromDbFile(file: DbFile, rom: Uint8Array, compression: ICompressionProvider | undefined): void {
+  public enrichWithRawDataFromDbFile(file: DbFile, rom: Uint8Array, compression: ICompressionProvider | undefined, codecs?: Record<string, () => ICompressionProvider>): void {
     this.upper = file.upper ?? this.type.upper ?? this.upper;
     this.size = file.size;
     this.location = file.start;
@@ -123,7 +123,7 @@ export class ChunkFile {
       length += fileType.header;
     }
     let fileData: Uint8Array;
-    const provider = this.compressed === true ? resolveCompression(this.compression, compression) : undefined;
+    const provider = this.compressed === true ? resolveCompression(this.compression, compression, codecs) : undefined;
     if (provider) {
       this.packedData = rom.slice(packedStart, packedStart + this.size);
       const expanded = provider.expand(rom, start, length);

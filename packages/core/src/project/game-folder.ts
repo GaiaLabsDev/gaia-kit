@@ -13,6 +13,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DbGameRomModule, DbMemberType } from '../database/modules';
+import type { ICompressionProvider } from '../types/compression';
 import type { ByteExactOptions } from './byte-exact';
 import { CORE_VERSION } from '../version';
 import addressingModes from '../../snes/addressingModes.json' with { type: 'json' };
@@ -234,15 +235,24 @@ export async function loadGameFolder(folder: string, region: string, options: Ga
     collect(`notes/${region}/comments`);
 
     let memberTypes: Record<string, DbMemberType> | undefined;
+    let codecs: Record<string, () => ICompressionProvider> | undefined;
     if (manifest.code !== undefined) {
         if (!options.allowCode) throw new Error(`${manifest.id} contains code (${manifest.code}) that loading it would run; pass allowCode if you trust this folder`);
         const code = await import(pathToFileURL(join(folder, manifest.code)).href);
-        if (typeof code.default !== 'function') throw new Error(`${manifest.code} must export a default function: (region) => member types`);
-        memberTypes = await code.default(region);
+        // default: (region) => member types; compression: codecs by name, or (region) => codecs
+        if (code.default === undefined && code.compression === undefined) throw new Error(`${manifest.code} must export a default function (region) => member types, or compression`);
+        if (code.default !== undefined && typeof code.default !== 'function') throw new Error(`${manifest.code}: the default export must be a function: (region) => member types`);
+        if (code.default) memberTypes = await code.default(region);
+        if (code.compression !== undefined) {
+            codecs = typeof code.compression === 'function' ? await code.compression(region) : code.compression;
+            for (const [name, create] of Object.entries(codecs ?? {})) if (typeof create !== 'function') throw new Error(`${manifest.code}: compression.${name} must be a function that returns a codec ({ expand, compact })`);
+        }
     }
 
     const patchesDir = join(folder, 'patches', region);
-    return { ...gameModuleFromFiles(files, region, memberTypes), folder, patchesDir: existsSync(patchesDir) ? patchesDir : undefined };
+    const game = gameModuleFromFiles(files, region, memberTypes);
+    if (codecs) game.module.compression = codecs;
+    return { ...game, folder, patchesDir: existsSync(patchesDir) ? patchesDir : undefined };
 }
 
 export interface GameWorkspace {
