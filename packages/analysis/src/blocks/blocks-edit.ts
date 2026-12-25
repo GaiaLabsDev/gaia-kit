@@ -86,7 +86,10 @@
  *   { "op": "file", "name": "filler_0EB9FD", "group": "unused", "scene": "", "start": 973309, "end": 973312, "type": "Filler" }
  *   { "op": "file", "name": "palette_1B4166", "remove": true }
  *       Edits files.json. An existing file takes the keys given (`start`, `end`, `type`, `compressed`: true or false;
+ *       `chain`: the name of a chain of records a loader walks, `upper`: HiROM half of a bank, each `null` to remove it;
  *       `group` and `scene` move it); a new name needs `group`, `start`, `end` and `type` (`scene` defaults to "");
+ *       The files of a chain must lie back to back in files.json order (in HiROM a chain may go on in the same half of the
+ *       next bank), share one `upper`, and an `upper` file must start in that half (see chainErrors).
  *       `remove` drops the entry, and its bytes must then belong to something else in the same spec or stay unmapped.
  *       The type must be one of <db>/fileTypes.json, or one an earlier json operation of the spec adds. No two files may overlap, and no file may overlap a part.
  *       The byte-exact test must pass after the change. Re-appliable.
@@ -167,7 +170,7 @@ const ALLOWED: Record<string, string[]> = {
     'rewrites': ['op', 'set', 'row', 'note'],
     'json': ['op', ...JSON_OP_KEYS],
     'labels': ['op', 'set', 'row', 'note'],
-    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'remove', 'row', 'note'],
+    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'chain', 'upper', 'remove', 'row', 'note'],
     'add-block': ['op', 'block', 'group', 'scene', 'movable', 'order', 'parts', 'createGroup', 'row', 'note'],
     'part': ['op', 'part', 'start', 'end', 'type', 'to', 'create', 'remove', 'row', 'note'],
 };
@@ -837,6 +840,8 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     for (const k of ['start', 'end']) if (k in spec && (!Number.isInteger(spec[k]) || (spec[k] as number) < 0)) { errors.push(`${where}: '${k}' must be a non-negative integer file offset`); return; }
     if ('type' in spec && (typeof spec.type !== 'string' || !(spec.type in fileTypes))) { errors.push(`${where}: 'type' must be a file type of <db>/fileTypes.json, or one that an earlier json operation adds`); return; }
     if ('compressed' in spec && typeof spec.compressed !== 'boolean') { errors.push(`${where}: 'compressed' must be true or false`); return; }
+    if ('chain' in spec && spec.chain !== null && (typeof spec.chain !== 'string' || !IDENT.test(spec.chain))) { errors.push(`${where}: 'chain' must be a name (an identifier) or null`); return; }
+    if ('upper' in spec && spec.upper !== null && typeof spec.upper !== 'boolean') { errors.push(`${where}: 'upper' must be true, false or null`); return; }
     if ('group' in spec && (typeof spec.group !== 'string' || !PATH_PART.test(spec.group))) { errors.push(`${where}: 'group' must be a folder name`); return; }
     if ('scene' in spec && (typeof spec.scene !== 'string' || (spec.scene !== '' && !PATH_PART.test(spec.scene)))) { errors.push(`${where}: 'scene' must be a folder name or ""`); return; }
     const found = fileEntries(w.files).get(name);
@@ -856,7 +861,7 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     if (!found) {
         for (const k of ['group', 'start', 'end', 'type']) if (!(k in spec)) { errors.push(`${where}: new file '${name}' needs '${k}'`); return; }
         if (groupOf(w, name) !== null || partOwner(w).has(name)) { errors.push(`${where}: '${name}' is already a block or part name`); return; }
-        const entry: Record<string, any> = { start: spec.start, end: spec.end, type: spec.type, ...(spec.compressed === true ? { compressed: true } : {}) };
+        const entry: Record<string, any> = { start: spec.start, end: spec.end, type: spec.type, ...(spec.compressed === true ? { compressed: true } : {}), ...(typeof spec.upper === 'boolean' ? { upper: spec.upper } : {}), ...(typeof spec.chain === 'string' ? { chain: spec.chain } : {}) };
         if (entry.start >= entry.end) { errors.push(`${where}: 'start' must be below 'end'`); return; }
         ((w.files[spec.group as string] ??= {})[(spec.scene ?? '') as string] ??= {})[name] = entry;
         fileNames.add(name);
@@ -870,6 +875,7 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     const next: Record<string, any> = { ...entry };
     for (const k of ['start', 'end', 'type']) if (k in spec) next[k] = spec[k];
     if (spec.compressed === true) next.compressed = true; else if (spec.compressed === false) delete next.compressed;
+    for (const k of ['upper', 'chain']) if (k in spec) { if (spec[k] === null) delete next[k]; else next[k] = spec[k]; }
     if (next.start >= next.end) { errors.push(`${where}: 'start' must be below 'end'`); return; }
     const ng = (spec.group ?? g) as string, nsc = (spec.scene ?? sc) as string;
     if (JSON.stringify(next) === old && ng === g && nsc === sc) { w.log.push(`  =file     ${name} (already so)`); return; }
@@ -883,7 +889,8 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     }
     w.filesEdited.add(name);
     w.changed = true;
-    w.log.push(`  file     ${name} ${entry.start}..${entry.end} ${entry.type}${entry.compressed ? ' compressed' : ''} -> ${next.start}..${next.end} ${next.type}${next.compressed ? ' compressed' : ''}${ng !== g || nsc !== sc ? ` in ${ng}/${nsc || '-'}` : ''}`);
+    const extra = (e: Record<string, any>) => `${e.compressed ? ' compressed' : ''}${e.chain !== undefined ? ` chain ${e.chain}` : ''}${e.upper !== undefined ? ` upper ${e.upper}` : ''}`;
+    w.log.push(`  file     ${name} ${entry.start}..${entry.end} ${entry.type}${extra(entry)} -> ${next.start}..${next.end} ${next.type}${extra(next)}${ng !== g || nsc !== sc ? ` in ${ng}/${nsc || '-'}` : ''}`);
 }
 
 function opAddBlock(w: Work, spec: Raw, where: string, errors: string[], fileNames: ReadonlySet<string>): void {
@@ -971,6 +978,31 @@ export function fileRanges(e: { start: number; end: number; split?: boolean }): 
         s = halfEnd;
     }
     return out;
+}
+
+/**
+ * Chains (files.json `chain`), as core's RomLayout places them: the files of one chain, in files.json order, lie back to
+ * back (in HiROM a chain may also go on from the end of a half of a bank to the same half of the next bank), all with the
+ * same `upper`, and in HiROM a file with `upper` starts in that half.
+ */
+export function chainErrors(files: Work['files'], bankShift: number): string[] {
+    const errors: string[] = [];
+    const chains = new Map<string, Array<[string, any]>>();
+    for (const [n, [, , e]] of fileEntries(files)) if (typeof (e as any).chain === 'string') { const c = chains.get((e as any).chain) ?? []; c.push([n, e]); chains.set((e as any).chain, c); }
+    const hi = bankShift === 16;
+    for (const [chain, members] of chains) {
+        const uppers = new Set(members.map(([, e]) => e.upper));
+        if (uppers.size > 1) errors.push(`chain '${chain}': its files do not share one 'upper' (${[...uppers].map(String).join(', ')})`);
+        for (let i = 0; i < members.length; i++) {
+            const [n, e] = members[i];
+            if (hi && typeof e.upper === 'boolean' && ((e.start & 0x8000) !== 0) !== e.upper) errors.push(`chain '${chain}': file '${n}' (${e.start}..${e.end}) starts in the ${e.upper ? 'lower' : 'upper'} half of a bank, but has upper ${e.upper}`);
+            if (i === 0) continue;
+            const [pn, p] = members[i - 1];
+            const next = p.end === e.start || (hi && (p.end & 0x7FFF) === 0 && e.start === p.end + 0x8000);
+            if (!next) errors.push(`chain '${chain}': file '${n}' (${e.start}..${e.end}) does not start where '${pn}' (${p.start}..${p.end}) ends`);
+        }
+    }
+    return errors;
 }
 
 /** Overlaps of files with files and of files with parts (validateStructure checks parts against parts). */
@@ -1157,6 +1189,8 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     for (const e of validateStructure(w.blocks, fileNames, project.bankShift)) (before.has(e) ? warnings : errors).push(before.has(e) ? `already so before: ${e}` : e);
     const overlapsBefore = new Set(fileOverlaps(current, currentFiles));
     for (const e of fileOverlaps(w.blocks, w.files)) (overlapsBefore.has(e) ? warnings : errors).push(overlapsBefore.has(e) ? `already so before: ${e}` : e);
+    const chainsBefore = new Set(chainErrors(currentFiles, project.bankShift));
+    for (const e of chainErrors(w.files, project.bankShift)) (chainsBefore.has(e) ? warnings : errors).push(chainsBefore.has(e) ? `already so before: ${e}` : e);
     for (const key of Object.keys(w.transforms)) {
         if (w.transforms[key]?.length && groupOf(w, key) === null) errors.push(`transforms.json has rules for '${key}', which is not a block`);
     }

@@ -1,7 +1,7 @@
 // The formats `blocks` reads and writes: one-part blocks, files.json layouts, type names with a bank suffix.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, BOOTSTRAP_OPS, notBootstrap } from '../src/blocks/blocks-edit.ts';
+import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors, BOOTSTRAP_OPS, notBootstrap } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson } from './helpers.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -146,6 +146,66 @@ describe('blocks: file and add-block', () => {
     test('a spec with other operations does not bootstrap', async () => {
         const r = await plan([{ op: 'set', block: 'alpha_block', group: 'engine' }]);
         try { assert.equal(r.plan?.bootstrapOk ?? false, false); } finally { r.cleanup(); }
+    });
+});
+
+describe('chains', () => {
+    // IoG JP sfx: size-prefixed records a loader walks from $C5:0000, in the lower halves of banks (sfx13 is split)
+    const sfx = (extra: object = {}) => ({ sfx: { '': {
+        sfx12: { start: 352000, end: 357364, type: 'Sound', ...extra },
+        sfx13: { start: 357364, end: 395201, type: 'Sound', split: true, ...extra },
+        sfx14: { start: 395201, end: 396000, type: 'Sound', ...extra },
+    } } });
+    const plan = async (ops: unknown[], files: unknown) => {
+        const p = makeProject();
+        writeJson(p.root, 'db-us/files.json', files);
+        const project = { ...p.project, fileTypes: { Sound: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try { return { plan: await planBlocks(project, ops, errors, warnings), errors, cleanup: p.cleanup }; }
+        finally { console.log = log; }
+    };
+
+    test('the file op sets and removes chain and upper', async () => {
+        const r = await plan([
+            { op: 'file', name: 'sfx12', chain: 'sfx', upper: false },
+            { op: 'file', name: 'sfx13', chain: 'sfx', upper: false },
+            { op: 'file', name: 'sfx14', chain: 'sfx', upper: false },
+        ], sfx());
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.files.sfx[''].sfx13, { start: 357364, end: 395201, type: 'Sound', split: true, upper: false, chain: 'sfx' });
+            assert.equal(r.plan!.bootstrapOk, true);
+            assert.deepEqual(chainErrors(r.plan!.w.files, 16), []);
+        } finally { r.cleanup(); }
+        const off = await plan([{ op: 'file', name: 'sfx13', chain: null, upper: null }], sfx({ chain: 'sfx', upper: false }));
+        try { assert.deepEqual(off.errors, []); assert.deepEqual(off.plan!.w.files.sfx[''].sfx13, { start: 357364, end: 395201, type: 'Sound', split: true }); } finally { off.cleanup(); }
+    });
+
+    test('a file already in its chain is left as it is', async () => {
+        const r = await plan([{ op: 'file', name: 'sfx12', chain: 'sfx', upper: false }], sfx({ chain: 'sfx', upper: false }));
+        try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.changed, false); } finally { r.cleanup(); }
+    });
+
+    test('a chain or upper of the wrong kind is refused', async () => {
+        const r = await plan([{ op: 'file', name: 'sfx12', chain: 'not a name' }], sfx());
+        try { assert.match(r.errors[0], /'chain' must be/); } finally { r.cleanup(); }
+        const u = await plan([{ op: 'file', name: 'sfx12', upper: 1 }], sfx());
+        try { assert.match(u.errors[0], /'upper' must be/); } finally { u.cleanup(); }
+    });
+
+    test('chained files lie back to back, in one half of a bank', () => {
+        assert.deepEqual(chainErrors(sfx({ chain: 'sfx', upper: false }) as any, 16), []);
+        const gap = sfx({ chain: 'sfx' }) as any; gap.sfx[''].sfx14.start = 395300;
+        assert.match(chainErrors(gap, 16)[0], /'sfx14' .* does not start where 'sfx13'/);
+        const mixed = sfx({ chain: 'sfx', upper: false }) as any; mixed.sfx[''].sfx14.upper = true;
+        assert.match(chainErrors(mixed, 16).join('\n'), /do not share one 'upper'/);
+        const wrongHalf = sfx({ chain: 'sfx', upper: true }) as any;
+        assert.match(chainErrors(wrongHalf, 16)[0], /starts in the lower half/);
+        // HiROM: a record that ends a half goes on in the same half of the next bank
+        const hop = { s: { '': { a: { start: 0x10000, end: 0x18000, type: 'Sound', chain: 'c', upper: false }, b: { start: 0x20000, end: 0x20010, type: 'Sound', chain: 'c', upper: false } } } };
+        assert.deepEqual(chainErrors(hop as any, 16), []);
+        assert.equal(chainErrors(hop as any, 15).length, 1); // LoROM runs straight on
     });
 });
 
