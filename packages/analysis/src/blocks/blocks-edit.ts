@@ -79,6 +79,25 @@
  *   { "op": "types" | "overrides" | "copdef", "set": { ... } }
  *       Change types.json, overrides.json or copdef.json, checked in the same scratch rebuild: src/blocks/database-edit.ts.
  *
+ *   { "op": "file", "name": "map_fr35", "end": 973309 }
+ *   { "op": "file", "name": "filler_0EB9FD", "group": "unused", "scene": "", "start": 973309, "end": 973312, "type": "Filler" }
+ *   { "op": "file", "name": "palette_1B4166", "remove": true }
+ *       Edits files.json. An existing file takes the keys given (`start`, `end`, `type`, `compressed`: true or false;
+ *       `group` and `scene` move it); a new name needs `group`, `start`, `end` and `type` (`scene` defaults to "");
+ *       `remove` drops the entry, and its bytes must then belong to something else in the same spec or stay unmapped.
+ *       The type must be one of <db>/fileTypes.json. No two files may overlap, and no file may overlap a part.
+ *       The byte-exact test must pass after the change. Re-appliable.
+ *
+ *   { "op": "add-block", "block": "inventory_spritemap", "group": "system", "scene": "inventory",
+ *     "parts": { "inventory_spritemap": { "start": 1081344, "end": 1085191, "type": "&sprite_set" } } }
+ *       A new block over bytes that no part and no file covers (`scene`, `movable`, `order` optional; an unknown group needs
+ *       `"createGroup": true`). Its labels are new; the byte-exact test must pass after the change. Re-appliable.
+ *
+ * A project whose current blocks do not extract or rebuild (a region being mapped) can still take `types`, `overrides`,
+ * `copdef`, `file`, `add-block`, `file-tail` and `type` operations: then only the new state is checked, and it must
+ * extract, rebuild and pass the byte-exact test. A dry run reports the first error the new state still has, so a spec
+ * can be grown until it passes, and applied once.
+ *
  * Validation, before anything is written (one error aborts everything):
  *   - structure: no part crosses a bank, no two parts overlap, a non-movable block lies in one bank and every block fits one
  *     bank, block and part names are unique and do not collide with each other or with files.json, identifiers are valid
@@ -102,7 +121,7 @@ import { addAliases } from '../lib/aliases.ts';
 import { bankFileName, loadJsonFile, serializeJson } from '../lib/notes-common.ts';
 import { replaceWords } from '../lib/asm-index.ts';
 import { verifyRegroup } from './blocks-verify.ts';
-import { DatabaseEdits } from './database-edit.ts';
+import { DatabaseEdits, TYPE_NAME } from './database-edit.ts';
 import type { BlocksFile, Snapshot } from './blocks-verify.ts';
 import { relPath } from '../project.ts';
 import type { Project } from '../project.ts';
@@ -132,7 +151,12 @@ const ALLOWED: Record<string, string[]> = {
     'types': ['op', 'set', 'row', 'note'],
     'overrides': ['op', 'set', 'row', 'note'],
     'copdef': ['op', 'set', 'row', 'note'],
+    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'remove', 'row', 'note'],
+    'add-block': ['op', 'block', 'group', 'scene', 'movable', 'order', 'parts', 'createGroup', 'row', 'note'],
 };
+
+/** Operations that a project whose current blocks do not extract or rebuild may take (only the new state is checked). */
+const BOOTSTRAP_OPS = new Set(['types', 'overrides', 'copdef', 'file', 'add-block', 'file-tail', 'type']);
 
 interface Work {
     blocks: BlocksFile;
@@ -155,6 +179,10 @@ interface Work {
     sortedGroups: Set<string>;
     /** types, overrides and copdef operations (src/blocks/database-edit.ts) */
     database: DatabaseEdits;
+    /** Files that a `file` operation added, changed or removed. */
+    filesEdited: Set<string>;
+    /** Parts that an `add-block` operation created. */
+    addedParts: Set<string>;
     log: string[];
     changed: boolean;
 }
@@ -193,6 +221,7 @@ export function serializeBlocks(blocks: BlocksFile): string {
         lines.push(`    ${q(group)}: {`);
         const entries = Object.entries(members);
         entries.forEach(([name, b], bi) => {
+            if (b.parts === undefined) { lines.push(`        ${q(name)}: { ${Object.entries(b).map(([k, v]) => `${q(k)}: ${q(v)}`).join(', ')} }${bi < entries.length - 1 ? ',' : ''}`); return; }
             lines.push(`        ${q(name)}: {`);
             for (const [k, v] of Object.entries(b).filter(([k]) => k !== 'parts').sort((x, y) => rank(x[0]) - rank(y[0]))) lines.push(`            ${q(k)}: ${q(v)},`);
             lines.push('            "parts": {');
@@ -207,6 +236,62 @@ export function serializeBlocks(blocks: BlocksFile): string {
     });
     lines.push('}');
     return lines.join('\n') + '\n';
+}
+
+/** Block properties; the other keys of a one-part block (`{ "start", "end", "type", "scene" }`) belong to its part. */
+const BLOCK_KEYS = new Set(['scene', 'movable', 'order', 'base', 'postProcess', 'group']);
+
+/**
+ * gaia-core also reads a block of one part written without `parts` (`"name": { "start": 1, "end": 2, "type": "Code" }`,
+ * the part named as the block). The tool works on the `parts` form; `flat` remembers which blocks were written so.
+ */
+export function normalizeBlocks(raw: BlocksFile): { blocks: BlocksFile; flat: Map<string, string[]> } {
+    const blocks: BlocksFile = {}, flat = new Map<string, string[]>();
+    for (const [g, members] of Object.entries(raw)) {
+        blocks[g] = {};
+        for (const [name, b] of Object.entries<any>(members)) {
+            if (b.parts !== undefined && b.parts !== null) {
+                blocks[g][name] = Array.isArray(b.parts)
+                    ? { ...b, parts: Object.fromEntries((b.parts as number[][]).map(([start, end], i) => [`${name}_${i}`, { start, end }])) }
+                    : b;
+                continue;
+            }
+            const props: Record<string, any> = {}, part: Record<string, any> = {};
+            for (const [k, v] of Object.entries(b)) (BLOCK_KEYS.has(k) ? props : part)[k] = v;
+            blocks[g][name] = { ...props, parts: { [name]: part } };
+            flat.set(name, Object.keys(b));
+        }
+    }
+    return { blocks, flat };
+}
+
+/** The blocks with the one-part form back where the file had it (and for a new block of one part named after it, when the file uses that form). */
+function denormalizeBlocks(blocks: BlocksFile, flat: ReadonlyMap<string, string[]>, known: ReadonlySet<string>): BlocksFile {
+    const out: BlocksFile = {};
+    for (const [g, members] of Object.entries(blocks)) {
+        out[g] = {};
+        for (const [name, b] of Object.entries<any>(members)) {
+            const parts = Object.entries<any>(b.parts);
+            const one = parts.length === 1 && parts[0][0] === name;
+            if (one && (flat.has(name) || (!known.has(name) && flat.size > 0))) {
+                const { parts: _, ...props } = b;
+                const merged: Record<string, any> = { ...parts[0][1], ...props }, order = flat.get(name) ?? [];
+                const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? order.length : i; };
+                out[g][name] = Object.fromEntries(Object.entries(merged).sort((x, y) => rank(x[0]) - rank(y[0])));
+            } else out[g][name] = b;
+        }
+    }
+    return out;
+}
+
+/** blocks.json as it will be written: a file that is plain `JSON.stringify` output stays so, any other gets the canonical format. */
+export function writeBlocks(blocks: BlocksFile, flat: ReadonlyMap<string, string[]>, known: ReadonlySet<string>, original: string): string {
+    const out = denormalizeBlocks(blocks, flat, known);
+    const text = original.replace(/\r\n/g, '\n');
+    for (const indent of [2, 4, '\t']) {
+        try { if (JSON.stringify(JSON.parse(text), null, indent) + '\n' === text) return JSON.stringify(out, null, indent) + '\n'; } catch { /* not JSON: the caller reports it */ }
+    }
+    return serializeBlocks(out);
 }
 
 function walk(dir: string, out: string[], skip: (p: string) => boolean): void {
@@ -553,7 +638,7 @@ function opMovePart(w: Work, spec: Raw, where: string, errors: string[], warning
 function opType(w: Work, spec: Raw, where: string, errors: string[]): void {
     const part = spec.part, type = spec.type;
     if (typeof part !== 'string') { errors.push(`${where}: 'part' must be a part name`); return; }
-    if (typeof type !== 'string' || !/^[&@~]?[A-Za-z_][\w<>-]*(\([0-9A-Fa-f]+\))?!?$/.test(type)) { errors.push(`${where}: 'type' must be a type name`); return; }
+    if (typeof type !== 'string' || !TYPE_NAME.test(type)) { errors.push(`${where}: 'type' must be a type name`); return; }
     const owner = partOwner(w).get(part);
     if (owner === undefined) { errors.push(`${where}: part '${part}' does not exist`); return; }
     const group = groupOf(w, owner)!;
@@ -706,6 +791,166 @@ function opJoinParts(w: Work, spec: Raw, where: string, errors: string[]): void 
     w.log.push(`  join     ${part} + ${other} -> ${part} (${p.start}..${p.end}) ${p.type}`);
 }
 
+/** Every files.json entry: name -> [group, scene, entry]. */
+function fileEntries(files: Work['files']): Map<string, [string, string, Record<string, any>]> {
+    const m = new Map<string, [string, string, Record<string, any>]>();
+    for (const [g, scenes] of Object.entries(files)) for (const [sc, members] of Object.entries(scenes)) for (const [n, e] of Object.entries(members)) m.set(n, [g, sc, e]);
+    return m;
+}
+
+function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: Set<string>, fileTypes: Record<string, unknown>): void {
+    const name = spec.name;
+    if (typeof name !== 'string' || !IDENT.test(name)) { errors.push(`${where}: 'name' must be a valid identifier`); return; }
+    for (const k of ['start', 'end']) if (k in spec && (!Number.isInteger(spec[k]) || (spec[k] as number) < 0)) { errors.push(`${where}: '${k}' must be a non-negative integer file offset`); return; }
+    if ('type' in spec && (typeof spec.type !== 'string' || !(spec.type in fileTypes))) { errors.push(`${where}: 'type' must be a file type of <db>/fileTypes.json`); return; }
+    if ('compressed' in spec && typeof spec.compressed !== 'boolean') { errors.push(`${where}: 'compressed' must be true or false`); return; }
+    if ('group' in spec && (typeof spec.group !== 'string' || !PATH_PART.test(spec.group))) { errors.push(`${where}: 'group' must be a folder name`); return; }
+    if ('scene' in spec && (typeof spec.scene !== 'string' || (spec.scene !== '' && !PATH_PART.test(spec.scene)))) { errors.push(`${where}: 'scene' must be a folder name or ""`); return; }
+    const found = fileEntries(w.files).get(name);
+    if (spec.remove !== undefined) {
+        if (spec.remove !== true || Object.keys(spec).some(k => !['op', 'name', 'remove', 'row', 'note'].includes(k))) { errors.push(`${where}: 'remove' must be true and comes alone`); return; }
+        if (!found) { w.log.push(`  =file     ${name} (already absent)`); return; }
+        const [g, sc] = found;
+        delete w.files[g][sc][name];
+        if (Object.keys(w.files[g][sc]).length === 0) delete w.files[g][sc];
+        if (Object.keys(w.files[g]).length === 0) delete w.files[g];
+        fileNames.delete(name);
+        w.filesEdited.add(name);
+        w.changed = true;
+        w.log.push(`  file     ${name} removed (${found[2].start}..${found[2].end} ${found[2].type})`);
+        return;
+    }
+    if (!found) {
+        for (const k of ['group', 'start', 'end', 'type']) if (!(k in spec)) { errors.push(`${where}: new file '${name}' needs '${k}'`); return; }
+        if (groupOf(w, name) !== null || partOwner(w).has(name)) { errors.push(`${where}: '${name}' is already a block or part name`); return; }
+        const entry: Record<string, any> = { start: spec.start, end: spec.end, type: spec.type, ...(spec.compressed === true ? { compressed: true } : {}) };
+        if (entry.start >= entry.end) { errors.push(`${where}: 'start' must be below 'end'`); return; }
+        ((w.files[spec.group as string] ??= {})[(spec.scene ?? '') as string] ??= {})[name] = entry;
+        fileNames.add(name);
+        w.filesEdited.add(name);
+        w.changed = true;
+        w.log.push(`  file     ${name} added (${entry.start}..${entry.end} ${entry.type}${entry.compressed ? ' compressed' : ''}) in ${spec.group}/${spec.scene || '-'}`);
+        return;
+    }
+    const [g, sc, entry] = found;
+    const old = JSON.stringify(entry);
+    const next: Record<string, any> = { ...entry };
+    for (const k of ['start', 'end', 'type']) if (k in spec) next[k] = spec[k];
+    if (spec.compressed === true) next.compressed = true; else if (spec.compressed === false) delete next.compressed;
+    if (next.start >= next.end) { errors.push(`${where}: 'start' must be below 'end'`); return; }
+    const ng = (spec.group ?? g) as string, nsc = (spec.scene ?? sc) as string;
+    if (JSON.stringify(next) === old && ng === g && nsc === sc) { w.log.push(`  =file     ${name} (already so)`); return; }
+    // the entry keeps its place among its neighbours, and its keys their order
+    if (ng === g && nsc === sc) w.files[g][sc] = Object.fromEntries(Object.entries(w.files[g][sc]).map(([k, v]) => [k, k === name ? next : v]));
+    else {
+        delete w.files[g][sc][name];
+        if (Object.keys(w.files[g][sc]).length === 0) delete w.files[g][sc];
+        if (Object.keys(w.files[g]).length === 0) delete w.files[g];
+        ((w.files[ng] ??= {})[nsc] ??= {})[name] = next;
+    }
+    w.filesEdited.add(name);
+    w.changed = true;
+    w.log.push(`  file     ${name} ${entry.start}..${entry.end} ${entry.type}${entry.compressed ? ' compressed' : ''} -> ${next.start}..${next.end} ${next.type}${next.compressed ? ' compressed' : ''}${ng !== g || nsc !== sc ? ` in ${ng}/${nsc || '-'}` : ''}`);
+}
+
+function opAddBlock(w: Work, spec: Raw, where: string, errors: string[], fileNames: ReadonlySet<string>): void {
+    const block = spec.block, group = spec.group, parts = spec.parts;
+    if (typeof block !== 'string' || !IDENT.test(block)) { errors.push(`${where}: 'block' must be a valid identifier`); return; }
+    if (typeof group !== 'string') { errors.push(`${where}: 'group' must be a group of blocks.json`); return; }
+    if (parts === null || typeof parts !== 'object' || Array.isArray(parts) || Object.keys(parts).length === 0) { errors.push(`${where}: 'parts' must be an object of one or more parts`); return; }
+    const owners = partOwner(w);
+    const existing = groupOf(w, block);
+    if (existing !== null) {
+        const have = w.blocks[existing][block].parts;
+        if (JSON.stringify(have) === JSON.stringify(parts)) { w.log.push(`  =add-block ${block} (already)`); return; }
+        errors.push(`${where}: block '${block}' already exists`); return;
+    }
+    if (fileNames.has(block) || owners.has(block) && !(block in (parts as Raw))) { errors.push(`${where}: '${block}' is already a part or file name`); return; }
+    const out: Record<string, any> = {};
+    for (const [pn, p] of Object.entries(parts as Record<string, any>)) {
+        if (!IDENT.test(pn)) { errors.push(`${where}: part '${pn}' is not a valid identifier`); return; }
+        if (owners.has(pn) || fileNames.has(pn) || groupOf(w, pn) !== null && pn !== block) { errors.push(`${where}: '${pn}' is already a block, part or file name`); return; }
+        if (p === null || typeof p !== 'object' || !Number.isInteger(p.start) || !Number.isInteger(p.end) || p.start >= p.end || typeof p.type !== 'string') { errors.push(`${where}: part '${pn}' needs integer 'start' < 'end' and a 'type'`); return; }
+        if (Object.keys(p).some(k => !['start', 'end', 'type', 'order', ...DIRECT_KEYS].includes(k))) { errors.push(`${where}: part '${pn}' takes only start, end, type, order, ${DIRECT_KEYS.join(', ')}`); return; }
+        out[pn] = { ...p };
+    }
+    if (!ensureGroup(w, group, spec.createGroup === true, where, errors)) return;
+    const b: Record<string, any> = { parts: out };
+    applyProps(b, spec, where, errors);
+    w.blocks[group][block] = b;
+    for (const pn of Object.keys(out)) w.addedParts.add(pn);
+    w.touched.add(group);
+    w.changed = true;
+    w.log.push(`  add-block ${group}/${block}: ${Object.entries(out).map(([n, p]) => `${n} (${p.start}..${p.end} ${p.type})`).join(', ')}`);
+}
+
+/** Overlaps of files with files and of files with parts (validateStructure checks parts against parts). */
+function fileOverlaps(blocks: BlocksFile, files: Work['files']): string[] {
+    const spans: Array<{ start: number; end: number; what: string }> = [];
+    for (const [n, [, , e]] of fileEntries(files)) if (Number.isInteger(e.start) && Number.isInteger(e.end)) spans.push({ start: e.start, end: e.end, what: `file '${n}'` });
+    for (const members of Object.values(blocks)) for (const [bn, b] of Object.entries<any>(members)) for (const [pn, p] of Object.entries<any>(b.parts ?? {})) spans.push({ start: p.start, end: p.end, what: `part '${pn}' (${bn})` });
+    spans.sort((a, b) => a.start - b.start || a.end - b.end);
+    const errors: string[] = [];
+    let last = spans[0];
+    for (let i = 1; i < spans.length; i++) {
+        const s = spans[i];
+        if (s.start < last.end && (s.what.startsWith('file') || last.what.startsWith('file'))) errors.push(`${last.what} (${last.start}..${last.end}) and ${s.what} (${s.start}..${s.end}) overlap`);
+        if (s.end > last.end) last = s;
+    }
+    return errors;
+}
+
+/**
+ * files.json in the format the project keeps it. A file of one-line entries keeps, group by group and scene by scene, the
+ * indent it has and the form of its entries (`{"start":1,"end":2}` or `{ "start": 1, "end": 2 }`): tools have added
+ * sections in another form, and an edit must not rewrite them. A file of multi-line entries is written with its indent.
+ */
+export function serializeFiles(files: Work['files'], original: string): string {
+    const q = JSON.stringify;
+    interface Style { g: string; s: string; e: string; compact: boolean }
+    const styles = new Map<string, Style>();
+    let first: Style | null = null;
+    let depth = 0, group = '', scene = '', gi = '', si = '';
+    for (const line of original.split(/\r?\n/)) {
+        const t = line.trim();
+        if (t === '{' && depth === 0) { depth = 1; continue; }
+        if (t.startsWith('}')) { depth--; continue; }
+        const m = /^(\s*)"((?:[^"\\]|\\.)*)":\s*(.*?),?$/.exec(line);
+        if (!m) continue;
+        if (m[3] === '{') {
+            if (depth === 1) { group = JSON.parse(`"${m[2]}"`); gi = m[1]; }
+            else if (depth === 2) { scene = JSON.parse(`"${m[2]}"`); si = m[1]; }
+            depth++;
+            continue;
+        }
+        if (depth === 3 && m[3].startsWith('{') && m[3].endsWith('}')) {
+            const st: Style = { g: gi, s: si, e: m[1], compact: !m[3].startsWith('{ "') };
+            first ??= st;
+            if (!styles.has(`${group}\u0000${scene}`)) styles.set(`${group}\u0000${scene}`, st);
+            if (!styles.has(group)) styles.set(group, st);
+        }
+    }
+    if (first === null) return JSON.stringify(files, null, /^( +|\t)"/m.exec(original)?.[1] ?? '  ') + '\n';
+    const entry = (e: Record<string, any>, compact: boolean) => compact ? q(e) : `{ ${Object.entries(e).map(([k, v]) => `${q(k)}: ${q(v)}`).join(', ')} }`;
+    const lines: string[] = ['{'];
+    const groups = Object.entries(files);
+    groups.forEach(([g, scenes], gIx) => {
+        const gs = styles.get(g) ?? first!;
+        lines.push(`${gs.g}${q(g)}: {`);
+        const sc = Object.entries(scenes);
+        sc.forEach(([s, members], sIx) => {
+            const ss = styles.get(`${g}\u0000${s}`) ?? gs;
+            lines.push(`${ss.s}${q(s)}: {`);
+            const m = Object.entries(members);
+            m.forEach(([n, e], i) => lines.push(`${ss.e}${q(n)}: ${entry(e, ss.compact)}${i < m.length - 1 ? ',' : ''}`));
+            lines.push(`${ss.s}}${sIx < sc.length - 1 ? ',' : ''}`);
+        });
+        lines.push(`${gs.g}}${gIx < groups.length - 1 ? ',' : ''}`);
+    });
+    lines.push('}');
+    return lines.join('\n') + '\n';
+}
+
 // ---------------------------------------------------------------------------------------------------------------- command
 
 /** The state of the project, and the operations of a spec applied to a copy of it in memory (nothing is written). */
@@ -714,8 +959,9 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     const blocksPath = join(project.dbDir, 'blocks.json');
     const blocksText = readFileSync(blocksPath, 'utf-8');
     const blocksEol = eolOf(blocksText);
-    const current = JSON.parse(blocksText) as BlocksFile;
-    if (withEol(serializeBlocks(current), blocksEol) !== blocksText) warnings.push(`${project.db}/blocks.json is not in the canonical format; the tool will rewrite it in that format`);
+    const { blocks: current, flat: flatBlocks } = normalizeBlocks(JSON.parse(blocksText) as BlocksFile);
+    const knownBlocks = new Set(Object.values(current).flatMap(m => Object.keys(m)));
+    if (withEol(writeBlocks(current, flatBlocks, knownBlocks, blocksText), blocksEol) !== blocksText) warnings.push(`${project.db}/blocks.json is not in the canonical format; the tool will rewrite it in that format`);
     const transformsPath = join(project.dbDir, 'transforms.json');
     const transformsText = existsSync(transformsPath) ? readFileSync(transformsPath, 'utf-8') : '{}';
     const currentTransforms = JSON.parse(transformsText) as Record<string, any>;
@@ -747,6 +993,8 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         joined: new Set(),
         sortedGroups: new Set(Object.entries(current).filter(([, m]) => isSorted(m)).map(([g]) => g)),
         database: new DatabaseEdits(project, db),
+        filesEdited: new Set(),
+        addedParts: new Set(),
         log: [],
         changed: false,
     };
@@ -769,6 +1017,8 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
             case 'to-file': opToFile(w, spec, where, errors, fileNames, fileTypes); break;
             case 'file-tail': opFileTail(w, spec, where, errors, fileNames); break;
             case 'types': case 'overrides': case 'copdef': w.log.push(...w.database.apply(spec, where, errors)); break;
+            case 'file': opFile(w, spec, where, errors, fileNames, fileTypes); break;
+            case 'add-block': opAddBlock(w, spec, where, errors, fileNames); break;
         }
     });
     w.database.finish(errors);
@@ -776,6 +1026,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     console.log(`Blocks: ${raw.length} operation(s)`);
     for (const l of w.log) console.log(l);
     if (errors.length > 0) return null;
+    const bootstrapOk = raw.every(e => BOOTSTRAP_OPS.has(String((e as Raw).op)));
 
     // sorted groups stay sorted (new blocks go to their place by offset); emptied groups disappear
     for (const g of w.touched) {
@@ -784,7 +1035,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         if (w.sortedGroups.has(g)) w.blocks[g] = Object.fromEntries(Object.entries<any>(w.blocks[g]).sort((a, b) => minStart(a[1]) - minStart(b[1])));
     }
 
-    return { blocksPath, blocksText, blocksEol, current, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w };
+    return { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w, bootstrapOk };
 }
 
 export async function applyBlocks(project: Project, specPath: string, options: BlocksOptions = {}): Promise<BlocksResult> {
@@ -800,13 +1051,15 @@ export async function applyBlocks(project: Project, specPath: string, options: B
 
     const plan = await planBlocks(project, raw, errors, warnings);
     if (plan === null) return report(project, result, options);
-    const { blocksPath, blocksText, blocksEol, current, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w } = plan;
+    const { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w, bootstrapOk } = plan;
 
     if (!w.changed) { console.log('\nNothing to change.'); result.ok = true; return result; }
 
     // ------------------------------------------------------------------ structure
     const before = new Set(validateStructure(current, fileNames, project.bankShift));
     for (const e of validateStructure(w.blocks, fileNames, project.bankShift)) (before.has(e) ? warnings : errors).push(before.has(e) ? `already so before: ${e}` : e);
+    const overlapsBefore = new Set(fileOverlaps(current, currentFiles));
+    for (const e of fileOverlaps(w.blocks, w.files)) (overlapsBefore.has(e) ? warnings : errors).push(overlapsBefore.has(e) ? `already so before: ${e}` : e);
     for (const key of Object.keys(w.transforms)) {
         if (w.transforms[key]?.length && groupOf(w, key) === null) errors.push(`transforms.json has rules for '${key}', which is not a block`);
     }
@@ -821,7 +1074,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     // ------------------------------------------------------------------ verification (scratch extract + rebuild, before and after)
     const snap = (blocks: BlocksFile, transforms: Record<string, any>, notes: Map<string, string>, files: Snapshot['files']): Snapshot => ({ blocks, transforms, blockNotes: Object.fromEntries(notes), files });
     const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef') };
-    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0);
+    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0, bootstrapOk);
     for (const e of verify.errors) errors.push(e);
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);
@@ -840,8 +1093,9 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const perFile: Array<[string, number]> = [];
     const rel = (p: string) => relPath(project, p);
 
-    if (JSON.stringify(w.blocks) !== JSON.stringify(current) || withEol(serializeBlocks(w.blocks), blocksEol) !== blocksText) writes.set(blocksPath, withEol(serializeBlocks(w.blocks), blocksEol));
-    if (JSON.stringify(w.files) !== JSON.stringify(currentFiles)) writes.set(filesJsonPath, withEol(JSON.stringify(w.files, null, 2) + '\n', eolOf(filesText)));
+    const blocksOut = withEol(writeBlocks(w.blocks, flatBlocks, knownBlocks, blocksText), blocksEol);
+    if (JSON.stringify(w.blocks) !== JSON.stringify(current) && blocksOut !== blocksText) writes.set(blocksPath, blocksOut);
+    if (JSON.stringify(w.files) !== JSON.stringify(currentFiles)) writes.set(filesJsonPath, withEol(serializeFiles(w.files, filesText), eolOf(filesText)));
     if (JSON.stringify(w.transforms) !== JSON.stringify(currentTransforms)) writes.set(transformsPath, withEol(JSON.stringify(w.transforms, null, 4) + '\n', eolOf(transformsText)));
     for (const [p, text] of w.database.writes()) writes.set(p, text);
 

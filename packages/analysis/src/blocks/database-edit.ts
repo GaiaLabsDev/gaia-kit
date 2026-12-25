@@ -26,6 +26,8 @@ export type DatabaseFile = (typeof DATABASE_OPS)[number];
 type Raw = Record<string, unknown>;
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const OFFSET = /^(0|[1-9][0-9]*)$/;
+/** A type: pointer or soft marker, name, a size in parentheses, a bank suffix (`&Code$2`, `&Code$$`), `!` for raw. */
+export const TYPE_NAME = /^[&@~]?[A-Za-z_][\w<>-]*(\([0-9A-Fa-f]+\))?(\$[0-9A-Fa-f$]*)?!?$/;
 
 interface FileEdit {
     path: string;
@@ -87,7 +89,7 @@ export class DatabaseEdits {
         }
         if (!OFFSET.test(key)) return 'the key must be a decimal file offset';
         if (value === null) return null;
-        if (name === 'types') return typeof value === 'string' && /^[&@~]?[A-Za-z_][\w<>-]*(\([0-9A-Fa-f]+\))?!?$/.test(value) ? null : 'must be a type name or null';
+        if (name === 'types') return typeof value === 'string' && TYPE_NAME.test(value) ? null : 'must be a type name or null';
         if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) return 'must be an object such as { "M": 1, "X": 1 } or null';
         return Object.values(value as Raw).every(v => Number.isInteger(v)) ? null : 'every value must be an integer';
     }

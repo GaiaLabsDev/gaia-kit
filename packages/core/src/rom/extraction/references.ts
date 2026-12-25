@@ -112,7 +112,11 @@ export class ReferenceManager {
     if(isRaw) name = name.substring(0, name.length - 1);
 
     if (name === "branch") name = 'loc';
-    
+
+    // A bank suffix of a pointer type (`&Code$2`, `&anim_def$C3`, `&Code$$`) is not part of a name: `$` would make the
+    // label unreadable to the assembler
+    name = name.replace(/\$[0-9a-f$]*$/, '');
+
     // Handle pointer characters
     while (name.length > 0 && BlockReaderConstants.POINTER_CHARACTERS.includes(name[0])) {
       name = name.substring(1) + '_list';

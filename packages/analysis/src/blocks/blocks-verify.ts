@@ -149,6 +149,32 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     return { tree, assets, rom, failure, exact, exactFailure };
 }
 
+/**
+ * A project whose current blocks do not extract or rebuild: there is nothing to compare with, so the new state alone must
+ * extract, rebuild and pass the byte-exact test. Any error of the new state is reported, so that a dry run shows what is
+ * left to fix.
+ */
+async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapshot, dir: string, beforeFailure: string, report: VerifyReport): Promise<void> {
+    report.info.push(`bootstrap: ${beforeFailure}; the new state is checked alone`);
+    let a: Build;
+    try {
+        a = await build(project, db, after, dir);
+    } catch (error) {
+        report.errors.push(`the new state does not extract yet: ${error instanceof Error ? error.message : error}`);
+        return;
+    }
+    if (a.failure) { report.errors.push(`the new state does not rebuild yet: ${a.failure.split(/\r?\n/).slice(0, 4).join(' / ')}`); return; }
+    report.info.push(`rebuild: OK, ${a.rom!.size} bytes, SHA-1 ${a.rom!.sha1.slice(0, 12)}...`);
+    if (a.exactFailure) { report.errors.push(`the byte-exact test does not run with the new state: ${a.exactFailure.split(/\r?\n/)[0]}`); return; }
+    if (!a.exact?.passed) { report.errors.push(`the byte-exact test fails with the new state: ${a.exact?.differing} bytes differ from the original ROM`); return; }
+    report.info.push('byte-exact test: passes with the new state');
+    for (const [label, files] of a.tree.duplicates) report.errors.push(`label '${label}' is defined in ${files.join(' and ')}`);
+    const dangling = new Set<string>();
+    for (const f of a.tree.files.values()) for (const inc of f.includes) if (!a.tree.files.has(inc) && !a.assets.has(inc)) dangling.add(`${f.name} -> ${inc}`);
+    if (dangling.size) report.errors.push(`${dangling.size} ?INCLUDE target(s) do not exist: ${sample([...dangling])}`);
+    report.beforeLabels = new Set(a.tree.labels.keys());
+}
+
 const SUB_LINE = /^\s{2}(\w+):\s*(?:;.*)?$/;
 const BARE_HEADER = /^\w+\s+[{\[]\s*$/;
 
@@ -168,18 +194,24 @@ function closureGaps(tree: AsmTree): Set<string> {
  * `binarySplits` (new label -> the Binary part it was cut from): labels a `split-part` of raw data creates on purpose.
  * They may appear and their source part's hex text may shorten, but only if the byte-exact test passes.
  */
-export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false): Promise<VerifyReport> {
+export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false, bootstrapOk = false): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-blocks-'));
     try {
-        let b: Build, a: Build;
+        let b: Build | undefined, a: Build;
+        let beforeFailure: string | null = null;
         try {
             b = await build(project, db, before, join(scratch, 'before'));
+            if (b.failure) beforeFailure = `the current blocks do not rebuild (${b.failure.split(/\r?\n/)[0]})`;
         } catch (error) {
-            report.errors.push(`the current blocks do not extract (${error instanceof Error ? error.message : error}); fix the project before regrouping`);
+            beforeFailure = `the current blocks do not extract (${error instanceof Error ? error.message : error})`;
+        }
+        if (beforeFailure !== null) {
+            if (!bootstrapOk) { report.errors.push(`${beforeFailure}; fix the project before regrouping (a spec of only types, overrides, copdef, file, add-block, file-tail and type operations may fix it)`); return report; }
+            await verifyAlone(project, db, after, join(scratch, 'after'), beforeFailure, report);
             return report;
         }
-        if (b.failure) { report.errors.push(`the current blocks do not rebuild (${b.failure}); fix the project before regrouping`); return report; }
+        if (!b) return report;
         report.beforeLabels = new Set(b.tree.labels.keys());
         try {
             a = await build(project, db, after, join(scratch, 'after'));

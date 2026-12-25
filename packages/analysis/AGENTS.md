@@ -147,11 +147,17 @@ The spec is an array of operations, applied in order. The tool extracts and rebu
 | `{ "op": "type", "part": "p", "type": "Word" }` | Changes the type of a part. Add `"labels": "new"` when the type has pointers that create labels. |
 | `{ "op": "to-file", "part": "p", "type": "Tilemap", "group": "system", "scene": "title" }` | Turns a `Binary` part into a file of `files.json`. |
 | `{ "op": "file-tail", "file": "f", "at": 828176, "name": "rest", "type": "Byte", "block": "rest_block", "group": "system" }` | Ends a file at `at`; the bytes after it become a part of a new block. |
+| `{ "op": "file", "name": "f", "end": 973309 }` | Edits a file of `files.json` in place (`start`, `end`, `type`, `compressed`, `group`, `scene`). A new name with `group`, `scene`, `start`, `end` and `type` adds one; `{ "op": "file", "name": "f", "remove": true }` removes one. The type must be in `fileTypes.json`. A file may not overlap another file or a part. |
+| `{ "op": "add-block", "block": "b", "group": "system", "parts": { "p": { "start": 973312, "end": 974144, "type": "&sprite_set" } } }` | Adds a block over bytes no block or file covers; also `scene`, `movable`, `order`. Parts take `start`, `end`, `type`, `order` and the direct page keys. |
 | `{ "op": "rename", "block": "lib_0100", "to": "text_renderer" }` | Renames a block and its mentions. |
 | `{ "op": "set", "blocks": ["a", "b"], "scene": "engine", "order": 3, "movable": true }` | Sets properties, also `group` and `base`. `null` removes one. |
 | `{ "op": "set", "blocks": ["field_main"], "direct": 6144 }` or `{ "op": "set", "parts": ["p"], "index": 0, "indexY": 768 }` | gaia-core direct page names: `direct` is D at the start of each routine, `index`/`indexY` the base of the slot in X/Y. On a block or on parts (a part's value wins; parts take only these three). The text changes on purpose, so the rebuild must stay byte-identical. |
 
-Splitting data, `type`, `join-parts`, `to-file` and `file-tail` require the byte-exact test to pass. `to-file` leaves the block's other parts in the block, on both sides of the hole.
+Splitting data, `type`, `join-parts`, `to-file` and `file-tail` require the byte-exact test to pass.
+
+Bootstrap: when the region does not extract, rebuild or pass the byte-exact test yet (a region still being mapped), a spec of only `types`, `overrides`, `copdef`, `file`, `add-block`, `file-tail` and `type` is checked on the state after it alone: it must extract, rebuild and pass the byte-exact test, without duplicate labels or dangling includes. Until it does nothing is written, and `--dry-run` prints the first error left, so the spec can grow one fix at a time. Any other operation still needs a passing state before.
+
+`blocks.json` keeps its form: a block of one part written without `parts` (`"b": { "start": 1, "end": 2, "type": "Code" }`) stays so, and a file in plain JSON layout keeps it. `files.json` keeps, section by section, its indent and entry style. `to-file` leaves the block's other parts in the block, on both sides of the hole.
 
 Three operations change how the extractor reads the ROM instead of the blocks: never write `types.json`, `overrides.json` or `copdef.json` with a script.
 
