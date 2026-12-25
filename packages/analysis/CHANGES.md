@@ -1,0 +1,17 @@
+# Changes for mapping agents
+
+What changed in the tools that an agent who maps a game should know, newest first. `npm start <game>` in gaia-games prints the entries that are newer than the tools of the game's last commit, and names the game's own requests that an entry answers.
+
+This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
+
+## 2026-12-25 · requests
+A request in `local/<game>/plans/requests.md` has a status tag after its id: `- [ ] R3 {open} ...`. A tool agent sets the tag and writes `Kit (<date>, <status>):` lines under the entry, and nothing else of the file. When the tools you run answer one of your requests, `npm start <game>` says so.
+Run: `npm start <game>`. Expect: "Built in the tools you run now" for a request that is fixed; retest it with its Case, tick `[x]`, and unpark the plan item.
+
+## 2026-12-25 · terranigma-R2 · census, blocks
+"No bank has room for <chunk>" names the instruction that makes the chunk grow: one that needs bytes of the next line or part, such as a JSR decoded from the last two bytes of a part. `census --resolve` types that instruction's never-executed label Binary instead of the last label of the bank.
+Run: the `blocks` or `census --resolve` command that failed with "No bank has room". Expect: the error names a label and its instruction; `--resolve` settles it within a few passes.
+
+## 2026-12-25 · terranigma-R1 · census
+A cut keeps the label the extract has at its offset: a name from the names files, else a generated label of any kind (a code label inside a Binary part, too). Before, the cut was named `binary_<offset>` and references to the old label became offsets from the part before.
+Run: `blocks <census spec> --dry-run`. Expect: no "label(s) disappear" for labels at the cuts.

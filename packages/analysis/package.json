@@ -20,6 +20,7 @@
   "files": [
     "dist",
     "AGENTS.md",
+    "CHANGES.md",
     "README.md"
   ],
   "engines": {

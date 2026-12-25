@@ -13,7 +13,7 @@ A baserom project describes a ROM in a database folder (`us/`, `jp/`, ...). `@ga
 4. Make one kind of change per step, then run the gate. When something changes, you then know why.
 5. Do not guess. State in a note what you verified and how (code read, trace, value seen in RAM), and mark what is still open.
 6. The exit code is 0 on success and 1 on any error.
-7. At the start of each session, find out whether the tools changed. In gaia-games `npm start <game>` says so. If they did, read what is new and run the gate once before your next change; if it passes, go on.
+7. At the start of each session, find out whether the tools changed. In gaia-games `npm start <game>` says so, and prints what is new from `CHANGES.md` (next to this file) and which of your requests the tools now answer. If they changed, read what is new and run the gate once before your next change; if it passes, go on.
 8. Watch each command as it runs and read its whole output, also when it exits with 0. A warning you cannot explain, a count or a changed file you did not expect, or behavior that differs from this guide is an issue: write a request with the command, the spec, what you expected and what happened. Do not work around it. Go on with work that does not depend on it, and stop only when nothing is left or data was lost.
 
 The gate after each step:

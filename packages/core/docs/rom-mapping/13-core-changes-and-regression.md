@@ -37,9 +37,9 @@ Then ask whether `@gaialabs/analysis` or a script in `local/<game>/` can do it. 
 
 ## Ask
 
-**You are mapping:** write a request in `local/<game>/plans/requests.md`, park the item and go on, see [gaia-games](https://github.com/GaiaLabsDev/gaia-games/blob/main/AGENTS.md#when-something-is-missing-or-wrong).
+**You are mapping:** write a request in `local/<game>/plans/requests.md`, park the item and go on, see [gaia-games](https://github.com/GaiaLabsDev/gaia-games/blob/main/AGENTS.md#when-something-is-missing-or-wrong). A tool agent answers under your entry with a status tag and `Kit` lines. When the tools you run contain the fix, `npm start <game>` says so: retest with your Case, tick `[x]`, and unpark the item.
 
-**You are working on the tools:** a change to what core extracts or builds needs User's yes before you make it. Describe the problem with one example, the options, the smallest change, and the effect on the other games. A yes covers that change and nothing more. Everything else you do on your own branch, see `AGENTS.md` of gaia-kit.
+**You are working on the tools:** take a request through the triage in `AGENTS.md` of gaia-kit ("Requests") before you write code. A change to what core extracts or builds needs User's yes before you make it. Describe the problem with one example, the options, the smallest change, and the effect on the other games. A yes covers that change and nothing more. Everything else you do on your own branch, see `AGENTS.md` of gaia-kit.
 
 ## Make it
 
@@ -53,7 +53,7 @@ npm run build
 npm test
 ```
 
-- Document it here and in the page of the topic.
+- Document it here and in the page of the topic, and add an entry to `packages/analysis/CHANGES.md` that says what a mapping agent runs and sees.
 - **Do not mix core and game changes.** They are in two repositories. Finish the core change on its branch, pass the regression, let User merge and build it, then use it in the game. Brain Lord and RS1 piled up uncommitted core work next to game work, and it became hard to say which change altered a SHA-1.
 
 ## Regression
