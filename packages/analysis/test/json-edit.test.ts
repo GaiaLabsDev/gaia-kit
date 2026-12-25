@@ -42,6 +42,15 @@ describe('json: editText', () => {
         assert.match(one, /"entries": \["一", "ー", "x"\], "base": 0 \}/);
     });
 
+    test('a new key with an object value is written one key per line, in the indentation of the file (evermore-R1)', () => {
+        const group = { prefix: 'po', scenes: { town: { id: 1 } } };
+        assert.equal(editText('{}\n', ['podunk'], { set: group }),
+            '{\n    "podunk": {\n        "prefix": "po",\n        "scenes": {\n            "town": {\n                "id": 1\n            }\n        }\n    }\n}\n');
+        const two = '{\n  "a": {\n    "x": 1\n  }\n}\n';
+        assert.equal(editText(two, ['b'], { set: { y: 2 } }), '{\n  "a": {\n    "x": 1\n  },\n  "b": {\n    "y": 2\n  }\n}\n');
+        assert.equal(editText('{ "a": 1 }', ['b'], { set: { y: 2 } }), '{ "a": 1, "b": {"y":2} }');
+    });
+
     test('removes a key, first, middle or last', () => {
         for (const key of ['command', 'entries']) {
             const out = editText(strings, ['DialogString', 'dictionaries', 'kanji1', key], { remove: true });
