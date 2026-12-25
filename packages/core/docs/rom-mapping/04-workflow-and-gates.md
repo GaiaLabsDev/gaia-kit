@@ -23,45 +23,24 @@ Keep an action plan in `plans/mapping/mapping-action-plan.md`: check boxes, evid
 
 ## Before each iteration: check the tools
 
-An iteration is one pass of [One step](#one-step). Do this before each one, and when you resume after a break. gaia-games runs the tools from the `dist` folders of the local gaia-kit, so a commit or a build there changes them under your hands, also in the middle of your work.
+gaia-games runs the tools from the `dist` folders of the local gaia-kit, so a new build there changes them under your hands. `npm start <game>` says whether that happened since the last commit of your game. Run it at the start of each session and after a break.
 
-Get the current state (run in gaia-games, with gaia-kit next to it):
+If the tools changed:
 
-```powershell
-git -C ../gaia-kit rev-parse --short HEAD
-```
-```powershell
-git -C ../gaia-kit status --short packages
-```
-```powershell
-git hash-object ../gaia-kit/packages/core/dist/index.mjs ../gaia-kit/packages/analysis/dist/cli.mjs
-```
+1. See what is new: `git -C ../gaia-kit log --oneline -15 -- packages`. Read the changed parts of the guides: a new command that replaces a script of yours, another spec format, a stricter check, other text in the extract.
+2. Run the gate once **before** your next change. Differences then come from the tools and not from your work.
+3. The gate passes and the SHA-1s are the same: note it in the plan and go on. Otherwise write a request, park what depends on it, and go on with the rest.
 
-Compare it with the state recorded in your plan. If all of it is equal, go on. Otherwise:
-
-1. See what changed since the recorded commit. The second command includes uncommitted changes, but not new files: `status` lists those.
-
-   ```powershell
-   git -C ../gaia-kit log --oneline <recorded commit>..HEAD -- packages
-   ```
-   ```powershell
-   git -C ../gaia-kit diff <recorded commit> -- packages
-   ```
-
-2. Read the changed parts of the guides, and decide what they mean for your work: a new command that replaces a script of yours, another spec format, a stricter check, other text in the extract.
-3. If the source changed but the hashes did not, the build may be old. Do not build it yourself: it changes the tools for every agent. Tell User.
-4. Update the plan, or tell User what has to be adjusted. Continue only after that.
-5. Record the new state in the plan, one line: `Tools: 4c7a9c1, no uncommitted changes, core dist 1a2b3c4, analysis dist 5d6e7f8 (2026-12-24)`. If there is no recorded state yet, start with this step.
-
-If the core build changed, run the gate once **before** your next change. Differences then come from the tools and not from your work.
+Never build gaia-kit yourself to get a change: it changes the tools for every agent. Only User does that.
 
 ## One step
 
-1. Write the change: a spec for `blocks`, `names` or `merge`, or an edit of another database file that no command covers. Never change the database with a script of your own (see rule 1 of `@gaialabs/analysis` AGENTS.md). If no command fits, request the feature instead.
+1. Write the change: a spec for `blocks`, `names` or `merge`, or an edit of another database file that no command covers. Never change the database with a script of your own (see rule 1 of `@gaialabs/analysis` AGENTS.md). If no command fits: a hand edit if the file is on the [hand-edit list](https://github.com/GaiaLabsDev/gaia-games/blob/main/AGENTS.md#when-something-is-missing-or-wrong), otherwise a request.
 2. Dry run, if the tool has one. Read the report.
 3. Apply.
-4. Run the standard gate.
+4. Run the standard gate, `npm run gate <game> <region>`, and read what `compare` shows.
 5. Record result and SHA-1 in the plan.
+6. `npm run commit <game> -- "<message>"`, then take the next step.
 
 Make one kind of change per step. When the SHA-1 changes, you then know why.
 
@@ -76,7 +55,7 @@ Watch each command and read its whole output, also when it exits with 0. These a
 
 `npm run gate` in gaia-games shows the warnings of every step, also when it passes, and then ends with "Gate: passed, with warnings". For the full output of a step, run it alone (`npm test <game> <region>`, `npm run rebuild <game> <region>`).
 
-Note the command, the spec, what you expected and what happened. **Then stop and report it to User. Continue when it is resolved**, not with a workaround. If it turns out that the tool was right, correct the expectation in the plan.
+Look first whether your expectation was wrong: read the section of the command again, and the raw bytes. If the tool was right, correct the plan. Otherwise write a request in `local/<game>/plans/requests.md` with the command, the spec, what you expected and what happened. **Do not work around it.** Park what depends on it and go on with the rest. Stop only if nothing is left, or if data was lost.
 
 ## Standard gate
 
@@ -139,7 +118,7 @@ State on 2026-12-22 with core 1.0.14, measured with the steps above:
 | Illusion of Gaia US | Yes | `npm run test:rom`; `npm test` runs the tests of the tools |
 | Robotrek US | Yes | `npm test` |
 
-`pinnedLayout` in `config.json`: off for Soul Blazer, Illusion of Gaia, Robotrek and Terranigma, which are pinned only in the test. Brain Lord uses it in mapping, and Romancing SaGa does not fit without it (`frozen_lake_01_map`).
+`pinnedLayout` in `config.json` is for the normal build, never for this test, which sets it by itself. An unfinished region may have it until its pointer tables are mapped: a build that moves data which nothing refers to does not boot. Take it out then. Romancing SaGa does not fit without it (`frozen_lake_01_map`).
 
 The JP tests of Illusion of Gaia and Robotrek fail because those mappings are not finished. Illusion of Gaia (`test:rom-jp`) does not extract: six palettes in `db-jp/files.json` end before they start. Robotrek (`test-jp`) finds no room for `unk36_list_0FD000` and `tilemap_157F4D`; ten blocks come back with another size. Soul Blazer JP has no test: its ROM is not set up.
 
@@ -181,7 +160,7 @@ When you make blocks movable or change their sizes, the packer may reorder the R
 
 ## Second region
 
-Port from the finished region; do not map it again. A script may find where something of the first region sits in the second (Brain Lord matches code by instruction patterns with `jp-crosswalk.mjs`), but it only reads: every entry is checked by hand (does the mapping make sense, do the bytes match) and goes in through `names`, `merge` and `blocks`. Never generate or rewrite the second region's files with a script; Brain Lord's `port-to-jp.mjs` is not the way to do it. Share what is equal (structs, RAM names, file types, groups) by spreading the first region's objects, and give each region its own baseline gate. Record the differences in one page.
+Port from the finished region; do not map it again. A script may find where something of the first region sits in the second (Brain Lord matches code by instruction patterns with `jp-crosswalk.mjs`), but it only reads, and says how sure each match is. Exact matches (the same instructions and constants, only addresses differ) may go in together, through a spec. Read every other one yourself: does it do the same, and does the shared note still fit? If the routine behaves differently, it gets its own name or note. A match by position alone, such as the same entry of two tables, proves nothing: a region can have more or fewer entries. Never generate or rewrite the second region's files with a script; Brain Lord's `port-to-jp.mjs` is not the way to do it. Share what is equal (structs, RAM names, file types, groups) by spreading the first region's objects, and give each region its own baseline gate. Record the differences in one page.
 
 ## Final checklist
 

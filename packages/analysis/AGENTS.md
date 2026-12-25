@@ -1,20 +1,20 @@
 # Mapping and auditing a ROM with gaia-analysis
 
-This guide is for an AI agent (or a person) mapping a game in `gaia-games` or in a baserom project of its own. `gaia-analysis help <command>` prints one section of it.
+This guide is for an AI agent (or a person) mapping a game in `gaia-games` or in a baserom project of its own. In gaia-games, run `npm start <game>` first and follow the `AGENTS.md` there: it says how to commit, what to do when something is missing, and when to stop. `gaia-analysis help <command>` prints one section of it.
 
 A baserom project describes a ROM in a database folder (`us/`, `jp/`, ...). `@gaialabs/core` extracts the ROM to `.asm` text in `extracted/` and rebuilds the ROM from it. You map the game by improving the database and the notes, never by editing `extracted/`: the next extraction overwrites it.
 
 ## Rules
 
-1. Change names, notes and blocks only with `names`, `merge` and `blocks`, and the other JSON files of a region (`stringTypes.json`, `structs.json`, `fileTypes.json`, `groups.json`) only with `json`. Each takes a JSON spec, checks all of it first and writes nothing when one entry is wrong. Do not write a script or edit the JSON by hand for something these commands do.
-   Never write a script of your own that changes the database: not `blocks.json`, `files.json`, `types.json`, `overrides.json`, `copdef.json`, names or notes, not in a scratch copy, and not to port one region to another. A script may only read (the ROM, the extraction, an `audit --json` report) and write a spec or a report. If no command can make the change you need, or a command refuses a state you have to get out of, stop and request the feature from the user: say what it should do and which case needs it.
+1. Change names, notes and blocks only with `names`, `merge` and `blocks`, and `stringTypes.json`, `structs.json`, `fileTypes.json` and `groups.json` only with `json`. Each takes a JSON spec, checks all of it first and writes nothing when one entry is wrong. Do not write a script or edit the JSON by hand for something these commands do. What may be edited by hand is listed in the `AGENTS.md` of gaia-games.
+   Never write a script of your own that changes the database: not `blocks.json`, `files.json`, `types.json`, `overrides.json`, `copdef.json`, names or notes, not in a scratch copy, and not to port one region to another. A script may only read (the ROM, the extraction, an `audit --json` report) and write a spec or a report. If no command can make the change you need, or a command refuses a state you have to get out of, write a request: what it should do, which case needs it, and what you tested. In gaia-games that is `local/<game>/plans/requests.md`. Park that item and go on with work that does not depend on it.
 2. Run every spec with `--dry-run` first and read the report.
 3. Run `npm run extract:lt` before you write a spec. It puts a `; {39414}` tag (decimal file offset) on each line; specs use these offsets. The tools refuse a tree that is incomplete or has no tags where they need them.
 4. Make one kind of change per step, then run the gate. When something changes, you then know why.
 5. Do not guess. State in a note what you verified and how (code read, trace, value seen in RAM), and mark what is still open.
 6. The exit code is 0 on success and 1 on any error.
-7. Before each iteration, find out whether the tools changed since the last one: new commits, uncommitted changes and a new build when they are linked from a local gaia-kit, otherwise the installed versions. Read what changed, then update your plan or tell the user what has to be adjusted, before you continue. The mapping guide of `@gaialabs/core` has the commands (`docs/rom-mapping/04-workflow-and-gates.md`).
-8. Watch each command as it runs and read its whole output, also when it exits with 0. A warning you cannot explain, a count or a changed file you did not expect, or behavior that differs from this guide is an issue: note the command, the spec, what you expected and what happened, and report it to the user. Do not work around it. Continue when it is resolved.
+7. At the start of each session, find out whether the tools changed. In gaia-games `npm start <game>` says so. If they did, read what is new and run the gate once before your next change; if it passes, go on.
+8. Watch each command as it runs and read its whole output, also when it exits with 0. A warning you cannot explain, a count or a changed file you did not expect, or behavior that differs from this guide is an issue: write a request with the command, the spec, what you expected and what happened. Do not work around it. Go on with work that does not depend on it, and stop only when nothing is left or data was lost.
 
 The gate after each step:
 
@@ -26,7 +26,7 @@ npm run merge -- --check
 npm run names -- --check
 ```
 
-There are two builds. `npm test` is the byte-exact test of gaia-core: it rebuilds the extract alone (no `baserom/` patches, no modules) with every file and block pinned at its original place, and compares it with the original ROM. It must always pass. `npm run rebuild` is the normal build: it applies `baserom/`, drops filler and places blocks where it likes, so a block may group parts from anywhere in the ROM, by what they do. Organize `blocks.json` for it and for the people who read it. Never set `pinnedLayout` in `config.json` to make the test pass.
+There are two builds. `npm test` is the byte-exact test of gaia-core: it rebuilds the extract alone (no `baserom/` patches, no modules) with every file and block pinned at its original place, and compares it with the original ROM. It must always pass. `npm run rebuild` is the normal build: it applies `baserom/`, drops filler and places blocks where it likes, so a block may group parts from anywhere in the ROM, by what they do. Organize `blocks.json` for it and for the people who read it. Never set `pinnedLayout` in `config.json` to make the test pass: the test sets it by itself. An unfinished region may have it so that its normal build boots, until its pointer tables are mapped.
 
 Names and notes never change either SHA-1. A regroup may change the normal build's SHA-1, never the test's result: `blocks` checks both.
 
@@ -204,7 +204,7 @@ The spec is an array of operations, applied in order:
 - `set`: the new value; it replaces the old text where it stands, and the rest of the file keeps its layout. A new key goes at the end of its object, a new array element only at the end of the array. `remove: true` removes an object key; array elements cannot be removed (their index is their meaning), set them to `null`.
 - `note`: printed with the change.
 
-Only these four files. Every other file of a region has a command that checks what its values mean, and an edit by path would skip those checks, so `json` refuses it and names the command: `blocks` for blocks, files, transforms, types, overrides, copdef, rewrites and labels; `names` for names and aliases; `merge` for notes and comments. `config.json` is edited by hand, and never `pinnedLayout`.
+Only these four files. Every other file of a region has a command that checks what its values mean, and an edit by path would skip those checks, so `json` refuses it and names the command: `blocks` for blocks, files, transforms, types, overrides, copdef, rewrites and labels; `names` for names and aliases; `merge` for notes and comments. `config.json` is edited by hand.
 
 Checks, before anything is written:
 

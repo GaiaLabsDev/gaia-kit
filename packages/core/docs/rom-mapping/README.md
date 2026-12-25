@@ -4,10 +4,14 @@ How to take a SNES ROM from nothing to a [game folder](17-game-folders.md): a ma
 
 The guide was checked against the core source at version 1.0.14 (2026-12-22). Where it and the code disagree, the code is right: fix the guide.
 
+## Start here
+
+You map in [gaia-games](https://github.com/GaiaLabsDev/gaia-games), with commands, and not in this repository. In gaia-games, run `npm start <game>`: it checks your setup and says what to read. Its [AGENTS.md](https://github.com/GaiaLabsDev/gaia-games/blob/main/AGENTS.md) says how to work, what to do when something is missing, and when to stop; where another page says otherwise, it wins. You do not need the source of the tools.
+
 ## Rules that are not negotiable
 
-1. **User commits, agents do not.** No `commit`, `push`, `tag`, `merge`, `rebase`, `reset` or `revert`. `status`, `diff`, `log` and `add` are fine. End a phase with a suggested commit message.
-2. **Change notes, comments, names and block structure only with** `merge`, `names` and `blocks`, the commands of `@gaialabs/analysis`. If a command lacks a feature, stop and describe it to User: the tools live in `packages/analysis` of gaia-kit. See [14](14-naming-notes-docs.md).
+1. **Commit each step with `npm run commit <game>`, and nothing by hand.** No `git add` or `git commit`: other agents share the index. Only User pushes, merges, tags, releases and accepts.
+2. **Change notes, comments, names and block structure only with** `merge`, `names` and `blocks`, the commands of `@gaialabs/analysis`. If a command lacks a feature, write a request and go on with other work, see [gaia-games](https://github.com/GaiaLabsDev/gaia-games/blob/main/AGENTS.md#when-something-is-missing-or-wrong). See also [14](14-naming-notes-docs.md).
 3. **Node only, no Python.** Scripts for one game live in `local/<game>/scripts/` of gaia-games: analysis scripts do not write the map, generators write specs.
 4. **Do not compare the bytes or locations of the original ROM with the rebuilt ROM.** Compare rebuilds with rebuilds, and take rebuilt locations from `rebuilt/layout.json`. The one exception is the byte-exact test, `npm test`. See [04](04-workflow-and-gates.md#byte-exact-test).
 5. **Never loosen a check to make a step pass.** A failing check is a finding.
@@ -16,8 +20,8 @@ The guide was checked against the core source at version 1.0.14 (2026-12-22). Wh
 8. **No `Binary` left in blocks at the end.** Every range becomes a file, code, an array or a struct, or is listed with a reason. See [07](07-data-structs.md).
 9. **Do not ask User to play the game or send saves.** Use the emulator tools and a warp. See [03](03-emulator-and-tracing.md).
 10. **Every ROM has a test mode** that rebuilds it byte-exact, for automated tests only. See [04](04-workflow-and-gates.md#byte-exact-test).
-11. **Check gaia-kit before each iteration.** Find out what changed in the tools since the last one, and update the plan or tell User before you continue. See [04](04-workflow-and-gates.md#before-each-iteration-check-the-tools).
-12. **Watch the tools while they run.** Report every error or unexpected behavior to User, and continue when it is resolved. See [04](04-workflow-and-gates.md#while-the-tools-run).
+11. **Run `npm start <game>` at the start of each session.** It says whether the tools changed. See [04](04-workflow-and-gates.md#before-each-iteration-check-the-tools).
+12. **Watch the tools while they run.** Write every error or unexpected behavior down as a request, and go on with work that does not depend on it. See [04](04-workflow-and-gates.md#while-the-tools-run).
 
 ## Reading order
 

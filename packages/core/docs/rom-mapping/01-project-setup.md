@@ -63,14 +63,14 @@ npm test mygame us
 npm run rebuild mygame us
 ```
 
-The test must pass at once and must keep passing after every step. Then pass the rest of the [baseline gate](04-workflow-and-gates.md#baseline-gate), with the boot test in Mesen, and ask User to commit.
+The test must pass at once and must keep passing after every step. Then pass the rest of the [baseline gate](04-workflow-and-gates.md#baseline-gate), with the boot test in Mesen, and commit: `npm run commit mygame -- "mygame us: baseline"`.
 
 ## 5. Settings to look at while mapping
 
 All fields are described in [12](12-header-and-checksum.md).
 
 - **Vectors.** Once a handler is mapped as code, replace the number in `config.json` with its label. **A vector whose label does not exist is written as 0, and the ROM does not boot.**
-- `pinnedLayout` is `true`: data keeps its place, and data that moves from blocks to files does not shift the rest.
+- `pinnedLayout` is `true`: data keeps its place, and data that moves from blocks to files does not shift the rest. Take it out when the pointer tables are mapped. The byte-exact test does not need it.
 - `compression` stays `null` until you have found an algorithm.
 - `bankMirror`: set it after the first extraction with code. If nearly every reference has the same `.bXX` suffix, that is the value. See [08](08-references-and-banks.md#bank-mirrors).
 - `defaultBank` (LoROM): set it if the game's usual data bank is not `$81`, which is the default. RS1 uses 0.
