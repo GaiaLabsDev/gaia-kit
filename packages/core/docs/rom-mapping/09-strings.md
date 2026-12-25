@@ -39,6 +39,8 @@ All text types are defined in `stringTypes.json`. None is built in. Each key bec
 | `on` | A byte that switches to this layer |
 | `shiftBit` | One bit of the byte is not part of the index: the bits above it move down by one. With `4`, `$20` is index 16 |
 
+**Layer switches** (`on`): the text has no switch bytes where they follow from the characters. The writer stays on the current layer while its map has the next character, and otherwise switches to the first layer that has it, writing that layer's `on` byte. A switch the ROM has anywhere else (before a command or the end of the string, to the layer already on, or before a character that the current layer also has) is written as `[--:n]`, n the layer's index, and rebuilds to its `on` byte. IoG JP: `サウ[--:0][END]` is `D4 45 3D D5 C0`: the `D4` before サ follows from the characters, the `D5` before END does not. So a character should be in one layer only, unless the ROM uses both bytes.
+
 An unmapped byte is kept as a two-digit value, `[F9]` or `[1F]`, and rebuilds to the same byte. So a type is usable before its map is complete. Never guess a glyph: look at the font graphics.
 
 A `null` slot is a gap in the map, not a character. When a text uses it, the byte is written as a value too, and the extraction warns once per string type and byte: give the slot its character, or start the layer later with `base` (or add a second layer) so that rows of unused bytes are not in the map at all.

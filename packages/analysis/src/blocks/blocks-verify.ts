@@ -226,7 +226,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             beforeFailure = `the current blocks do not extract (${error instanceof Error ? error.message : error})`;
         }
         if (beforeFailure !== null) {
-            if (!bootstrapOk) { report.errors.push(`${beforeFailure}; fix the project before regrouping (a spec of only types, overrides, copdef, rewrites, labels, json, file, add-block, part, file-tail, type, split-part and move-part operations may fix it)`); return report; }
+            if (!bootstrapOk) { report.errors.push(`${beforeFailure}; fix the project before regrouping (a spec of only types, overrides, copdef, rewrites, labels, json, file, add-block, part, file-tail, type, split-part and move-part operations, and set of only movable, scene and order, may fix it)`); return report; }
             await verifyAlone(project, db, after, join(scratch, 'after'), beforeFailure, report);
             return report;
         }

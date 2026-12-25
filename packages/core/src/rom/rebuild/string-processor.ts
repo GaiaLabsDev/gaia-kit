@@ -1,4 +1,4 @@
-import { DbRoot, DbStringCommand, DbStringLayer, DbStringType } from '../../database';
+import { DbRoot, DbStringCommand, DbStringLayer, DbStringType, layerFor } from '../../database';
 import { MemberType, StringMarker } from '../../types';
 import type { Assembler } from './assembler';
 
@@ -151,6 +151,17 @@ export class StringProcessor {
 
         x = endIx;
 
+        // A layer switch the reader kept ([--:n]): one the writer would not make before the next character
+        if (parts[0] === '--') {
+          const layer = parts.length === 2 && /^\d+$/.test(parts[1]) ? stringType.layers[Number(parts[1])] : undefined;
+          if (parts.length === 1) continue; // [--] is a switch the writer makes again by itself
+          if (layer?.on === undefined) throw new Error(`String layer switch [${parts.join(':')}]: ${stringType.name} has no layer ${parts[1]} with 'on'`);
+          this.memBuffer.push(layer.on);
+          currentLayer = layer;
+          lastCmd = null;
+          continue;
+        }
+
         // Marker
         if (parts.length === 0) {
           this.flushBuffer(stringType, true);
@@ -179,9 +190,10 @@ export class StringProcessor {
 
       lastCmd = null;
 
-      // Process string layers
+      // Process string layers: the current layer when it has the character, else the first that has it (layerFor)
       let found = false;
-      for (const layer of stringType.layers) {
+      const target = layerFor(stringType, currentLayer, c);
+      for (const layer of target ? [target] : []) {
         for (let i = 0, len = layer.map.length; i < len; i++) {
           const v = layer.map[i];
           if (c === v) {

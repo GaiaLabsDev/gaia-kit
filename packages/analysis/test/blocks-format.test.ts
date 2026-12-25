@@ -1,10 +1,10 @@
 // The formats `blocks` reads and writes: one-part blocks, files.json layouts, type names with a bank suffix.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, BOOTSTRAP_OPS } from '../src/blocks/blocks-edit.ts';
+import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, BOOTSTRAP_OPS, notBootstrap } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson } from './helpers.ts';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const known = (b: any) => new Set(Object.values<any>(b).flatMap(m => Object.keys(m)));
@@ -122,7 +122,7 @@ describe('blocks: file and add-block', () => {
     });
 
     test('a spec with other operations does not bootstrap', async () => {
-        const r = await plan([{ op: 'set', block: 'alpha_block', movable: true }]);
+        const r = await plan([{ op: 'set', block: 'alpha_block', group: 'engine' }]);
         try { assert.equal(r.plan?.bootstrapOk ?? false, false); } finally { r.cleanup(); }
     });
 });
@@ -208,6 +208,34 @@ describe('blocks: part', () => {
     test('split-part and move-part may bootstrap', () => {
         for (const op of ['part', 'split-part', 'move-part', 'file', 'add-block', 'rewrites', 'labels', 'json']) assert.ok(BOOTSTRAP_OPS.has(op));
         for (const op of ['merge', 'rename', 'set', 'join-parts', 'to-file']) assert.ok(!BOOTSTRAP_OPS.has(op));
+    });
+});
+
+describe('blocks: set in a bootstrap spec (R9)', () => {
+    test('of movable, scene and order only', () => {
+        assert.equal(notBootstrap({ op: 'set', blocks: ['a', 'b'], movable: false, note: 'n' }, 'op 1'), null);
+        assert.equal(notBootstrap({ op: 'set', block: 'a', scene: 's', order: 2, row: 1 }, 'op 1'), null);
+        assert.match(notBootstrap({ op: 'set', blocks: ['a'], group: 'g' }, 'op 1')!, /op 1: a 'set' in a bootstrap spec may change only movable, scene and order of blocks, not group/);
+        assert.match(notBootstrap({ op: 'set', parts: ['p'], direct: 0 }, 'op 2')!, /not parts, direct/);
+        assert.match(notBootstrap({ op: 'merge', blocks: ['a'] }, 'op 3')!, /'merge' is not a bootstrap operation/);
+        assert.equal(notBootstrap({ op: 'types', set: {} }, 'op 4'), null);
+    });
+
+    test('keeps the plan in bootstrap mode, and says which operation does not', async () => {
+        const p = makeProject();
+        const project = { ...p.project, fileTypes: {}, loadDb: async () => ({ types: {}, overrides: {}, copdef: {}, rewrites: {}, labels: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try {
+            const blocks = JSON.parse(readFileSync(join(p.project.dbDir, 'blocks.json'), 'utf-8'));
+            const name = Object.keys(Object.values<any>(blocks)[0])[0];
+            const ok = await planBlocks(project, [{ op: 'set', blocks: [name], movable: false, note: 'bank-bound' }], errors, warnings);
+            assert.deepEqual(errors, []);
+            assert.equal(ok!.bootstrapOk, true);
+            const no = await planBlocks(project, [{ op: 'set', blocks: [name], movable: false, base: 0 }], errors, warnings);
+            assert.equal(no!.bootstrapOk, false);
+            assert.match(no!.bootstrapBlockers.join('\n'), /not base/);
+        } finally { console.log = log; p.cleanup(); }
     });
 });
 

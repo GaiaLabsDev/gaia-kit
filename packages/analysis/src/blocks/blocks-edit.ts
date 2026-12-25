@@ -174,6 +174,18 @@ const ALLOWED: Record<string, string[]> = {
 
 /** Operations that a project whose current blocks do not extract or rebuild may take (only the new state is checked). */
 export const BOOTSTRAP_OPS = new Set(['types', 'overrides', 'copdef', 'rewrites', 'labels', 'json', 'file', 'add-block', 'part', 'file-tail', 'type', 'split-part', 'move-part']);
+/** A `set` is a bootstrap operation too when it changes only these block properties (R9: pin two blocks to one bank). */
+export const BOOTSTRAP_SET_KEYS = new Set(['op', 'block', 'blocks', 'movable', 'scene', 'order', 'row', 'note']);
+/** Why an operation keeps a spec from being checked in bootstrap mode, or null when it does not. */
+export function notBootstrap(spec: unknown, where: string): string | null {
+    const op = String((spec as Raw)?.op);
+    if (BOOTSTRAP_OPS.has(op)) return null;
+    if (op === 'set') {
+        const extra = Object.keys(spec as Raw).filter(k => !BOOTSTRAP_SET_KEYS.has(k));
+        return extra.length === 0 ? null : `${where}: a 'set' in a bootstrap spec may change only movable, scene and order of blocks, not ${extra.join(', ')}`;
+    }
+    return `${where}: '${op}' is not a bootstrap operation`;
+}
 
 interface Work {
     blocks: BlocksFile;
@@ -1109,7 +1121,8 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     console.log(`Blocks: ${raw.length} operation(s)`);
     for (const l of w.log) console.log(l);
     if (errors.length > 0) return null;
-    const bootstrapOk = raw.every(e => BOOTSTRAP_OPS.has(String((e as Raw).op)));
+    const bootstrapBlockers = raw.map((e, i) => notBootstrap(e, `operation ${i + 1}`)).filter((x): x is string => x !== null);
+    const bootstrapOk = bootstrapBlockers.length === 0;
 
     // sorted groups stay sorted (new blocks go to their place by offset); emptied groups disappear
     for (const g of w.touched) {
@@ -1118,7 +1131,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         if (w.sortedGroups.has(g)) w.blocks[g] = Object.fromEntries(Object.entries<any>(w.blocks[g]).sort((a, b) => minStart(a[1]) - minStart(b[1])));
     }
 
-    return { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w, bootstrapOk };
+    return { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w, bootstrapOk, bootstrapBlockers };
 }
 
 export async function applyBlocks(project: Project, specPath: string, options: BlocksOptions = {}): Promise<BlocksResult> {
@@ -1134,7 +1147,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
 
     const plan = await planBlocks(project, raw, errors, warnings);
     if (plan === null) return report(project, result, options);
-    const { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w, bootstrapOk } = plan;
+    const { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w, bootstrapOk, bootstrapBlockers } = plan;
 
     if (!w.changed) { console.log('\nNothing to change.'); result.ok = true; return result; }
 
@@ -1159,6 +1172,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: w.json.module(db) };
     const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0 || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, bootstrapOk);
     for (const e of verify.errors) errors.push(e);
+    if (!bootstrapOk && verify.errors.some(e => e.includes('fix the project before regrouping'))) errors.push(...bootstrapBlockers.slice(0, 5));
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);
     if (errors.length > 0) return report(project, result, options);

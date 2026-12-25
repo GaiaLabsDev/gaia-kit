@@ -9,6 +9,7 @@ import {
   TableEntry 
 } from '../../types';
 import type { DbStringType, DbStringCommand, DbStringLayer } from '../../database';
+import { layerFor } from '../../database/strings';
 import type { StringWrapper } from '../../types';
 import type { BlockReader } from './blocks';
 import { indexOfAny } from '../../utils';
@@ -116,6 +117,22 @@ export class StringReader {
     return false;
   }
 
+  /**
+   * Whether the layer switch just read is the one the writer makes again by itself: the next byte is a character of
+   * the new layer, and the writer, still on the old layer, would take the new one for it (StringProcessor.layerFor).
+   */
+  private switchIsImplicit(stringType: DbStringType, from: DbStringLayer, to: DbStringLayer): boolean {
+    if (from === to || !this._blockReader.partCanContinue()) return false;
+    const n = this._romDataReader.romData[this._romDataReader.position];
+    if (n === undefined || n === stringType.terminator || stringType.commandLookup[n] || stringType.modifiers?.[n]) return false;
+    if (stringType.layers.some(l => l.on === n)) return false;
+    if (Object.values(stringType.dictionaries).some(d => d.command === undefined && d.base !== undefined && n >= d.base && n < d.base + d.entries.length)) return false;
+    if (typeof to.shiftBit === 'number') return false;
+    const ch = to.map[n - (to.base ?? 0)];
+    if (ch == null) return false;
+    return layerFor(stringType, from, ch) === to;
+  }
+
   public parseString(stringType: DbStringType, fixedSize: number, isRaw: boolean): StringWrapper {
     const commands = stringType.commandLookup;
     const dictionaries = stringType.dictionaries;
@@ -168,8 +185,10 @@ export class StringReader {
           for(const layer of stringType.layers) {
             if(layer.on !== undefined) {
               if(c === layer.on) {
+                // a switch that the writer makes again before the next character is a marker the text leaves out;
+                // any other (before a command or the end, to the layer already on, ...) is written as [--:n]
+                builder.push(this.switchIsImplicit(stringType, currentLayer, layer) ? "[--]" : `[--:${stringType.layers.indexOf(layer)}]`);
                 currentLayer = layer;
-                builder.push("[--]");
                 found = true;
                 break;
               }
