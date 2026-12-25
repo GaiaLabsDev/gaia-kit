@@ -98,7 +98,7 @@ test('counted words and addresses, more operands behind them, and lists of a nam
 });
 
 test('a list that would run past the part is not read: the command byte stays a value', () => {
-  assert.equal(read([0x4A, 0, 9, 1], counted()), '[4A]a[9]b');
+  assert.equal(read([0x4A, 0, 9, 1], counted()), '[4A]a[09]b');
 });
 
 test('a counted operand needs an earlier byte and a type with a size', () => {

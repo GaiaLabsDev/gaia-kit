@@ -46,11 +46,11 @@ Do not write `false` for ordinary raw data: it would lose two bytes. Remove the 
 2. Write expander and packer as a Node script in `scripts/analysis/`, and run them on **all** instances in the ROM.
 3. **Prove the round trip:** compress(expand(x)) equals the original bytes for every instance, and the packed length ends where the data ends. This tells you the original packer's choices: longest run, minimum run length, how ties are broken.
 4. If some instances differ, find the rule. Do not accept "same picture": the SHA gate would fail.
-5. Only then propose a codec for core ([13](13-core-changes-and-regression.md)), with unit tests in `test/unit/compression.test.mjs`.
+5. Only then put the codec in the game's own code module, `compression` export ([17](17-game-folders.md)): the game describes its compression, core needs no change. A codec goes into core only when several games share it ([13](13-core-changes-and-regression.md)), with unit tests in `test/unit/compression.test.mjs`.
 
 Until then the data stays raw in a file of its own type.
 
-A packer that does better than the original is not a match either. If exact reproduction is impossible, say so in the plan and ask User.
+A packer that does better than the original is not a match either. If exact reproduction is impossible, say so in the plan and ask User. Then `keepPacked: true` lets the byte-exact test write the original packed bytes of every file whose data is unchanged, and the codec must still pass expand(compact(x)) = x on every instance.
 
 ## Checks
 

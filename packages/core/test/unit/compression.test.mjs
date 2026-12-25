@@ -83,3 +83,11 @@ test('keepPacked: packed bytes are reused only while they expand to the unpacked
   const header = data.slice(); header[0] ^= 1;
   assert.equal(RomProcessor.packedMatches(packed, header, 2, lz), false);
 });
+
+test('a codec of the game comes before the built-in ones, and an unknown name lists both', () => {
+  const own = { QuintetLZ: () => ({ own: true }), GameLZ: () => ({ game: true }) };
+  assert.equal(resolveCompression('GameLZ', undefined, own).game, true);
+  assert.equal(resolveCompression('QuintetLZ', undefined, own).own, true);
+  assert.ok(resolveCompression('WordRLE', undefined, own) instanceof WordRLE);
+  assert.throws(() => resolveCompression('Nope', undefined, own), /known: QuintetLZ, GameLZ, WordRLE, PlaneRLE/);
+});

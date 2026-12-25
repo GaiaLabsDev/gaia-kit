@@ -263,14 +263,30 @@ export class AddressingModeHandler {
     operands.push(new Byte(this._dataReader.readByte()));
   }
 
+  /** File offsets of COP instructions whose id has no copdef entry, warned once each. */
+  private static readonly _unknownCops = new Set<number>();
+
+  /**
+   * A COP whose id copdef does not define. It is written as `COP #$XX`, which the rebuild refuses
+   * (`Unknown COP command XX`). Usually data decoded as code (or code read with the wrong M/X before it), sometimes a
+   * command copdef lacks. Warned once per offset, with the part, so every site shows at extraction, not one per build.
+   */
+  public static reportUnknownCop(cmd: number, location: number, part: string | undefined): void {
+    if (AddressingModeHandler._unknownCops.has(location)) return;
+    AddressingModeHandler._unknownCops.add(location);
+    const hex = (v: number, n: number) => v.toString(16).toUpperCase().padStart(n, '0');
+    console.warn(`Warning: COP #$${hex(cmd, 2)} at ${hex(location, 6)}${part ? ` in ${part}` : ''} has no copdef entry; written as raw COP, which the rebuild refuses: data read as code, wrong M/X, or a missing command`);
+  }
+
   private handleStackInterruptMode(mnemonic: string, operands: unknown[], context: OperationContext, reg: Registers): void {
+    const at = this._dataReader.position - 1;
     const cmd = this._dataReader.readByte();
     operands.push(new Byte(cmd));
 
     if (mnemonic === 'COP') {
       const copDef = this._blockReader._root.copDef[cmd];
       if (!copDef) {
-        //throw new Error('Unknown COP command');
+        AddressingModeHandler.reportUnknownCop(cmd, at, this._blockReader._currentAsmBlock?.label);
         return;
       }
 
@@ -334,7 +350,8 @@ export class AddressingModeHandler {
    * before it had only guessed a new routine (soft Code). The label keeps the name it had before. A hard type stays, and a JSL, a pointer or a handler address read later still makes it Code.
    * A JSL, pointer or handler address read after the part was read makes the reader read the part again
    * (BlockReader.reprocessReferencedRecords). Returns false when the target is outside the part or has a name of the
-   * project, which leaves the old handling.
+   * project, which leaves the old handling. A named target is still recorded as a jump inside the part, so the part is read
+   * again when it turns out to be a routine, as it is for an unnamed one: a name never changes how a part is read.
    */
   private markInsideJump(location: number, reg: Registers, jump: boolean = false): boolean {
     const part = this._blockReader._currentAsmBlock;
@@ -342,7 +359,10 @@ export class AddressingModeHandler {
     const refs = this._blockReader._referenceManager;
     // a label named in the project (not made up by the reader) keeps the handling it had: it may be a routine of its own
     const named = refs.tryGetName(location);
-    if (named.found && !named.isSoft && !/^code_[0-9A-F]{6}$/i.test(named.referenceName!.replace(/^.*_(code_)/i, '$1'))) return false;
+    if (named.found && !named.isSoft && !/^code_[0-9A-F]{6}$/i.test(named.referenceName!.replace(/^.*_(code_)/i, '$1'))) {
+      this._blockReader._insideJumps.add(location);
+      return false;
+    }
     const struct = refs.tryGetStruct(location);
     if (struct.found && !(struct.isSoft && (struct.chunkType === 'Code' || struct.chunkType === 'Branch'))) {
       this._blockReader.updateRegisterState(location, reg);

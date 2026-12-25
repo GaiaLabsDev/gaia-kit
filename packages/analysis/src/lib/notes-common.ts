@@ -9,7 +9,8 @@
  * extracted .asm back into notes/ and overwrite notes when extracted/ is stale.
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { writeFileAtomic } from './write-file.ts';
 import { join, dirname, resolve, relative, isAbsolute } from 'node:path';
 import type { MemoryMode, Project } from '../project.ts';
 
@@ -254,7 +255,7 @@ export function saveJsonFile(filePath: string, data: Record<string, string>): bo
         if (newContent === existingContent) return false;
     }
 
-    writeFileSync(filePath, newContent, 'utf-8');
+    writeFileAtomic(filePath, newContent);
     return true;
 }
 

@@ -2,6 +2,7 @@ import { BinType } from '../../types/resources';
 import { ChunkFileUtils, type ChunkFile } from '../../types/files';
 import { RomLayout } from './layout';
 import { RomWriter } from './writer';
+import { BuildErrors } from './errors';
 import { Assembler, RomProcessingConstants } from '../..';
 import { DbRoot } from '../../database';
 import { resolveCompression } from '../../compression';
@@ -36,10 +37,11 @@ export class RomProcessor {
 
     if(modules) conditionFiles.push(...modules);
     
-    for (const file of allFiles) {
+    const errors = new BuildErrors();
+    for (const file of allFiles) errors.try(() => {
       if (file.type.isPatch) { patches.push(file); asmFiles.push(file);} 
       else if (file.type.isBlock) asmFiles.push(file);
-      else if (!file.struct) continue;
+      else if (!file.struct) return;
       
       const assembler = new Assembler(this.writer.root, file, conditionFiles);
       const { blocks, includes, reqBank } = assembler.parseAssembly();
@@ -57,10 +59,11 @@ export class RomProcessor {
         file.rawData = new Uint8Array(ChunkFileUtils.calculateSize(file));
         RomWriter.parseAssembly(this.writer.root, file.parts, {}, file.includeLookup!, file.rawData!, file.base);
       }
-    }
+    });
+    errors.throwIfAny();
 
     for(const file of allFiles) {
-      const compression = file.compressed === true ? resolveCompression(file.compression, defaultCompression) : undefined;
+      const compression = file.compressed === true ? resolveCompression(file.compression, defaultCompression, this.writer.root.codecs) : undefined;
       if(compression) {
         if(this.writer.root.config.uncompress && !compression.alwaysPacked){
           file.compressed = false;
@@ -110,7 +113,7 @@ export class RomProcessor {
 
           label = label.toUpperCase();
           if (masterLookup[label]) {
-            if (!isOverride) throw new Error(`Duplicate label in ${f.name}: ${label}`);
+            if (!isOverride) errors.add(new Error(`Duplicate label in ${f.name}: ${label} (also in ${masterLookup[label].file?.name ?? '?'})`));
           } else if (isOverride) {
             //This will be handled by the patch processor
             //throw new Error(`Label not found to override in ${f.name}: ${label}`);
@@ -120,6 +123,8 @@ export class RomProcessor {
         }
       }
     }
+
+    errors.throwIfAny();
 
     // Apply patches to asm blocks
     RomProcessor.applyPatches(asmFiles, patches, masterLookup);
@@ -149,7 +154,14 @@ export class RomProcessor {
     this.writer.allocate(pages);
 
     // Write all files
-    for (const file of allFiles) await this.writer.writeFile(file, fileLookup, fileSizes);
+    for (const file of allFiles) {
+      try {
+        await this.writer.writeFile(file, fileLookup, fileSizes, errors);
+      } catch (error) {
+        errors.add(error);
+      }
+    }
+    errors.throwIfAny();
     this.writer.crossBank.throwIfAny();
 
     return masterLookup;

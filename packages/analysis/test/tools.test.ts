@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
-import { addressing, placementOf } from '../src/blocks/blocks-verify.ts';
+import { addressing, placementOf, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { bankFromDirective } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
@@ -110,6 +110,40 @@ describe('names', () => {
         assert.ok(all.filesChanged.includes('other/b.md'));
     }, { relatedDirs: ['other'] }));
 
+    test('docs/ keeps a label that the main region has too, and follows one that only this region has', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        writeText(root, 'docs/a.md', 'AlphaMain runs first.\n');
+        writeText(root, 'baserom/b.asm', '  JSR AlphaMain\n');
+        const spec = writeJson(root, 'spec.json', rename);
+        const shared = quiet(() => applyNames({ ...project, mainHas: l => l === 'AlphaMain' }, spec, { dryRun: true }));
+        assert.deepEqual(shared.value.errors, []);
+        assert.match(shared.out, /1 kept docs[\\/]a\.md/);
+        assert.ok(!shared.value.filesChanged.includes('docs/a.md'));
+        assert.ok(shared.value.filesChanged.includes('baserom/b.asm'), 'the other text folders follow the rename');
+        quiet(() => applyNames({ ...project, mainHas: () => false }, spec));
+        assert.equal(readText(root, 'docs/a.md'), 'AlphaEntry runs first.\n');
+    }));
+
+    test('the part of a one-part block may take the block\'s name, no other block name or label', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        writeText(root, 'extracted/engine/includer.asm', "?INCLUDE 'alpha_block'\n?INCLUDE 'beta_block'\n");
+        const blocks = (alpha: Record<string, unknown>) => writeJson(root, 'db-us/blocks.json', { engine: {
+            alpha_block: { scene: 'engine', parts: alpha },
+            beta_block: { start: 70000, end: 70002, type: 'Code', scene: 'engine', movable: true },
+        } });
+        blocks({ AlphaMain: { start: 33000, end: 33010, type: 'Code' } });
+        const toBlock = writeJson(root, 'spec.json', [{ address: 33000, old: 'AlphaMain', new: 'alpha_block' }]);
+        const toOther = writeJson(root, 'spec2.json', [{ address: 33000, old: 'AlphaMain', new: 'beta_block' }]);
+        assert.match(quiet(() => applyNames(project, toOther, { dryRun: true })).value.errors.join('\n'), /'beta_block' is already a label/);
+        const { value } = quiet(() => applyNames(project, toBlock));
+        assert.deepEqual(value.errors, []);
+        assert.deepEqual(Object.keys(JSON.parse(readText(root, 'db-us/blocks.json')).engine.alpha_block.parts), ['alpha_block']);
+        // a block of two parts keeps its name for itself
+        blocks({ AlphaMain: { start: 33000, end: 33005, type: 'Code' }, AlphaLoop: { start: 33005, end: 33010, type: 'Code' } });
+        writeJson(root, 'db-us/names/bank00.json', {});
+        assert.match(quiet(() => applyNames(project, toBlock, { dryRun: true })).value.errors.join('\n'), /'alpha_block' is already a label/);
+    }));
+
     test('an old label that is not in the extraction is refused', withProject(({ root, project }) => {
         const spec = writeJson(root, 'spec.json', [{ address: 33000, old: 'Nope', new: 'AlphaEntry' }]);
         assert.match(quiet(() => applyNames(project, spec)).value.errors.join('\n'), /old label 'Nope' is not defined in extracted\//);
@@ -176,6 +210,13 @@ describe('RAM names', () => {
 });
 
 describe('asm index and audit', () => {
+    test('the command of a COP line is not a reference to the routine of that name', withProject(({ root }) => {
+        writeText(root, 'tree/g/a.asm', '---------------------------------------------\nUser {\n    COP [AnimOnce]\n    COP [AnimOnce] ( &AnimOnce )\n    RTL\n}\n');
+        writeText(root, 'tree/g/b.asm', '---------------------------------------------\nAnimOnce {\n    RTL\n}\n');
+        const refs = loadAsmTree(join(root, 'tree')).refs.filter(r => r.to === 'AnimOnce');
+        assert.equal(refs.length, 1, 'only the operand');
+    }));
+
     test('a string line continued with `\\` does not open a label', withProject(({ root }) => {
         writeText(root, 'tree/g/s.asm', '---------------------------------------------\ntext_a `one\\\nlooks_like [a label\\\nend`\n---------------------------------------------\ntext_b `two`\n');
         assert.deepEqual([...loadAsmTree(join(root, 'tree')).labels.keys()], ['text_a', 'text_b']);
@@ -185,6 +226,17 @@ describe('asm index and audit', () => {
         const { value } = quiet(() => runAudit(project, { json: join(root, 'audit.json') }));
         assert.equal(value, true);
         assert.equal(JSON.parse(readText(root, 'audit.json')).files, 7);
+    }));
+});
+
+describe('blocks verify: a retyped part', () => {
+    test('covers the named labels after its start, up to the next part', withProject(({ root }) => {
+        writeText(root, 'tree/sys/chests.asm', '?BANK 01\n\n---------------------------------------------\n\nchest_table [\n  &chest_list_a   ;00\n]\n\nchest_list_a #041A0601FF\n\nchest_list_b #FF\n\n---------------------------------------------\n\nnext_part #00\n\nafter_next #00\n');
+        const tree = loadAsmTree(join(root, 'tree'));
+        const starts = new Map([['chest_table', 100], ['next_part', 110]]);
+        assert.deepEqual(unitsInsideRetyped(tree, starts, new Set(['chest_table'])), ['chest_list_a', 'chest_list_b']);
+        assert.deepEqual(unitsInsideRetyped(tree, starts, new Set(['next_part'])), ['after_next']);
+        assert.deepEqual(unitsInsideRetyped(tree, starts, new Set()), []);
     }));
 });
 
@@ -227,7 +279,7 @@ describe('command line', () => {
     }));
 
     test('every command has a help section', () => {
-        for (const name of ['audit', 'names', 'merge', 'blocks']) {
+        for (const name of ['audit', 'names', 'merge', 'blocks', 'census']) {
             const r = cli(PKG, 'help', name);
             assert.equal(r.status, 0, name);
             assert.ok(r.stdout.startsWith(`## ${name}\n`), name);

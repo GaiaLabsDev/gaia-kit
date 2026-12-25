@@ -198,6 +198,9 @@ function refsOfLine(line: string, labels: ReadonlyMap<string, LabelInfo>, strip:
         const qualifier = m[3] !== undefined ? m[2] : null;
         const label = m[3] !== undefined ? m[3] : m[2];
         if (mnem !== null && m.index === code.indexOf(mnem) && !sigil && qualifier === null) continue; // the mnemonic itself
+        // the command of `COP [SpawnListAppend] ( ... )` is a name of copdef.json, not a reference, also where a routine
+        // has the same name
+        if (mnem === 'COP' && !sigil && qualifier === null && /^\s*COP\s+\[\s*$/.test(code.slice(0, m.index))) continue;
         if (!labels.has(label)) continue;
         let form: RefForm;
         if (sigil === '@') form = 'long';

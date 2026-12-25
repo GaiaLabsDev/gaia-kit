@@ -464,7 +464,7 @@ export class AssemblerState {
           let cop = this.root.copLookup[cmd];
           if (!cop && cmd.match(/^[a-fA-F0-9]{2}$/)) cop = this.root.copDef[parseInt(cmd, 16)];
 
-          if(!cop) throw new Error(`Unknown COP command ${cmd}`);
+          if(!cop) throw new Error(`Unknown COP command ${cmd}: copdef has no such command; usually data read as code or code read with the wrong M/X (the extraction warns at each such COP)`);
 
           let size = 2;
           const operands : any[] = [ new Byte(cop.id) ];

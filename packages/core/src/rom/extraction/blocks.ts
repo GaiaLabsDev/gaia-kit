@@ -106,10 +106,10 @@ export class BlockReader {
       for (const [register, value] of Object.entries(overrides)) {
         switch (register) {
           case 'M':
-            this._stateManager.get('statusFlags').setFlag(parseInt(location), StatusFlags.AccumulatorMode, value === 1);
+            this._stateManager.overrideFlag(parseInt(location), StatusFlags.AccumulatorMode, value === 1);
             break;
           case 'X':
-            this._stateManager.get('statusFlags').setFlag(parseInt(location), StatusFlags.IndexMode, value === 1);
+            this._stateManager.overrideFlag(parseInt(location), StatusFlags.IndexMode, value === 1);
             break;
           case 'B':
             this._stateManager.get('dataBank').set(parseInt(location), value);
@@ -246,10 +246,57 @@ export class BlockReader {
     return name;
   }
 
+  private static readonly _entryReported = new Set<number>();
+
+  /**
+   * Whether the code from `loc` on reads differently with other flags: an immediate operand of their size comes before
+   * the code sets them or ends. Follows no branch or call; what those reach is compared where they reach it.
+   */
+  private sizeMatters(loc: number, flags: number, differ: number): boolean {
+    const rom = this._romDataReader.romData;
+    for (let at = loc, open = differ; at < rom.length;) {
+      const code = rom[at];
+      if (code === 0xC2 || code === 0xE2) {         // REP, SEP
+        open &= ~rom[at + 1];
+        if (!open) return false;
+        flags = code === 0xE2 ? flags | rom[at + 1] : flags & ~rom[at + 1];
+        at += 2;
+        continue;
+      }
+      // the code ends: BRK, COP, RTI, RTS, RTL, BRA, BRL, JMP, JML; or PLP brings back another state
+      if ([0x00, 0x02, 0x40, 0x60, 0x6B, 0x80, 0x82, 0x4C, 0x5C, 0x6C, 0x7C, 0xDC, 0x28].includes(code)) return false;
+      const op = this._root.opCodes[code];
+      if (!op) return true;
+      if (op.mode === 'Immediate') {
+        const flag = (code & 0x1F) === 0x09 ? StatusFlags.AccumulatorMode : StatusFlags.IndexMode;
+        if (open & flag) return true;
+        at += flags & flag ? 2 : 3;
+      } else at += this._root.addrLookup[op.mode].size;
+    }
+    return false;
+  }
+
+  /**
+   * A routine or label is reached with another M or X than the one it is read with (the first way in decides). Warns
+   * once per location, unless an override there settles it or the code reads the same either way. Mostly a sign of a misread: a caller or the routine is read
+   * with the wrong state, or a callee before it returns in another state (an override after the call settles that).
+   */
+  private reportEntryDisagreement(loc: number, stored: number, other: number): void {
+    const mask = StatusFlags.AccumulatorMode | StatusFlags.IndexMode;
+    const differ = (stored ^ other) & mask;
+    if (!differ || this._stateManager.flagOverrides.has(loc) || BlockReader._entryReported.has(loc)) return;
+    if (!this.sizeMatters(loc, stored, differ)) return;
+    BlockReader._entryReported.add(loc);
+    const f = (p: number) => `M=${p & StatusFlags.AccumulatorMode ? 1 : 0} X=${p & StatusFlags.IndexMode ? 1 : 0}`;
+    const from = this._romDataReader.position.toString(16).toUpperCase().padStart(6, '0');
+    console.warn(`Warning: ${loc.toString(16).toUpperCase().padStart(6, '0')} is read with ${f(stored)}, but the reference near ${from} reaches it with ${f(other)}`);
+  }
+
   public updateRegisterState(loc: number, reg: Registers): void {
     for (const [key, value] of Object.entries(reg.value)) {
       if (value === undefined || value === null) continue;
-      this._stateManager.get(key).tryAdd(loc, value);
+      const bucket = this._stateManager.get(key);
+      if (!bucket.tryAdd(loc, value) && key === 'statusFlags') this.reportEntryDisagreement(loc, bucket.get(loc)!, value);
     }
     // if (reg.accumulatorFlag !== undefined) {
     //   this._stateManager.tryAddAccumulatorFlag(loc, reg.accumulatorFlag);
@@ -417,7 +464,7 @@ export class BlockReader {
     for (const dbFile of this._root.files) {
       const fileType = this._root.fileTypes[dbFile.type];
       const chunkFile = new ChunkFile(fileType, dbFile.name);
-      chunkFile.enrichWithRawDataFromDbFile(dbFile, this._romDataReader.romData, this._root.compression);
+      chunkFile.enrichWithRawDataFromDbFile(dbFile, this._romDataReader.romData, this._root.compression, this._root.codecs);
       this._enrichedChunks.push(chunkFile);
     }
   }

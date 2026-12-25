@@ -4,7 +4,15 @@ gaia-core serves every baserom. A change for one game can alter the output of al
 
 ## Before you ask for a feature
 
-Search `src/` and this guide. These exist already and were nearly built again:
+Test your premise first. Several requests came from a wrong diagnosis, and no feature was needed:
+
+- Look at the **raw bytes** at the place. Is it padding, or data that nothing reads?
+- Look at the **same place in the other region**, and at a **similar case** in this ROM that already works. What is different?
+- Could it be a **mistake in the game itself**? Then it stays as it is, with a note.
+- Does an **existing setting** cover it, or a hand edit that is needed once?
+- For a one-time change: how often will the feature be used after today?
+
+Then search this guide. These exist already and were nearly built again:
 
 | Wish | Existing feature |
 |---|---|
@@ -29,7 +37,9 @@ Then ask whether `@gaialabs/analysis` or a script in `local/<game>/` can do it. 
 
 ## Ask
 
-Stop and ask User. Describe the problem with one example, the options, the smallest change, and the effect on the other games. Continue only after an explicit yes. A yes covers that change and nothing more.
+**You are mapping:** write a request in `local/<game>/plans/requests.md`, park the item and go on, see [gaia-games](https://github.com/GaiaLabsDev/gaia-games/blob/main/AGENTS.md#when-something-is-missing-or-wrong).
+
+**You are working on the tools:** a change to what core extracts or builds needs User's yes before you make it. Describe the problem with one example, the options, the smallest change, and the effect on the other games. A yes covers that change and nothing more. Everything else you do on your own branch, see `AGENTS.md` of gaia-kit.
 
 ## Make it
 
@@ -44,7 +54,7 @@ npm test
 ```
 
 - Document it here and in the page of the topic.
-- **Do not mix core and game changes.** They are in two repositories. Finish the core change, pass the regression, let User commit it in gaia-kit, then use it in the game. Brain Lord and RS1 piled up uncommitted core work next to game work, and it became hard to say which change altered a SHA-1.
+- **Do not mix core and game changes.** They are in two repositories. Finish the core change on its branch, pass the regression, let User merge and build it, then use it in the game. Brain Lord and RS1 piled up uncommitted core work next to game work, and it became hard to say which change altered a SHA-1.
 
 ## Regression
 

@@ -124,6 +124,16 @@ export interface DbStringLayer {
   map: string[];
 }
 
+/**
+ * The layer the writer takes for a character while `current` is on: `current` itself when its map has the character,
+ * else the first layer that has it. Only layers with `on` are switched to; the reader marks a switch the writer
+ * would not make (`[--:n]`).
+ */
+export function layerFor(type: { layers: DbStringLayer[] }, current: DbStringLayer, ch: string): DbStringLayer | undefined {
+  if (current.map.includes(ch)) return current;
+  return type.layers.find(l => l.map.includes(ch));
+}
+
 export class DbStringDictionary {
   public base?: number;
   //public range: number;

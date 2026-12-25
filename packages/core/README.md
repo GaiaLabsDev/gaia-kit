@@ -4,6 +4,8 @@ Core ROM processing engine for the GaiaLabs platform.
 
 This package exposes TypeScript libraries for reading, writing and rebuilding ROMs. It runs in both Node.js and the browser and is referenced by the studio and API applications.
 
+> **To map a ROM**, by hand or with an AI agent, start with the [mapping guide](docs/rom-mapping/README.md). You work with commands in [gaia-games](https://github.com/GaiaLabsDev/gaia-games) and do not need this source.
+
 Questions, ideas or bug reports? Join the [GaiaLabs Discord](https://discord.com/invite/TbeN7YA2F7).
 
 ## Support

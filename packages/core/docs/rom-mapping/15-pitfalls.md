@@ -49,8 +49,8 @@ Every one of these happened, or follows directly from how core works.
 
 | Mistake | Result | Instead |
 |---|---|---|
-| Bank numbers left in code | Breaks when data moves | `labels.json`, generated |
-| `labels.json` edited by hand | The next run of the generator removes it | Exceptions go into the spec |
+| Bank numbers left in code | Breaks when data moves | A `labels` operation of `blocks`, [08](08-references-and-banks.md#bank-numbers-in-code) |
+| `labels.json` written by a script or by hand | Nothing checks the entries | A `labels` operation of `blocks` |
 | Key at the instruction instead of the operand | No effect, or the wrong operand | Opcode address + 1 |
 | `^XXXXXX` given a SNES address | Another place | It is a file offset |
 | `^label+N` in `MVN` | The rebuild fails | Name the part itself |
@@ -67,7 +67,7 @@ Every one of these happened, or follows directly from how core works.
 | Wrong `dictionaryOrder` | Same text, other bytes | Try the other |
 | `compressed: false` on raw data | Two bytes are lost as a header | Leave the property out |
 | Vector label misspelled or renamed | Vector 0, no message, no boot | Read the vectors of the rebuilt ROM |
-| `makerCode` set, `developerId` not 51 | It is not written | Nothing to do; the header has no such field then |
+| `makerCode` set, `developerId` not 51 | It is not written | Nothing to do; the header has no such field then, and the 16 bytes before it are mapped with the bank |
 | ROM with a 512-byte copier header | Every offset wrong | Remove it first |
 
 ## Tools

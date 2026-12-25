@@ -21,15 +21,41 @@ Research comes early on purpose. Brain Lord added it late and then had to rename
 
 Keep an action plan in `plans/mapping/mapping-action-plan.md`: check boxes, evidence, SHA-1 per phase, a progress log with dates, and open questions with ids.
 
+## Before each iteration: check the tools
+
+gaia-games runs the tools from the `dist` folders of the local gaia-kit, so a new build there changes them under your hands. `npm start <game>` says whether that happened since the last commit of your game. Run it at the start of each session and after a break.
+
+If the tools changed:
+
+1. See what is new: `git -C ../gaia-kit log --oneline -15 -- packages`. Read the changed parts of the guides: a new command that replaces a script of yours, another spec format, a stricter check, other text in the extract.
+2. Run the gate once **before** your next change. Differences then come from the tools and not from your work.
+3. The gate passes and the SHA-1s are the same: note it in the plan and go on. Otherwise write a request, park what depends on it, and go on with the rest.
+
+Never build gaia-kit yourself to get a change: it changes the tools for every agent. Only User does that.
+
 ## One step
 
-1. Write the change: a spec for `blocks`, `names` or `merge`, or an edit of another database file.
+1. Write the change: a spec for `blocks`, `names` or `merge`, or an edit of another database file that no command covers. Never change the database with a script of your own (see rule 1 of `@gaialabs/analysis` AGENTS.md). If no command fits: a hand edit if the file is on the [hand-edit list](https://github.com/GaiaLabsDev/gaia-games/blob/main/AGENTS.md#when-something-is-missing-or-wrong), otherwise a request.
 2. Dry run, if the tool has one. Read the report.
 3. Apply.
-4. Run the standard gate.
+4. Run the standard gate, `npm run gate <game> <region>`, and read what `compare` shows.
 5. Record result and SHA-1 in the plan.
+6. `npm run commit <game> -- "<message>"`, then take the next step.
 
 Make one kind of change per step. When the SHA-1 changes, you then know why.
+
+## While the tools run
+
+Watch each command and read its whole output, also when it exits with 0. These are issues:
+
+- an error, a crash, or a warning you cannot explain;
+- a result that does not fit the spec: another number of entries, a file you did not mean to change, a label that is gone;
+- a dry run and the real run that differ, or two runs of the same command that do;
+- behavior that differs from the guide or from `help`.
+
+`npm run gate` in gaia-games shows the warnings of every step, also when it passes, and then ends with "Gate: passed, with warnings". For the full output of a step, run it alone (`npm test <game> <region>`, `npm run rebuild <game> <region>`).
+
+Look first whether your expectation was wrong: read the section of the command again, and the raw bytes. If the tool was right, correct the plan. Otherwise write a request in `local/<game>/plans/requests.md` with the command, the spec, what you expected and what happened. **Do not work around it.** Park what depends on it and go on with the rest. Stop only if nothing is left, or if data was lost.
 
 ## Standard gate
 
@@ -68,7 +94,7 @@ It does this:
 
 A second region gets its own test, `npm run test-jp`. Extraction writes the packed files (`.packed`) and the filler (`.fill`) next to the unpacked ones, and the test rebuilds from the packed ones: set `keepPacked: true`. The files are ignored by git. If an older extract lacks them, the test says so and names the command to run.
 
-**Do not make `extracted/` worse to pass the test.** What makes the asm readable can make exact bytes impossible: expanded dictionary words, transforms, `postProcess`, bytes shared by two blocks. For such a ROM (Illusion of Gaia, Robotrek) pass `mapping`: `testByteExact` then takes only the other files from `extracted/` and reads the asm from the ROM again, in memory, without those steps (`byteExactModule`). `mapping` holds the exceptions of the ROM, `{}` for none: header values, rewrites to leave out, and the few ranges that are kept as bytes (`rawRanges`). See `BYTE_EXACT_US` in `src/index.ts` of the Illusion of Gaia and Robotrek repositories. Keep that list short and give a reason for each entry: raw ranges come back unchanged whatever the mapping says, so the test proves nothing about them.
+**Do not make `extracted/` worse to pass the test.** What makes the asm readable can make exact bytes impossible: expanded dictionary words, transforms, `postProcess`, bytes shared by two blocks. For such a ROM (Illusion of Gaia, Robotrek) pass `mapping`: `testByteExact` then takes only the other files from `extracted/` and reads the asm from the ROM again, in memory, without those steps (`byteExactModule`). `mapping` holds the exceptions of the ROM, `{}` for none: header values, rewrites to leave out, and the few ranges that are kept as bytes (`rawRanges`, by block name; the block must have one part, in either form). See `BYTE_EXACT_US` in `src/index.ts` of the Illusion of Gaia and Robotrek repositories. Keep that list short and give a reason for each entry: raw ranges come back unchanged whatever the mapping says, so the test proves nothing about them.
 
 If the test fails, these are the usual causes:
 
@@ -81,26 +107,15 @@ If the test fails, these are the usual causes:
 
 A new project passes from its all-`Binary` baseline on, so add the test there and keep it passing.
 
-State on 2026-12-22 with core 1.0.14, measured with the steps above:
+Which regions pass, and which are unfinished, is in each `game.json` of gaia-games (`unfinished`); `npm test` there runs all of them.
 
-| ROM | Byte-exact | Command |
-|---|---|---|
-| Soul Blazer US | Yes | `npm test` |
-| Brain Lord US, JP | Yes | `npm test`, `npm run test-jp` |
-| Romancing SaGa JP | Yes | `npm test` |
-| Terranigma EU, JP | Yes | `npm test`, `npm run test-jp` |
-| Illusion of Gaia US | Yes | `npm run test:rom`; `npm test` runs the tests of the tools |
-| Robotrek US | Yes | `npm test` |
-
-`pinnedLayout` in `config.json`: off for Soul Blazer, Illusion of Gaia, Robotrek and Terranigma, which are pinned only in the test. Brain Lord uses it in mapping, and Romancing SaGa does not fit without it (`frozen_lake_01_map`).
-
-The JP tests of Illusion of Gaia and Robotrek fail because those mappings are not finished. Illusion of Gaia (`test:rom-jp`) does not extract: six palettes in `db-jp/files.json` end before they start. Robotrek (`test-jp`) finds no room for `unk36_list_0FD000` and `tilemap_157F4D`; ten blocks come back with another size. Soul Blazer JP has no test: its ROM is not set up.
+`pinnedLayout` in `config.json` is for the normal build, never for this test, which sets it by itself. An unfinished region may have it until its pointer tables are mapped: a build that moves data which nothing refers to does not boot. Take it out then. Romancing SaGa does not fit without it (`frozen_lake_01_map`).
 
 ## Baseline gate
 
 A stable SHA-1 proves only that the same input gives the same output. It says nothing about whether the output is a working ROM. A baseline needs all of these:
 
-1. **Coverage.** Every byte is in a part, a file or the header. Brain Lord's `scripts/analysis/coverage.mjs` counts it. The unmapped total must be 0, or explained.
+1. **Coverage.** Every byte is in a part, a file or the header. The byte-exact test names each range that differs because nothing covers it. Uncovered zeros do not show there, because the rebuilt ROM is zero in empty places too.
 2. **Size** equals the size of the original.
 3. **Vectors** of the rebuilt ROM are the values the header script printed. None is 0 that was not 0.
 4. **Boot test** in Mesen, see [03](03-emulator-and-tracing.md#boot-test).
@@ -114,8 +129,8 @@ Brain Lord's first baseline (`e81c5e5c…`) passed on SHA alone and had two sepa
 |---|---|
 | Rebuild with an earlier rebuild, whole file or byte by byte | Yes. This is the main gate |
 | The pinned test build with the original | Yes, in `npm test` only |
-| Rebuild with the all-`Binary` rebuild | Yes. Use `compare-rebuilds.mjs` (Brain Lord) to class the differences |
-| Bytes or locations of the original with the normal rebuild | No. See `.cursor/rules/no-rom-comparison.mdc` |
+| Rebuild with the all-`Binary` rebuild | Yes |
+| Bytes or locations of the original with the normal rebuild | No |
 | Bytes of the original with a decoder under test, for example compress(expand(x)) = x | Yes. This does not involve a rebuilt ROM |
 
 An original and its rebuild may differ for good reasons (checksum, bank mirrors, packing), and chasing those differences wastes time. If the SHA-1 of a rebuild happens to equal that of the original, note it: RS1 (`6ab826e7…`), Brain Lord (US `1398a08d…`, JP `fa656abd…`) and Terranigma reach this. It is not required of the normal rebuild, only of the [byte-exact test](#byte-exact-test).
@@ -134,7 +149,7 @@ When you make blocks movable or change their sizes, the packer may reorder the R
 
 ## Second region
 
-Port from the finished region; do not map it again. Brain Lord matches code by instruction patterns (`jp-crosswalk.mjs`, `port-to-jp.mjs`) and generates the `jp/` files. Share what is equal (structs, RAM names, file types, groups) by spreading the first region's objects, and give each region its own baseline gate. Record the differences in one page.
+Port from the finished region; do not map it again. A script may find where something of the first region sits in the second (Brain Lord matches code by instruction patterns with `jp-crosswalk.mjs`), but it only reads, and says how sure each match is. Exact matches (the same instructions and constants, only addresses differ) may go in together, through a spec. Read every other one yourself: does it do the same, and does the shared note still fit? If the routine behaves differently, it gets its own name or note. A match by position alone, such as the same entry of two tables, proves nothing: a region can have more or fewer entries. Never generate or rewrite the second region's files with a script; Brain Lord's `port-to-jp.mjs` is not the way to do it. Share what is equal (structs, RAM names, file types, groups) by spreading the first region's objects, and give each region its own baseline gate. Record the differences in one page. Afterwards run `audit --suspects`: it lists the routines that have a name of the first region and other instructions.
 
 ## Final checklist
 

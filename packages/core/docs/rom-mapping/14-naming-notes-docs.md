@@ -9,7 +9,7 @@ The tools are the commands of `@gaialabs/analysis`. Formats and options: its `AG
 | Blocks: merge, move, split, rename, set | `npm run blocks -- <spec.json>` |
 | Coverage and references, read-only | `npm run audit` |
 
-The three that write have `--dry-run`. For another region add `--region=<name>`, also to `--check`. Put the specs in `plans/mapping/specs/`, named by phase, and keep them: they show where a name came from, and they can be replayed. Large specs are written by a generator in `scripts/import/`.
+The three that write have `--dry-run`. For another region add `--region=<name>`, also to `--check`. Put the specs in `local/<game>/specs/`, named by phase, and keep them: they show where a name came from, and they can be replayed. A script may write a large spec, never the map.
 
 Copy the `address` and the old label from an `extract:lt` file. Never calculate them.
 
@@ -26,6 +26,10 @@ Evidence, best first:
 
 Rules:
 
+- **Say what the thing does or holds, not where it stands.** `SaveMenuStep12` says no more than `code_141095`. `SaveMenuLoadSlotAfterFade` tells the reader what to expect. If you know only the position, keep the generated name.
+- The number of generated names left is not a goal. Do not name a routine nobody calls only to lower it.
+- If you have explained a routine in the plan, name it in the map in the same step, and put the explanation into its note.
+- A name from another region needs the same behavior, not the same position, see [04](04-workflow-and-gates.md#second-region).
 - Prefer the game's spelling in its own region. Put other names in a note.
 - If you know the kind but not the meaning, say only the kind: `enemy_stats_table`, `flag_12`.
 - Keep the address when several things are alike: `door_script_01A3F0`.
@@ -51,6 +55,12 @@ Name what others refer to: entry points, handlers in tables, table starts, RAM. 
 
 Read the whole routine before you write. Quote counts only when you counted.
 
+**Write only what the reader cannot see.** The extract already shows who calls a routine and which step sets it, so do not repeat that. No fixed template: a line such as "Sees: nothing" helps nobody, leave it out.
+
+**Length:** a part note has up to about 400 characters, a block note up to about 1,200. What needs more goes into a page of `docs/code/`, and the note names that page.
+
+**Notes that are thin, wrong or too long:** repair them when you work on that block, not in a pass of their own. What you cannot settle now goes into `local/<game>/plans/revisit.md`: the label, what is doubtful, and what would settle it.
+
 Note text is written into the `.asm`. Notes on blocks with `transforms` can stop a transform from matching; `merge` refuses those.
 
 ## Documents
@@ -62,7 +72,7 @@ docs/
 └── walkthrough/   facts of the game, scene list, open questions
 ```
 
-Write a page when a subsystem is understood, while the evidence is fresh: purpose, flow, data formats, RAM, labels. Name labels, not addresses, where possible. The standard is gaia-knowledge `code-bank-documentation.md`.
+Write a page when a subsystem is understood, while the evidence is fresh: purpose, flow, data formats, RAM, labels. Name labels, not addresses, where possible. How to divide, write and check such pages: [19](19-code-pages.md).
 
 Every claim is confirmed, inferred, or open. Say which. Open questions have an id, the evidence so far, and what would settle them. Close them in the same place.
 

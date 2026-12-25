@@ -25,12 +25,12 @@
  *             first part, so this also catches a part moved into a block of another bank.
  */
 
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DbGameRomModule } from '@gaialabs/core';
-import { canonicalUnitText, listAssetNames, loadAsmTree } from '../lib/asm-index.ts';
+import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import type { MemoryMode, Project } from '../project.ts';
 
@@ -59,12 +59,47 @@ export function addressing(memoryMode: MemoryMode) {
 
 export type BlocksFile = Record<string, Record<string, any>>;
 
+/** Block properties; the other keys of a one-part block (`{ "start", "end", "type", "scene" }`) belong to its part. */
+export const BLOCK_KEYS = new Set(['scene', 'movable', 'order', 'base', 'postProcess', 'group']);
+
+/**
+ * gaia-core also reads a block of one part written without `parts` (`"name": { "start": 1, "end": 2, "type": "Code" }`,
+ * the part named as the block). The tool works on the `parts` form; `flat` remembers which blocks were written so.
+ */
+export function normalizeBlocks(raw: BlocksFile): { blocks: BlocksFile; flat: Map<string, string[]> } {
+    const blocks: BlocksFile = {}, flat = new Map<string, string[]>();
+    for (const [g, members] of Object.entries(raw)) {
+        blocks[g] = {};
+        for (const [name, b] of Object.entries<any>(members)) {
+            if (b.parts !== undefined && b.parts !== null) {
+                blocks[g][name] = Array.isArray(b.parts)
+                    ? { ...b, parts: Object.fromEntries((b.parts as number[][]).map(([start, end], i) => [`${name}_${i}`, { start, end }])) }
+                    : b;
+                continue;
+            }
+            const props: Record<string, any> = {}, part: Record<string, any> = {};
+            for (const [k, v] of Object.entries(b)) (BLOCK_KEYS.has(k) ? props : part)[k] = v;
+            blocks[g][name] = { ...props, parts: { [name]: part } };
+            flat.set(name, Object.keys(b));
+        }
+    }
+    return { blocks, flat };
+}
+
 export interface Snapshot {
     blocks: BlocksFile;
     transforms: Record<string, unknown>;
     blockNotes: Record<string, string>;
     /** files.json; the module's own when absent. */
     files?: Record<string, Record<string, Record<string, any>>>;
+    /** types.json, overrides.json and copdef as the extractor sees them; the module's own when absent (src/blocks/database-edit.ts). */
+    types?: Record<string, string>;
+    overrides?: Record<string, Record<string, number>>;
+    copdef?: Record<string, any>;
+    rewrites?: Record<string, number>;
+    labels?: Record<string, string>;
+    /** Other parts of the module as they would be after a change (`json`: strings, structs, fileTypes, groups). */
+    module?: Partial<DbGameRomModule>;
 }
 
 export interface VerifyReport {
@@ -73,9 +108,22 @@ export interface VerifyReport {
     info: string[];
     /** Labels of the "before" tree (used by the caller for collision checks and text rewrites). */
     beforeLabels: Set<string>;
+    /** The state before does not extract or rebuild, so the new state was checked alone. */
+    alone?: boolean;
 }
 
 const SHOW = 8;
+
+/** An error message on one line: its first line, and up to SHOW more (the files the layout could not place, ...). */
+/** Where the byte-exact test found differences, for the end of its error */
+function whereDiffer(differences: string[] = []): string {
+    return differences.length ? `:\n${differences.slice(0, 20).map(l => `      ${l}`).join('\n')}${differences.length > 20 ? `\n      ... and ${differences.length - 20} more` : ''}` : '';
+}
+
+function firstLines(message: string): string {
+    const lines = message.split(/\r?\n/).filter(l => l.trim() !== '');
+    return lines.length === 1 ? lines[0] : `${lines[0]}: ${lines.slice(1, SHOW + 1).join(', ')}${lines.length > SHOW + 1 ? ', ...' : ''}`;
+}
 
 /** Placement of every block: `bank` is the bank a non-movable block is pinned to, null for a movable block. */
 export function placementOf(blocks: BlocksFile, bankShift: number): Map<string, { movable: boolean; bank: number | null }> {
@@ -90,19 +138,30 @@ export function placementOf(blocks: BlocksFile, bankShift: number): Map<string, 
     return out;
 }
 
-async function quiet<T>(fn: () => Promise<T>): Promise<T> {
+/** Runs `fn` with console output off; with `logFile`, the output goes to that file instead (GAIA_BLOCKS_KEEP). */
+export async function quiet<T>(fn: () => Promise<T>, logFile?: string): Promise<T> {
     const saved = { log: console.log, warn: console.warn, info: console.info };
-    console.log = console.warn = console.info = () => {};
-    try { return await fn(); } finally { console.log = saved.log; console.warn = saved.warn; console.info = saved.info; }
+    const lines: string[] = [];
+    console.log = console.warn = console.info = logFile ? (...args: unknown[]) => { lines.push(args.map(String).join(' ')); } : () => {};
+    try { return await fn(); } finally {
+        console.log = saved.log; console.warn = saved.warn; console.info = saved.info;
+        if (logFile) writeFileSync(logFile, lines.join('\n') + '\n');
+    }
 }
 
-function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
+export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
     return {
         ...db,
         blocks: structuredClone(s.blocks) as DbGameRomModule['blocks'],
         transforms: structuredClone(s.transforms) as DbGameRomModule['transforms'],
         blockNotes: { ...s.blockNotes },
         files: structuredClone(s.files ?? db.files),
+        types: structuredClone(s.types ?? db.types),
+        overrides: structuredClone(s.overrides ?? db.overrides),
+        copdef: structuredClone(s.copdef ?? db.copdef),
+        ...(s.rewrites ? { rewrites: structuredClone(s.rewrites) } : {}),
+        ...(s.labels ? { labels: structuredClone(s.labels) } : {}),
+        ...(s.module ? structuredClone(s.module) : {}),
         config: { ...db.config, emitLineTracking: true },
     };
 }
@@ -110,15 +169,16 @@ function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
 interface Build {
     tree: AsmTree; assets: Set<string>; rom: { sha1: string; size: number } | null; failure: string | null;
     /** The byte-exact test of the tree; null with `exactFailure` when it could not run */
-    exact: { passed: boolean; differing: number } | null; exactFailure: string | null;
+    exact: { passed: boolean; differing: number; differences: string[] } | null; exactFailure: string | null;
 }
 
-async function build(project: Project, db: DbGameRomModule, s: Snapshot, dir: string): Promise<Build> {
+export async function build(project: Project, db: DbGameRomModule, s: Snapshot, dir: string): Promise<Build> {
     const romPath = project.romPath();
     const { DbRootUtils, extractWithSweep, testByteExact } = project.core;
     const extracted = join(dir, 'extracted');
     // with the state marker that the byte-exact test asks for
-    await quiet(async () => extractWithSweep(extracted, 'tagged', () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), romPath, extracted)));
+    const keep = (step: string) => process.env.GAIA_BLOCKS_KEEP ? join(dir, `${step}.log`) : undefined;
+    await quiet(async () => extractWithSweep(extracted, 'tagged', () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), romPath, extracted)), keep('extract'));
     const tree = loadAsmTree(extracted);
     const assets = listAssetNames(extracted);
     let rom: Build['rom'] = null;
@@ -126,7 +186,7 @@ async function build(project: Project, db: DbGameRomModule, s: Snapshot, dir: st
     try {
         const baserom = project.baseromDir;
         const inputs = existsSync(baserom) ? [extracted, baserom] : [extracted];
-        const out = await quiet(async () => DbRootUtils.rebuildAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), inputs, join(dir, 'rebuilt.smc')));
+        const out = await quiet(async () => DbRootUtils.rebuildAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), inputs, join(dir, 'rebuilt.smc')), keep('rebuild'));
         rom = { sha1: createHash('sha1').update(out.romData).digest('hex'), size: out.romData.length };
     } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
@@ -134,12 +194,39 @@ async function build(project: Project, db: DbGameRomModule, s: Snapshot, dir: st
     let exact: Build['exact'] = null;
     let exactFailure: string | null = null;
     try {
-        const result = await quiet(async () => testByteExact(moduleOf(db, s), { romPath, extractedPath: extracted, outPath: join(dir, 'pinned-test.smc'), mapping: project.byteExact }));
-        exact = { passed: result.passed, differing: result.differing };
+        const result = await quiet(async () => testByteExact(moduleOf(db, s), { romPath, extractedPath: extracted, outPath: join(dir, 'pinned-test.smc'), mapping: project.byteExact }), keep('byte-exact'));
+        exact = { passed: result.passed, differing: result.differing, differences: result.differences };
     } catch (error) {
         exactFailure = error instanceof Error ? error.message : String(error);
     }
     return { tree, assets, rom, failure, exact, exactFailure };
+}
+
+/**
+ * A project whose current blocks do not extract or rebuild: there is nothing to compare with, so the new state alone must
+ * extract, rebuild and pass the byte-exact test. Any error of the new state is reported, so that a dry run shows what is
+ * left to fix.
+ */
+async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapshot, dir: string, beforeFailure: string, report: VerifyReport): Promise<void> {
+    report.alone = true;
+    report.info.push(`${beforeFailure}: nothing to compare with, so the new state alone must extract, rebuild and pass the byte-exact test`);
+    let a: Build;
+    try {
+        a = await build(project, db, after, dir);
+    } catch (error) {
+        report.errors.push(`the new state does not extract yet: ${error instanceof Error ? error.message : error}`);
+        return;
+    }
+    if (a.failure) { report.errors.push(`the new state does not rebuild yet: ${a.failure}`); return; }
+    report.info.push(`rebuild: OK, ${a.rom!.size} bytes, SHA-1 ${a.rom!.sha1.slice(0, 12)}...`);
+    if (a.exactFailure) { report.errors.push(`the byte-exact test does not run with the new state: ${firstLines(a.exactFailure)}`); return; }
+    if (!a.exact?.passed) { report.errors.push(`the byte-exact test fails with the new state: ${a.exact?.differing} bytes differ from the original ROM${whereDiffer(a.exact?.differences)}`); return; }
+    report.info.push('byte-exact test: passes with the new state');
+    for (const [label, files] of a.tree.duplicates) report.errors.push(`label '${label}' is defined in ${files.join(' and ')}`);
+    const dangling = new Set<string>();
+    for (const f of a.tree.files.values()) for (const inc of f.includes) if (!a.tree.files.has(inc) && !a.assets.has(inc)) dangling.add(`${f.name} -> ${inc}`);
+    if (dangling.size) report.errors.push(`${dangling.size} ?INCLUDE target(s) do not exist: ${sample([...dangling])}`);
+    report.beforeLabels = new Set(a.tree.labels.keys());
 }
 
 const SUB_LINE = /^\s{2}(\w+):\s*(?:;.*)?$/;
@@ -157,22 +244,44 @@ function closureGaps(tree: AsmTree): Set<string> {
     return gaps;
 }
 
+/** The top-level labels after the start label of a retyped part, up to the next part start, in each file of the tree. */
+export function unitsInsideRetyped(tree: AsmTree, partStart: ReadonlyMap<string, number>, retyped: ReadonlySet<string>): string[] {
+    const out: string[] = [];
+    if (retyped.size) for (const f of tree.files.values()) {
+        let inside = false;
+        for (const u of f.units) {
+            if (partStart.has(u.label)) inside = retyped.has(u.label);
+            else if (inside) out.push(u.label);
+        }
+    }
+    return out;
+}
+
 /**
+ * Compares the state before and after in a scratch folder. When the state before does not extract or rebuild there is
+ * nothing to compare with, whatever the operations are: the new state alone must then extract, rebuild and pass the
+ * byte-exact test.
+ *
  * `binarySplits` (new label -> the Binary part it was cut from): labels a `split-part` of raw data creates on purpose.
  * They may appear and their source part's hex text may shorten, but only if the byte-exact test passes.
  */
-export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set()): Promise<VerifyReport> {
+export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-blocks-'));
     try {
-        let b: Build, a: Build;
+        let b: Build | undefined, a: Build;
+        let beforeFailure: string | null = null;
         try {
             b = await build(project, db, before, join(scratch, 'before'));
+            if (b.failure) beforeFailure = `the current blocks do not rebuild (${b.failure.split(/\r?\n/)[0].replace(/:$/, '')})`;
         } catch (error) {
-            report.errors.push(`the current blocks do not extract (${error instanceof Error ? error.message : error}); fix the project before regrouping`);
+            beforeFailure = `the current blocks do not extract (${error instanceof Error ? error.message : error})`;
+        }
+        if (beforeFailure !== null) {
+            await verifyAlone(project, db, after, join(scratch, 'after'), beforeFailure, report);
             return report;
         }
-        if (b.failure) { report.errors.push(`the current blocks do not rebuild (${b.failure}); fix the project before regrouping`); return report; }
+        if (!b) return report;
         report.beforeLabels = new Set(b.tree.labels.keys());
         try {
             a = await build(project, db, after, join(scratch, 'after'));
@@ -182,7 +291,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         }
 
         // ---------------------------------------------------------------- rebuild
-        if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure.split(/\r?\n/).slice(0, 4).join(" / ")}`);
+        if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);
         else if (b.rom && a.rom) {
             const same = a.rom.sha1 === b.rom.sha1;
             report.info.push(`rebuild: OK, ${a.rom.size} bytes, SHA-1 ${a.rom.sha1.slice(0, 12)}... (${same ? 'identical to the current build' : `current build ${b.rom.sha1.slice(0, 12)}..., ${b.rom.size} bytes`})`);
@@ -191,10 +300,10 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
 
         // ---------------------------------------------------------------- byte-exact test
         const exactAfter = a.exact?.passed === true;
-        if (a.exactFailure) report.errors.push(`the byte-exact test does not run with the new blocks: ${a.exactFailure.split(/\r?\n/)[0]}`);
+        if (a.exactFailure) report.errors.push(`the byte-exact test does not run with the new blocks: ${firstLines(a.exactFailure)}`);
         else if (b.exactFailure) report.warnings.push(`the byte-exact test does not run with the current blocks (${b.exactFailure.split(/\r?\n/)[0]}); not compared`);
         else if (b.exact && a.exact) {
-            if (b.exact.passed && !a.exact.passed) report.errors.push(`the byte-exact test fails with the new blocks: ${a.exact.differing} bytes differ from the original ROM`);
+            if (b.exact.passed && !a.exact.passed) report.errors.push(`the byte-exact test fails with the new blocks: ${a.exact.differing} bytes differ from the original ROM${whereDiffer(a.exact.differences)}`);
             else if (!b.exact.passed) report.warnings.push(`the byte-exact test fails already with the current blocks (${b.exact.differing} bytes differ), and ${a.exact.passed ? 'passes' : `${a.exact.differing} bytes differ`} with the new ones`);
             else report.info.push('byte-exact test: passes with the current and the new blocks');
         }
@@ -202,6 +311,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (!exactAfter && retyped.size) report.errors.push(`${retyped.size} retyped part(s) must keep the byte-exact test passing`);
         if (!exactAfter && joined.size) report.errors.push(`${joined.size} joined part(s) must keep the byte-exact test passing`);
         if (!exactAfter && toFiles.size) report.errors.push(`${toFiles.size} part(s) that became files must keep the byte-exact test passing`);
+        if (!exactAfter && databaseEdited) report.errors.push('changes to types, overrides or copdef must leave the byte-exact test passing');
 
         // ---------------------------------------------------------------- label sets and text
         for (const [label, files] of a.tree.duplicates) report.errors.push(`label '${label}' is defined in ${files.join(' and ')} after the change`);
@@ -209,7 +319,22 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         // `code_008AD0`): the same address, so the same label
         const GEN = /^(?:loc|code|sub)_([0-9A-F]{6})$/;
         const renamedGen = (l: string, tree: AsmTree) => { const m = GEN.exec(l); return !!m && labelsMayAppear && ['loc', 'code', 'sub'].some(k => tree.labels.has(`${k}_${m[1]}`)); };
-        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree));
+        // a generated label inside a part that is now typed (a string, a table) or now a file, that nothing refers to: the
+        // extractor made it up while the part was raw data, and the new type or the file has no line there (the byte-exact
+        // test checks the bytes)
+        const retypedRanges: [number, number][] = [];
+        for (const g of Object.values(after.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (retyped.has(n)) retypedRanges.push([q.start, q.end]);
+        const afterFiles = after.files ?? db.files ?? {};
+        for (const g of Object.values<any>(afterFiles)) for (const scene of Object.values<any>(g)) for (const [n, f] of Object.entries<any>(scene)) if (toFiles.has(n)) retypedRanges.push([f.start, f.end]);
+        const referenced = new Set(b.tree.refs.map(r => r.to));
+        const unreferencedInRetyped = (l: string) => {
+            if (!retypedRanges.length || !AUTO_LABEL.test(l) || referenced.has(l)) return false;
+            const o = parseInt(l.slice(-6), 16);
+            return retypedRanges.some(([s, e]) => o >= s && o < e);
+        };
+        const dropped = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && unreferencedInRetyped(l));
+        if (dropped.length) report.info.push(`labels: ${dropped.length} unreferenced generated label(s) inside retyped parts or new files gone: ${sample(dropped)}`);
+        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree) && !dropped.includes(l));
         if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...toFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
         const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l));
         const splitSources = new Set([...binarySplits.values(), ...retyped]);
@@ -217,8 +342,16 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (retyped.size) report.info.push(`retyped: ${retyped.size} part(s), their text changes and is checked by the byte-exact test`);
         if (binarySplits.size && a.failure) report.errors.push('Binary part splits need a rebuild to prove the bytes are unchanged');
         if (binarySplits.size) report.info.push(`binary splits: ${binarySplits.size} new data label(s), checked by the byte-exact test`);
-        if (lost.length) report.errors.push(`${lost.length} label(s) disappear: ${sample(lost)}`);
-        if (gained.length && labelsMayAppear && retyped.size) report.info.push(`labels: ${gained.length} new label(s) at targets of the retyped parts' pointers, checked by the byte-exact test`);
+        if (databaseEdited) {
+            // types, overrides and copdef change how the code is read: generated labels (ending in their file offset)
+            // may come and go, a label with a name of its own may not
+            const named = lost.filter(l => !/_[0-9A-F]{6}$/.test(l));
+            if (named.length) report.errors.push(`${named.length} named label(s) disappear: ${sample(named)}`);
+            report.info.push(`labels: ${lost.length} generated label(s) gone, ${gained.length} new (types, overrides or copdef changed; checked by the byte-exact test)`);
+        }
+        else if (lost.length) report.errors.push(`${lost.length} label(s) disappear: ${sample(lost)}`);
+        if (databaseEdited) { /* reported above */ }
+        else if (gained.length && labelsMayAppear && retyped.size) report.info.push(`labels: ${gained.length} new label(s) at targets of the retyped parts' pointers, checked by the byte-exact test`);
         else if (gained.length) report.errors.push(`${gained.length} label(s) appear: ${sample(gained)}`);
 
         const names = new Set<string>([...b.tree.files.keys(), ...a.tree.files.keys()]);
@@ -309,12 +442,13 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         const regrouped = [...pa].some(([n, v]) => pb.has(n) && pb.get(n) !== v) || pa.size !== pb.size;
         if (project.tolerantReferences && regrouped && !exactAfter) report.errors.push('blocks.tolerantReferences compares references by address, so this regroup must keep the byte-exact test passing');
         if (binarySplits.size || (project.tolerantReferences && regrouped)) {
-            const raw = (s: string) => s.replace(/\$&([A-Za-z_][A-Za-z0-9_]*)(?:\+([0-9A-F]+))?/g, (m, n, off) => {
+            // 3-byte references too: `$@binary_12C75E+35` before a cut and `$@word_pointers` after it name the same byte
+            const raw = (s: string) => s.replace(/\$([&@])([A-Za-z_][A-Za-z0-9_]*)(?:\+([0-9A-F]+))?/g, (m, kind, n, off) => {
                 // a part start, or a generated label whose name ends in its file offset (`loc_000194`)
                 const at = partStart.get(n) ?? (/_([0-9A-F]{6})$/.test(n) ? parseInt(n.slice(-6), 16) : undefined);
                 if (at === undefined) return m;
                 const o = at + (off ? parseInt(off, 16) : 0);
-                return `$${nearAddress(o)}`;
+                return kind === '@' ? `$@${longAddress(o)}` : `$${nearAddress(o)}`;
             });
             // the RAM/register names (<db>/mnemonics.json) that a block defines depend on what else is in the block: write
             // `$party_record0_name_lo` back as `$0000`
@@ -339,6 +473,12 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             for (const m of [tb, ta]) for (const [label, text] of m) m.set(label, rawLongRefs(text));
         }
         const changedUnits = new Set<string>([...splitSources].map(l => unitOf.get(l) ?? l));
+        // the units after a retyped part's start label up to the next part start are read with the new type too, also
+        // those with names of their own (`chest_list_scene_0E` inside `scene_chest_table`): their text changes on purpose,
+        // and the byte-exact test checks their bytes
+        let insideRetyped = 0;
+        for (const l of unitsInsideRetyped(a.tree, partStart, retyped)) if (!changedUnits.has(l)) { changedUnits.add(l); insideRetyped++; }
+        if (insideRetyped) report.info.push(`text: ${insideRetyped} label(s) inside the retyped parts read with the new type, checked by the byte-exact test`);
         if (labelsMayAppear && retyped.size) for (const l of gained) changedUnits.add(unitOf.get(l) ?? l);
         // the same by location: a generated label (`name_0E97D8`) inside such a part, found by its file-offset suffix
         const partRanges: [number, number, string][] = [];
@@ -369,7 +509,8 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
                 }
             }
         }
-        if (different.length) report.errors.push(`the text of ${different.length} label(s) changes: ${sample(different)}; ${firstDiff}`);
+        if (different.length && databaseEdited) report.info.push(`text: ${different.length} label(s) read differently with the new types, overrides or copdef (npm run compare shows them): ${sample(different)}`);
+        else if (different.length) report.errors.push(`the text of ${different.length} label(s) changes: ${sample(different)}; ${firstDiff}`);
         report.info.push(`text: ${compared} labels compared, ${compared - different.length} identical; ${b.tree.labels.size} labels before, ${a.tree.labels.size} after`);
 
         // ---------------------------------------------------------------- includes and qualifiers
@@ -411,7 +552,9 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (pinLost.size) report.errors.push(`${pinLost.size} label(s) that other files reach with a 2-byte reference lose their bank pin: ${sample([...pinLost.values()], 4)}`);
         report.info.push(`banks: ${checked} 2-byte references with a bank guarantee checked, ${broken.size + pinLost.size} broken`);
     } finally {
-        try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp dir cleanup is best effort */ }
+        // GAIA_BLOCKS_KEEP=1 keeps the scratch extracts, ROMs and the tools' logs (extract.log, rebuild.log, byte-exact.log), to look at what failed
+        if (process.env.GAIA_BLOCKS_KEEP) console.log(`  scratch kept: ${scratch}`);
+        else try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp dir cleanup is best effort */ }
     }
     return report;
 }

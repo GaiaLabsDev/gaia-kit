@@ -8,6 +8,7 @@ import type { DbRoot } from '../database/root';
 import { BlockReader } from '../rom/extraction/blocks';
 import { BlockWriter } from '../rom/extraction/writer';
 import { RomWriter } from '../rom/rebuild/writer';
+import type { AsmBlock } from '../types/assembly';
 import { ChunkFile } from '../types/files';
 import { saveFileAsBinary } from '../utils/file';
 import { assertExtractComplete } from './extract-state';
@@ -51,6 +52,8 @@ export interface ByteExactResult {
     expectedSha1: string;
     /** Bytes that differ, with those one ROM has more than the other */
     differing: number;
+    /** Where they differ: one line per range, with the block and label there, or that nothing covers it */
+    differences: string[];
     outPath: string;
 }
 
@@ -86,7 +89,7 @@ export async function testByteExact(module: DbGameRomModule, options: ByteExactT
     }
     assertAssets(root, sources, extractedPath, extractCommand);
 
-    const { romData } = await new RomWriter(root).repack(sources);
+    const { romData, files, masterLookup } = await new RomWriter(root).repack(sources);
     await saveFileAsBinary(outPath, romData);
 
     const sha1 = createHash('sha1').update(romData).digest('hex');
@@ -95,12 +98,50 @@ export async function testByteExact(module: DbGameRomModule, options: ByteExactT
     for (let i = 0; i < Math.min(original.length, romData.length); i++) if (original[i] !== romData[i]) differing++;
 
     const passed = sha1 === expectedSha1;
+    const differences = passed ? [] : describeDifferences(original, romData, files, masterLookup);
     console.log(`ROM: ${resolve(outPath)}`);
     console.log(`SHA-1: ${sha1}`);
     console.log(`Original: ${expectedSha1} (${resolve(romPath)})`);
     console.log(passed ? 'PASS: byte-identical to the original ROM'
         : `FAIL: ${differing} bytes differ from the original ROM (size ${romData.length}, original ${original.length})`);
-    return { passed, sha1, expectedSha1, differing, outPath };
+    for (const line of differences.slice(0, 20)) console.log(`  ${line}`);
+    if (differences.length > 20) console.log(`  ... and ${differences.length - 20} more`);
+    return { passed, sha1, expectedSha1, differing, differences, outPath };
+}
+
+/** The files that left their original place, then the ranges that differ; ranges less than 16 bytes apart in one label are one */
+function describeDifferences(original: Uint8Array, built: Uint8Array, files: ChunkFile[], labels: Record<string, AsmBlock>): string[] {
+    const hex = (at: number) => at.toString(16).toUpperCase().padStart(6, '0');
+    const lines: string[] = [];
+    for (const file of files) {
+        if (file.originalLocation !== undefined && file.originalLocation !== file.location) {
+            lines.push(`${file.name} was built at ${hex(file.location)}, not at its original ${hex(file.originalLocation)} (${file.size} bytes, originally ${file.originalSize ?? '?'})`);
+        }
+    }
+    const placed = files.filter(file => file.size > 0).sort((a, b) => a.location - b.location);
+    const named = Object.entries(labels).map(([name, part]) => ({ name: part.label ?? name, at: part.location })).sort((a, b) => a.at - b.at);
+    const last = <T>(list: T[], at: number, key: (item: T) => number): T | undefined => {
+        let low = 0, high = list.length;
+        while (low < high) { const mid = (low + high) >> 1; if (key(list[mid]) <= at) low = mid + 1; else high = mid; }
+        return list[low - 1];
+    };
+    const where = (at: number): string => {
+        const file = last(placed, at, item => item.location);
+        if (!file || at >= file.location + file.size) return at < 0x10000 && (at & 0x7FFC) === 0x7FDC ? 'the checksum in the header, which follows the rest' : 'no block or file covers it';
+        const label = last(named, at, item => item.at);
+        return label && label.at >= file.location && label.name !== file.name ? `${file.name}, ${label.name}` : file.name;
+    };
+    let range: { start: number; end: number; where: string; bytes: number } | undefined;
+    const close = () => { if (range) lines.push(`${hex(range.start)}-${hex(range.end)}: ${range.bytes} byte(s) differ, ${range.where}`); };
+    for (let at = 0; at < Math.min(original.length, built.length); at++) {
+        if (original[at] === built[at]) continue;
+        const here = where(at);
+        if (range && range.where === here && at - range.end < 16) { range.end = at + 1; range.bytes++; continue; }
+        close();
+        range = { start: at, end: at + 1, where: here, bytes: 1 };
+    }
+    close();
+    return lines;
 }
 
 /** The files an extract does not have in exact form: all asm, and the files `byteExactModule` takes with their header */
@@ -223,11 +264,22 @@ function exactBlocks(source: any, rawRanges: Record<string, RawRange[]>, names: 
     return blocks;
 }
 
-/** Splits a one-part block around ranges kept as bytes. Only the first part has the pointer table of an `&` type. */
+/**
+ * Splits a one-part block around ranges kept as bytes. Only the first part has the pointer table of an `&` type.
+ * The block may be written in the one-part form or with `parts` holding a single part; the first piece keeps that part's name.
+ */
 function splitRaw(name: string, block: any, ranges: RawRange[], names: Record<number, string>): any {
+    let first = name;
+    if (block.parts) {
+        const entries = Object.entries<any>(block.parts);
+        if (entries.length !== 1) throw new Error(`rawRanges: ${name} has to be a block of one part`);
+        const { parts: _, ...props } = block;
+        [first] = entries[0];
+        block = { ...props, ...entries[0][1] };
+    }
     const { start, end, type, ...rest } = block;
-    if (block.parts || start === undefined) throw new Error(`rawRanges: ${name} has to be a block of one part`);
-    const label = (at: number) => names[at] ?? (at === start ? name : `${name}_${at.toString(16).toUpperCase().padStart(6, '0')}`);
+    if (start === undefined) throw new Error(`rawRanges: ${name} has to be a block of one part`);
+    const label = (at: number) => names[at] ?? (at === start ? first : `${name}_${at.toString(16).toUpperCase().padStart(6, '0')}`);
     const parts: Record<string, unknown> = {};
     let next: string = type;
     const typed = (from: number, to: number) => {

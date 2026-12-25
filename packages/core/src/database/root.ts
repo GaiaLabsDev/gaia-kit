@@ -73,6 +73,8 @@ export interface DbRoot {
   types: Record<number, string>;
   /** Struct member types supplied by the module */
   memberTypes: Record<string, DbMemberType>;
+  /** The game's own compression codecs (module.compression) */
+  codecs: Record<string, () => ICompressionProvider>;
   /** `transforms.json` blocks that do not exist in `blocks.json` (found at load time). */
   transformWarnings: TransformWarning[];
 }
@@ -269,7 +271,8 @@ export class DbRootUtils {
 
     const cfg = { ...module.config, bankMirror: parseBankMirror(module.config.bankMirror) };
 
-    const compression = resolveCompression(cfg.compression);
+    const codecs = module.compression ?? {};
+    const compression = resolveCompression(cfg.compression, undefined, codecs);
 
     
     const baseRomChunks = module.baseRomFiles?.map((file) => {
@@ -332,6 +335,7 @@ export class DbRootUtils {
       partNotes: module.partNotes ?? {},
       types: typeLookup,
       memberTypes: module.memberTypes ?? {},
+      codecs,
       transformWarnings
     };
 

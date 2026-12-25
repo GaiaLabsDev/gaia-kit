@@ -43,6 +43,7 @@
  *   - notes/{blockNotes,partNotes,comments}: part-note / block-note keys and note text are rewritten (keys stay in their bank)
  *   - <db>/*.json (blocks, files, transforms, overrides...), the `textDirs` of the project config (baserom/ and docs/)
  *     and, unless --local-only, its `relatedDirs`: whole-word replacement
+ *     (docs/ describes the main region: a label that the main region has too stays there, and the mentions are listed)
  *   - NOT touched: extracted/ (regenerate it), plans/, rebuilt/, the database of the other regions
  *
  * Workflow:
@@ -52,7 +53,8 @@
  *   4. `npm run extract:lt` and `npm run rebuild` (the checksum must not change)
  */
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
+import { writeFileAtomic } from '../lib/write-file.ts';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { loadJsonFile, serializeJson, bankFileName, TOP_LABEL, SUB_LABEL } from '../lib/notes-common.ts';
 import { addAliases } from '../lib/aliases.ts';
@@ -222,16 +224,31 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
     const asmFiles: string[] = [];
     walk(extractedDir, p => p.endsWith('.asm'), asmFiles, () => false);
     if (asmFiles.length === 0) fail(`${project.extracted}/ is empty: run '${project.commands.extract}' first (old labels are validated against it)`);
-    const extractedLabels = new Set<string>();
+    const extractedLabels = new Set<string>(), definedLabels = new Set<string>();
     for (const f of asmFiles) {
         for (const line of readFileSync(f, 'utf-8').split(/\r?\n/)) {
             const inc = line.match(/^\?INCLUDE\s+'([^']+)'/);
             if (inc) { extractedLabels.add(inc[1]); continue; }
             if (/^[?!;]/.test(line)) continue;
             const m = line.match(TOP_LABEL) || line.match(SUB_LABEL);
-            if (m) extractedLabels.add(m[1]);
+            if (m) { extractedLabels.add(m[1]); definedLabels.add(m[1]); }
         }
     }
+    // a block of one part may take its part's name (gaia-core reads `"X": { "parts": { "X": ... } }` as it reads a one-part
+    // block written without `parts`): block name -> the name of its only part
+    const soleParts = new Map<string, string>();
+    const blocksPath = join(project.dbDir, 'blocks.json');
+    if (existsSync(blocksPath)) {
+        try {
+            const raw = JSON.parse(readFileSync(blocksPath, 'utf-8')) as Record<string, Record<string, any>>;
+            for (const members of Object.values(raw ?? {})) for (const [block, b] of Object.entries(members ?? {})) {
+                const parts = b && typeof b === 'object' && b.parts && typeof b.parts === 'object' && !Array.isArray(b.parts) ? Object.keys(b.parts) : [];
+                if (parts.length === 1) soleParts.set(block, parts[0]);
+            }
+        } catch { /* blocks.json that does not parse is reported by the commands that read it */ }
+    }
+    /** `name` is the block that `old` (its only part) belongs to, and no label: the part may take the block's name. */
+    const takesBlockName = (name: string, old: string | null) => old !== null && soleParts.get(name) === old && !definedLabels.has(name);
 
     // ---------------------------------------------------------------- classify entries
     const ops: Op[] = [];
@@ -306,7 +323,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         if (o.kind === 'unchanged') continue;
         const holder = nameOwner.get(o.name);
         if (holder !== undefined && !freed.has(o.name)) fail(`'${o.name}' is already the name at address ${holder}`);
-        else if (extractedLabels.has(o.name) && !freed.has(o.name)) fail(`'${o.name}' is already a label in ${project.extracted}/`);
+        else if (extractedLabels.has(o.name) && !freed.has(o.name) && !takesBlockName(o.name, o.old)) fail(`'${o.name}' is already a label in ${project.extracted}/`);
     }
 
     const ramFreed = new Set(ramOps.filter(o => o.kind === 'rename').map(o => o.old!));
@@ -408,6 +425,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
 
     // ---------------------------------------------------------------- plan: references
     const perFile: Array<[string, number]> = [];
+    const docsKept: Array<[string, number]> = [];
     if (byOld.size > 0 && result.errors.length === 0) {
         const alt = [...byOld.keys()].sort((a, b) => b.length - a.length).map(escapeRe).join('|');
         const reText = new RegExp(`(?<![A-Za-z0-9_])(${alt})(?![A-Za-z0-9_])`, 'g');
@@ -453,7 +471,21 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         const files: string[] = [];
         const accept = (p: string) => TEXT_EXT.test(p);
         const skipNames = (p: string) => resolve(p) === resolve(namesDir);
-        for (const d of project.textDirs) walk(d, accept, files, skipNames);
+        // docs/ describes the main region: a label it has too is not the one renamed here
+        const kept = project.mainHas ? [...byOld.keys()].filter(project.mainHas) : [], docs = kept.length ? project.docsDirs.map(d => resolve(d)) : [];
+        const inDocs = (p: string) => docs.some(d => resolve(p) === d || resolve(p).startsWith(d + sep));
+        for (const d of project.textDirs) if (!inDocs(d)) walk(d, accept, files, p => skipNames(p) || inDocs(p));
+        const only = (labels: string[]) => new RegExp(`(?<![A-Za-z0-9_])(${[...labels].sort((a, b) => b.length - a.length).map(escapeRe).join('|')})(?![A-Za-z0-9_])`, 'g');
+        if (docs.length) {
+            const mine = [...byOld.keys()].filter(l => !kept.includes(l)), found: string[] = [];
+            for (const d of docs) walk(d, accept, found, () => false);
+            for (const f of found) {
+                const text = readFileSync(f, 'utf-8'), left = rewrite(text, only(kept))[1];
+                if (left > 0) docsKept.push([relPath(project, f), left]);
+                const [after, n] = mine.length ? rewrite(text, only(mine)) : [text, 0];
+                if (n > 0) { writes.set(f, after); perFile.push([relPath(project, f), n]); }
+            }
+        }
         if (!options.localOnly) for (const d of project.relatedDirs) walk(d, accept, files, () => false);
         for (const f of files) {
             if (project.aliasesPath !== null && resolve(f) === resolve(project.aliasesPath)) continue;   // holds old names on purpose
@@ -481,6 +513,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         console.log(`  ${o.kind.padEnd(6)} ${bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old ?? '(new)'} -> ${o.name}`);
     }
     for (const [f, n] of perFile.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} ref  ${f}`);
+    for (const [f, n] of docsKept.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} kept ${f} (the main region has this label too, and the docs mean that one: change by hand what means this region)`);
     if (newBanks.length > 0) console.log(`  new bank file(s): ${newBanks.map(bankFileName).join(', ')}${project.namesIndex === null ? '' : ` (imported in ${project.namesIndex})`}`);
 
     if (result.errors.length > 0) return report(project, result, options);
@@ -489,7 +522,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
     if (!options.dryRun) {
         for (const [p, content] of writes) {
             mkdirSync(join(p, '..'), { recursive: true });
-            writeFileSync(p, content, 'utf-8');
+            writeFileAtomic(p, content);
         }
     }
     result.ok = true;

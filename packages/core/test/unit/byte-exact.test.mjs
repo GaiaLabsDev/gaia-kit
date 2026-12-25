@@ -52,6 +52,16 @@ test('shared bytes belong to the first block, and raw ranges split a block', () 
   assert.throws(() => byteExactModule(source(), { rawRanges: { sharer: [[0x220, 0x222]] } }), /one part/);
 });
 
+test('raw ranges also split a block written with parts holding one part', () => {
+  const module = source();
+  module.blocks.g.listed = { movable: true, parts: { listed_part: { start: 0x300, end: 0x340, type: 'thing' } } };
+  const { g } = byteExactModule(module, { rawRanges: { listed: [[0x330, 0x340]] } }).blocks;
+  assert.deepEqual(g.listed, { movable: true, parts: {
+    listed_part: { start: 0x300, end: 0x330, type: 'thing' },
+    listed_000330: { start: 0x330, end: 0x340, type: 'Byte' },
+  } });
+});
+
 test('a missing ROM names the variable to set', async () => {
   await assert.rejects(testByteExact(source(), { romPath: undefined, romVariable: 'ROM_PATH_JP' }), /set ROM_PATH_JP/);
 });

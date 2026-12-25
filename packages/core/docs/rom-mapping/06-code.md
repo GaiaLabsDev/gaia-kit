@@ -4,6 +4,8 @@
 
 Core starts from the parts in `blocks.json` and the names, types and overrides, then follows branches, calls and typed pointers. It tracks M, X, the data bank and the stack on the way. It gives labels to whatever it reaches inside your blocks, so you declare ranges and types, not every routine.
 
+A place that a branch or jump inside the part reaches is read as a label of the routine around it. When a call, a pointer or a handler address read later shows that it is a routine of its own, core reads the part again and starts a routine there. A name does not change this: a named place is read like an unnamed one.
+
 Every range you want extracted must be inside a block or file. What is in neither is not in the rebuild.
 
 ## blocks.json
@@ -81,10 +83,15 @@ Prefer few large parts. One `Code` part for a run of routines plus names is bett
 
 1. Read the reset vector, map the boot code, and follow it to the main loop.
 2. Map the NMI and IRQ handlers, then the frame dispatch: a state variable, a table of handlers, or objects that install each other.
-3. Add the executed ranges of the [code/data log](03-emulator-and-tracing.md#codedata-log) as `Code` parts, with M/X overrides at their starts. Leave the gaps `Binary` for now.
-4. Extend by static tracing: branches not taken, jump tables, installed handlers. Brain Lord found another 38.5 KB this way.
+3. Add the executed ranges of the [code/data log](03-emulator-and-tracing.md#codedata-log) as `Code` parts, with M/X overrides at their starts. Leave the gaps `Binary` for now. `census` of @gaialabs/analysis writes this as a `blocks` spec from a Mesen2 log; with `--resolve` it also types `Binary` the never-run labels that decode as impossible code, until the byte-exact test passes.
+   It also takes the branches that were not taken, and the routines called there, with their M and X. One census per log is enough.
+4. Extend by what it cannot follow: jump tables, installed handlers, pointers in COP operands. Such code goes into the `pointerTargets` and `branchTargets` of `census --targets`.
 
 **Do not start with the vectors alone typed as `Code` and everything else `Binary`.** Discovery then runs into `Binary` parts without knowing M and X. RS1 got "Unknown COP command 95" on rebuild: data had been decoded as code.
+
+**Nor with whole ranges typed `Code` that nobody checked**, such as a region carried over from an older tool. `census` cuts only `Binary` parts, so it adds nothing there, and the extraction decodes the data in those ranges as code. Soul Blader (JP) had 73 COP ids without a definition this way. The extraction warns at each one (`Warning: COP #$BF at 0108F5 in code_010000 has no copdef entry`); retype such ranges `Binary` and map them again from the log and by hand.
+
+A census of a short run (title, a few rooms) is thin: most real code is "not reached". Its summary prints how much of the code the map has ran; keep `--no-unreached` until the log covers the game.
 
 ## M and X
 
@@ -100,6 +107,12 @@ The size of an immediate operand depends on M and X. Core follows `REP`, `SEP`, 
 |---|---|
 | `M`, `X` | `1` = 8-bit, `0` = 16-bit |
 | `B` | Data bank, decimal: `129` is `$81` |
+
+An override changes only the flags it names: `{ "M": 0 }` makes A 16-bit and keeps X as it arrives. It wins over any state that reaches the offset.
+
+The state falls through: inside a part it runs on from instruction to instruction, past an `RTS` into the next routine, and only a new part starts from the reset state. A routine reached by a call or a branch is read with the state of the first reference that reaches it. When another reference reaches it with another M or X, the extraction warns once: `Warning: 0108BB is read with M=1 X=1, but the reference near 003150 reaches it with M=0 X=1`. Most such warnings point at a misread, in the caller or in the routine.
+
+**After a call.** The reader assumes the routine called gives back the state it got. A routine that ends with another size (`SEP #$20` or `REP #$20` before its `RTS`, without a `PLP`) leaves every caller misread after the call: `AND #$FF` followed by `BRK` where the code is 16-bit. Place an `M` override at the instruction after the call, in each caller that is misread.
 
 Signs of a wrong state: an immediate too long or short, then nonsense instructions, a `BRK` or `COP` in ordinary code, a branch into the middle of an instruction. Go **back** to where the state was last certain and place one override there; it carries forward. An override on every bad line hides the cause.
 

@@ -101,6 +101,22 @@ test('code runs only when it is allowed, and gets the region', () => onDisk(file
   assert.equal((await loadGameFolder(folder, 'jp', { allowCode: true })).module.memberTypes.Ptr.size, 2);
 }));
 
+test('code may bring compression codecs of the game, without member types', () => onDisk(files({
+  'game.json': manifest({ code: 'types/index.mjs' }),
+  'types/index.mjs': 'export const compression = { Twice: () => ({ expand: s => s.map(b => b >> 1), compact: s => s.map(b => b << 1) }) };',
+}), async folder => {
+  const us = await loadGameFolder(folder, 'us', { allowCode: true });
+  assert.equal(us.module.memberTypes, undefined);
+  assert.deepEqual([...us.module.compression.Twice().expand(new Uint8Array([4, 8]))], [2, 4]);
+}));
+
+test('code that exports neither member types nor codecs is refused', () => onDisk(files({
+  'game.json': manifest({ code: 'types/index.mjs' }),
+  'types/index.mjs': 'export const nothing = 1;',
+}), async folder => {
+  await assert.rejects(loadGameFolder(folder, 'us', { allowCode: true }), /must export a default function \(region\) => member types, or compression/);
+}));
+
 test('local work stays outside the game folder', () => onDisk(files(), async (folder, root) => {
   const w = gameWorkspace(folder, 'us', {});
   assert.deepEqual([w.root, w.extractedDir, w.romVariable], [root, join(root, 'local', 'mini-game', 'extracted', 'us'), 'MINI_GAME_US_ROM']);

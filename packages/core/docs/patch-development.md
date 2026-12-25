@@ -1072,6 +1072,10 @@ The rebuild will:
 | `$@` | 3 | Cross-bank far address |
 | `#$&` | 2 | Immediate short pointer |
 | `#$@` | 3 | Immediate long pointer |
+| `#$^` | 1 | Immediate bank byte |
+| `#$*` | 2 | Immediate bank, as a word |
+
+A `@` reference may end in `.b00`, `.b40`, `.b80` or `.bC0`: the bank mirror that the original used, see [08](rom-mapping/08-references-and-banks.md#bank-mirrors). Keep it when you copy such a line.
 
 ---
 
@@ -1445,6 +1449,14 @@ The remap pipeline is defined in `baserom/patches/InputRemap.patch.asm`. The but
 | `remapStart` | `$0DB2` | Start (`$1000`) | `$1000` |
 | `remapSelect` | `$0DB4` | Select (`$2000`) | `$2000` |
 
+### Code That Must Run in Every Scene (IOG)
+
+**Problem:** Code added to `AttackSystemEntry` or to the attack companion works in dungeons and does nothing in towns and cutscene rooms.
+
+**Cause:** Where `playerFlags` bit `$0008` (combat lock) is set, that actor removes itself when it spawns.
+
+**Fix:** Build on the `player-input` patch. It keeps that actor alive and calls the `PlayerInputHooks` chain in every frame, also under combat lock. Add your code to the chain: `PlayerInputHooks+ { JSL $@YourStub }`. The `run-button` and `equipped-icon` patches of Illusion of Gaia in gaia-games do this.
+
 ### Input Consumption Pattern
 
 After handling a button press, consume it to prevent auto-repeat on the next frame:
@@ -1573,6 +1585,10 @@ STA $7F0C07                ; trigger — NMI fires DMA + tilemap flush atomicall
 **Why it works:** The NMI handler executes `DmaAdhocVramBlock` (tile CHR) then `FlushVramWriteQueue` (staging buffer tilemap) in the same VBlank. Both VRAM regions update before the next visible frame — no desync.
 
 **Rule:** When an overlay teardown must restore VRAM tile CHR data while the staging buffer is also being flushed, use the adhoc DMA pipeline (`$7F0C03-$7F0C09`) instead of `DmaWordToVram`. This synchronizes both updates in the same NMI handler.
+
+### Showing Sprites Through BG3
+
+In mode 1 with BG3 priority (`BGMODE` bit 3), high-priority BG3 tiles cover everything, also sprites of priority 3. To show a sprite inside a BG3 window, clear the BG3 pixels at that place to color 0, which is transparent. The sprite then shows through at priority 3.
 
 ### gfx_fonts ROM Format
 

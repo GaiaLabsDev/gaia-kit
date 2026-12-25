@@ -7,7 +7,8 @@ Tools with which AI agents (and people) map and audit SNES ROMs in [GaiaLabs](ht
 | `audit` | Coverage, fan-in and cross-file references. Read-only. |
 | `names` | Add or rename labels everywhere they are mentioned. |
 | `merge` | Write block notes, routine notes and line comments; find and remove stale ones. |
-| `blocks` | Group, cut, retype and rename blocks, verified by a scratch rebuild. |
+| `blocks` | Group, cut, retype and rename blocks, and change label types, M/X overrides and COP definitions, verified by a scratch rebuild. |
+| `census` | Turn an emulator code/data log into a `blocks` spec: Code parts, M/X, label types. |
 
 [AGENTS.md](AGENTS.md) has the rules, the workflow and every spec format. Point your agent at `node_modules/@gaialabs/analysis/AGENTS.md`.
 
@@ -51,7 +52,8 @@ export default defineProject({
     "audit": "gaia-analysis audit",
     "names": "gaia-analysis names",
     "merge": "gaia-analysis merge",
-    "blocks": "gaia-analysis blocks"
+    "blocks": "gaia-analysis blocks",
+    "census": "gaia-analysis census"
 }
 ```
 

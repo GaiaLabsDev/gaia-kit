@@ -39,7 +39,11 @@ All text types are defined in `stringTypes.json`. None is built in. Each key bec
 | `on` | A byte that switches to this layer |
 | `shiftBit` | One bit of the byte is not part of the index: the bits above it move down by one. With `4`, `$20` is index 16 |
 
-An unmapped byte is kept as a value, `[F9]`, and rebuilds to the same byte. So a type is usable before its map is complete. Never guess a glyph: look at the font graphics.
+**Layer switches** (`on`): the text has no switch bytes where they follow from the characters. The writer stays on the current layer while its map has the next character, and otherwise switches to the first layer that has it, writing that layer's `on` byte. A switch the ROM has anywhere else (before a command or the end of the string, to the layer already on, or before a character that the current layer also has) is written as `[--:n]`, n the layer's index, and rebuilds to its `on` byte. IoG JP: `サウ[--:0][END]` is `D4 45 3D D5 C0`: the `D4` before サ follows from the characters, the `D5` before END does not. So a character should be in one layer only, unless the ROM uses both bytes.
+
+An unmapped byte is kept as a two-digit value, `[F9]` or `[1F]`, and rebuilds to the same byte. So a type is usable before its map is complete. Never guess a glyph: look at the font graphics.
+
+A `null` slot is a gap in the map, not a character. When a text uses it, the byte is written as a value too, and the extraction warns once per string type and byte: give the slot its character, or start the layer later with `base` (or add a second layer) so that rows of unused bytes are not in the map at all.
 
 The reverse is dangerous: **a character that is in no map disappears on rebuild without a message.** Check the size of edited text.
 
@@ -107,6 +111,17 @@ On rebuild every entry found in a text is replaced by its code. Two things must 
 2. **Raw strings.** The dictionary's own words in the ROM must not be compressed with themselves. Type them raw with `!`: the pointer table is `&DialogString!`, its strings print as `` `Attack `! ``.
 
 **Kanji** that take a prefix byte and an index are a dictionary with `command`, not a new feature (RS1: command 63, name `K`; Robotrek JP: three, commands 128–130). If a string stores a kanji in a form the dictionary would not choose, make it raw. There is no prefix-byte option in layers.
+
+## Open end
+
+A string that the game reads on into the next one, with no end byte and no `halt` command between them, ends in `[>]` in the `.asm`. The extractor writes it when a string stops at the next referenced string or at the end of the part without its end byte, and the rebuild then writes no end byte. Both strings keep their labels and references. Example (Soul Blader JP, a line the game runs on into the next one because its jump is missing):
+
+```
+asciistring_024F30 |[10] あらっ˳ あなた[N] やくそうを もっているじゃないの˳[FIN][>]|
+asciistring_024F4E |[10] あーあ˳[N] また はずれちゃったな···˳[JMP:&asciistring_0271AF]|
+```
+
+`[>]` is only the last token of a string, and only in a type with a `terminator`. If the second string is not referenced on its own, it is one string with a `[::]` marker instead.
 
 ## Fixed size
 

@@ -1,4 +1,4 @@
-import { DbRoot, DbStringCommand, DbStringLayer, DbStringType } from '../../database';
+import { DbRoot, DbStringCommand, DbStringLayer, DbStringType, layerFor } from '../../database';
 import { MemberType, StringMarker } from '../../types';
 import type { Assembler } from './assembler';
 
@@ -133,6 +133,7 @@ export class StringProcessor {
     //const charMap = stringType.characterMap;
     //const shift = this.getShiftUp(stringType.shiftType);
     let lastCmd: DbStringCommand | null = null;
+    let openEnd = false;
 
     // A raw string (type marked `!`, such as a dictionary's own entries on ROM) is written as it is; any other
     // string has every dictionary entry it contains replaced by the entry's command.
@@ -150,6 +151,24 @@ export class StringProcessor {
           .filter(p => p.length > 0);
 
         x = endIx;
+
+        // [>]: the string runs on into the next one, so no terminator is written; only as its last token
+        if (parts.length === 1 && parts[0] === '>') {
+          if (endIx !== str.length - 1) throw new Error(`String open end [>] must be the last token: ${str}`);
+          openEnd = true;
+          continue;
+        }
+
+        // A layer switch the reader kept ([--:n]): one the writer would not make before the next character
+        if (parts[0] === '--') {
+          const layer = parts.length === 2 && /^\d+$/.test(parts[1]) ? stringType.layers[Number(parts[1])] : undefined;
+          if (parts.length === 1) continue; // [--] is a switch the writer makes again by itself
+          if (layer?.on === undefined) throw new Error(`String layer switch [${parts.join(':')}]: ${stringType.name} has no layer ${parts[1]} with 'on'`);
+          this.memBuffer.push(layer.on);
+          currentLayer = layer;
+          lastCmd = null;
+          continue;
+        }
 
         // Marker
         if (parts.length === 0) {
@@ -179,9 +198,10 @@ export class StringProcessor {
 
       lastCmd = null;
 
-      // Process string layers
+      // Process string layers: the current layer when it has the character, else the first that has it (layerFor)
       let found = false;
-      for (const layer of stringType.layers) {
+      const target = layerFor(stringType, currentLayer, c);
+      for (const layer of target ? [target] : []) {
         for (let i = 0, len = layer.map.length; i < len; i++) {
           const v = layer.map[i];
           if (c === v) {
@@ -210,7 +230,7 @@ export class StringProcessor {
     if(this.fixedStr) {
       let count = this.fixedStr - this.totalSize;
       while(count--) this.memBuffer.push(stringType.terminator ?? 0);
-    } else if (stringType.terminator !== undefined && (lastCmd === null || !lastCmd.halt)) {
+    } else if (!openEnd && stringType.terminator !== undefined && (lastCmd === null || !lastCmd.halt)) {
       this.memBuffer.push(stringType.terminator);
     }
 

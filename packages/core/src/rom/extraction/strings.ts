@@ -9,6 +9,7 @@ import {
   TableEntry 
 } from '../../types';
 import type { DbStringType, DbStringCommand, DbStringLayer } from '../../database';
+import { layerFor } from '../../database/strings';
 import type { StringWrapper } from '../../types';
 import type { BlockReader } from './blocks';
 import { indexOfAny } from '../../utils';
@@ -18,7 +19,24 @@ import { indexOfAny } from '../../utils';
  * Converted from GaiaLib/Rom/Extraction/StringReader.cs
  */
 export class StringReader {
+  /** Ends a string that has no terminator and runs on into the next one (06-code.md, Strings). */
+  static readonly OPEN_END = '[>]';
   public static readonly STRING_REFERENCE_CHARACTERS = ['~', '^'];
+
+  /** `type:byte` of the null map slots that a text used, warned once each (the text keeps them as `[XX]` values). */
+  private static readonly _nullSlots = new Set<string>();
+
+  /**
+   * A byte whose map slot is null: the map has a gap where the text has a character. Written as a value, so the
+   * rebuild stays exact, and warned once per string type and byte: give the slot its character, or move the map
+   * with `base` (or a second layer) so that it has no null where text occurs.
+   */
+  public static reportNullSlot(type: string, byte: number, location: number): void {
+    const key = `${type}:${byte}`;
+    if (StringReader._nullSlots.has(key)) return;
+    StringReader._nullSlots.add(key);
+    console.warn(`Warning: ${type} byte ${byte.toString(16).toUpperCase().padStart(2, '0')} at ${location.toString(16).toUpperCase().padStart(6, '0')} has a null slot in its map; written as [${byte.toString(16).toUpperCase().padStart(2, '0')}]`);
+  }
 
   private readonly _blockReader: BlockReader;
   private readonly _romDataReader: RomDataReader;
@@ -101,6 +119,22 @@ export class StringReader {
     return false;
   }
 
+  /**
+   * Whether the layer switch just read is the one the writer makes again by itself: the next byte is a character of
+   * the new layer, and the writer, still on the old layer, would take the new one for it (StringProcessor.layerFor).
+   */
+  private switchIsImplicit(stringType: DbStringType, from: DbStringLayer, to: DbStringLayer): boolean {
+    if (from === to || !this._blockReader.partCanContinue()) return false;
+    const n = this._romDataReader.romData[this._romDataReader.position];
+    if (n === undefined || n === stringType.terminator || stringType.commandLookup[n] || stringType.modifiers?.[n]) return false;
+    if (stringType.layers.some(l => l.on === n)) return false;
+    if (Object.values(stringType.dictionaries).some(d => d.command === undefined && d.base !== undefined && n >= d.base && n < d.base + d.entries.length)) return false;
+    if (typeof to.shiftBit === 'number') return false;
+    const ch = to.map[n - (to.base ?? 0)];
+    if (ch == null) return false;
+    return layerFor(stringType, from, ch) === to;
+  }
+
   public parseString(stringType: DbStringType, fixedSize: number, isRaw: boolean): StringWrapper {
     const commands = stringType.commandLookup;
     const dictionaries = stringType.dictionaries;
@@ -109,10 +143,13 @@ export class StringReader {
     const terminator = stringType.terminator;
     const modifiers = stringType.modifiers;
     let currentLayer = stringType.layers[0];
+    // false while the string has not ended by itself: it stopped at the next referenced string or the part's end
+    let ended = false;
 
     do {
       const c = this._romDataReader.readByte();
       if (c === terminator) {
+        ended = true;
         if (stringType.greedyTerminator) {
           while (this._romDataReader.peekByte() === terminator && this._blockReader.partCanContinue()) {
             this._romDataReader.position++;
@@ -132,6 +169,7 @@ export class StringReader {
       } else if ((cmd = commands[c]) && !this.operandsCrossEntry(cmd)) {
         this.resolveCommand(cmd, builder);
         if (cmd.halt) {
+          ended = true;
           break;
         }
       } else if (cmd) {
@@ -153,12 +191,14 @@ export class StringReader {
           for(const layer of stringType.layers) {
             if(layer.on !== undefined) {
               if(c === layer.on) {
+                // a switch that the writer makes again before the next character is a marker the text leaves out;
+                // any other (before a command or the end, to the layer already on, ...) is written as [--:n]
+                builder.push(this.switchIsImplicit(stringType, currentLayer, layer) ? "[--]" : `[--:${stringType.layers.indexOf(layer)}]`);
                 currentLayer = layer;
-                builder.push("[--]");
                 found = true;
                 break;
               }
-            } else if(layer.base && c >= layer.base && c < layer.base + layer.map.length){
+            } else if(layer.base && c >= layer.base && c < layer.base + layer.map.length && layer.map[c - layer.base] != null){
               builder.push(layer.map[c - layer.base]);
               found = true;
               break;
@@ -179,8 +219,9 @@ export class StringReader {
           if (index >= 0 && index < currentLayer.map.length && currentLayer.map[index] != null) {
             builder.push(currentLayer.map[index]);
           } else {
-            // Fallback for unknown characters
-            builder.push(`[${c.toString(16).toUpperCase()}]`);
+            // a byte with no character: a two-digit value (`[1F]`); a null slot that the text uses is a gap in the map
+            if (index >= 0 && index < currentLayer.map.length) StringReader.reportNullSlot(stringType.name, c, strLoc);
+            builder.push(`[${c.toString(16).toUpperCase().padStart(2, '0')}]`);
           }
         }
       }
@@ -190,6 +231,8 @@ export class StringReader {
     } while (this._blockReader.partCanContinue());
 
     if(fixedSize && this._romDataReader.position < strLoc + fixedSize) this._romDataReader.position = strLoc + fixedSize;
+    // runs on into the bytes after it (the next string) without a terminator: [>] tells the rebuild to write none
+    if (!ended && !fixedSize && terminator !== undefined) builder.push(StringReader.OPEN_END);
 
     return {
       string: builder.join(''),

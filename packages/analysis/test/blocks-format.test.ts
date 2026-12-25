@@ -1,0 +1,412 @@
+// The formats `blocks` reads and writes: one-part blocks, files.json layouts, type names with a bank suffix.
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors } from '../src/blocks/blocks-edit.ts';
+import { TYPE_NAME } from '../src/blocks/database-edit.ts';
+import { makeProject, writeJson } from './helpers.ts';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const known = (b: any) => new Set(Object.values<any>(b).flatMap(m => Object.keys(m)));
+
+describe('one-part blocks', () => {
+    const text = JSON.stringify({
+        g: {
+            a: { start: 0, end: 4, type: 'Code', scene: 's', movable: true },
+            b: { movable: false, parts: { b: { start: 4, end: 8 }, b2: { start: 8, end: 9 } } },
+        },
+    }, null, 2) + '\n';
+
+    test('are read as a block with one part named after it', () => {
+        const { blocks, flat } = normalizeBlocks(JSON.parse(text));
+        assert.deepEqual(blocks.g.a, { scene: 's', movable: true, parts: { a: { start: 0, end: 4, type: 'Code' } } });
+        assert.deepEqual([...flat.keys()], ['a']);
+    });
+
+    test('are written back as they were, in the file\'s own layout', () => {
+        const { blocks, flat } = normalizeBlocks(JSON.parse(text));
+        assert.equal(writeBlocks(blocks, flat, known(blocks), text), text);
+    });
+
+    test('a new one-part block takes the short form where the file uses it', () => {
+        const { blocks, flat } = normalizeBlocks(JSON.parse(text));
+        const k = known(blocks);
+        blocks.g.c = { parts: { c: { start: 9, end: 10, type: 'Binary' } } };
+        assert.deepEqual(JSON.parse(writeBlocks(blocks, flat, k, text)).g.c, { start: 9, end: 10, type: 'Binary' });
+    });
+
+    test('a file in the canonical layout keeps it', () => {
+        const canon = serializeBlocks({ g: { b: { movable: true, parts: { p: { start: 0, end: 2 } } } } } as any);
+        const { blocks, flat } = normalizeBlocks(JSON.parse(canon));
+        assert.equal(writeBlocks(blocks, flat, known(blocks), canon), canon);
+    });
+});
+
+describe('files.json layout', () => {
+    for (const [what, text] of [
+        ['compact entries, 4 spaces', '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2,"type":"Bitmap"},\n            "b": {"start":2,"end":3,"type":"Bitmap"}\n        }\n    }\n}\n'],
+        ['spaced entries, 2 spaces', '{\n  "gfx": {\n    "s": {\n      "a": { "start": 1, "end": 2, "type": "Bitmap" }\n    }\n  }\n}\n'],
+        ['groups in different styles', '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2}\n        }\n    },\n    "sfx": {\n      "": {\n        "b": { "start": 3, "end": 4 }\n      }\n    }\n}\n'],
+        ['multi-line entries', JSON.stringify({ gfx: { '': { a: { start: 1, end: 2 } } } }, null, 4) + '\n'],
+    ] as const) {
+        test(`round-trips ${what}`, () => assert.equal(serializeFiles(JSON.parse(text), text), text));
+    }
+
+    test('an edited entry keeps its place and style', () => {
+        const text = '{\n    "gfx": {\n        "": {\n            "a": { "start": 1, "end": 2 },\n            "b": { "start": 2, "end": 3 }\n        }\n    }\n}\n';
+        const files = JSON.parse(text);
+        files.gfx[''].a.end = 5;
+        assert.equal(serializeFiles(files, text), text.replace('"end": 2', '"end": 5'));
+    });
+
+    test('a new group takes the style of the first', () => {
+        const text = '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2}\n        }\n    }\n}\n';
+        const files = JSON.parse(text);
+        files.unused = { '': { filler: { start: 2, end: 3 } } };
+        assert.equal(serializeFiles(files, text), text.replace(/\n}\n$/, ',\n    "unused": {\n        "": {\n            "filler": {"start":2,"end":3}\n        }\n    }\n}\n'));
+    });
+});
+
+describe('type names', () => {
+    for (const ok of ['Code', '&Code', '&Code$2', '&anim_def$C3', '&Code$$', '&unk21$*B', '~Code', 'DialogString!', 'boss-reward-range', '@Binary']) {
+        test(`accepts ${ok}`, () => assert.match(ok, TYPE_NAME));
+    }
+    for (const bad of ['', '$2', '&', 'Code$G', 'a b']) {
+        test(`rejects ${JSON.stringify(bad)}`, () => assert.doesNotMatch(bad, TYPE_NAME));
+    }
+});
+
+describe('blocks: file and add-block', () => {
+    const plan = async (ops: unknown[], files?: unknown) => {
+        const p = makeProject();
+        if (files) writeJson(p.root, 'db-us/files.json', files);
+        const project = { ...p.project, fileTypes: { Bitmap: {}, Palette: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try { return { plan: await planBlocks(project, ops, errors, warnings), errors, cleanup: p.cleanup }; }
+        finally { console.log = log; }
+    };
+    const files = { gfx: { '': { a: { start: 1000, end: 2000, type: 'Bitmap' } } } };
+
+    test('a file entry is moved, added and removed', async () => {
+        const r = await plan([
+            { op: 'file', name: 'a', end: 1500 },
+            { op: 'file', name: 'filler', group: 'unused', scene: '', start: 1500, end: 1504, type: 'Bitmap' },
+        ], files);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.files.gfx[''].a, { start: 1000, end: 1500, type: 'Bitmap' });
+            assert.deepEqual(r.plan!.w.files.unused[''].filler, { start: 1500, end: 1504, type: 'Bitmap' });
+        } finally { r.cleanup(); }
+        const gone = await plan([{ op: 'file', name: 'a', remove: true }], files);
+        try { assert.deepEqual(gone.errors, []); assert.equal(gone.plan!.w.files.gfx, undefined); } finally { gone.cleanup(); }
+    });
+
+    test('a file of an unknown type, or one that is not there, is refused', async () => {
+        const r = await plan([{ op: 'file', name: 'b', group: 'gfx', scene: '', start: 1, end: 2, type: 'Song' }], files);
+        try { assert.match(r.errors[0], /file type/); } finally { r.cleanup(); }
+    });
+
+    test('a file type that an earlier json operation adds counts, a later one does not', async () => {
+        const typeOp = { op: 'json', file: 'fileTypes', path: ['Song'], set: { extension: 'bgm', type: 'Binary' } };
+        const add = { op: 'file', name: 'b', group: 'gfx', scene: '', start: 1, end: 2, type: 'Song' };
+        const withTypes = async (ops: unknown[]) => {
+            const p = makeProject();
+            writeJson(p.root, 'db-us/files.json', files);
+            writeJson(p.root, 'db-us/fileTypes.json', { Bitmap: { extension: 'bmp', type: 'Binary' } });
+            const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+            const errors: string[] = [], warnings: string[] = [];
+            const log = console.log; console.log = () => {};
+            try { return { plan: await planBlocks(project, ops, errors, warnings), errors, cleanup: p.cleanup }; }
+            finally { console.log = log; }
+        };
+        const r = await withTypes([typeOp, add]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.files.gfx[''].b, { start: 1, end: 2, type: 'Song' });
+        } finally { r.cleanup(); }
+        const late = await withTypes([add, typeOp]);
+        try { assert.match(late.errors[0], /or one that an earlier json operation adds/); } finally { late.cleanup(); }
+    });
+
+    test('add-block adds a block of its own parts', async () => {
+        const r = await plan([{ op: 'add-block', block: 'table_new', group: 'engine', parts: { table_new: { start: 80000, end: 80010, type: '&Binary' } } }]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.blocks.engine.table_new.parts, { table_new: { start: 80000, end: 80010, type: '&Binary' } });
+        } finally { r.cleanup(); }
+    });
+
+    test('add-block refuses a name that is taken', async () => {
+        const r = await plan([{ op: 'add-block', block: 'alpha_block', group: 'engine', parts: { x: { start: 80000, end: 80010 } } }]);
+        try { assert.equal(r.errors.length, 1); } finally { r.cleanup(); }
+    });
+});
+
+describe('chains', () => {
+    // IoG JP sfx: size-prefixed records a loader walks from $C5:0000, in the lower halves of banks (sfx13 is split)
+    const sfx = (extra: object = {}) => ({ sfx: { '': {
+        sfx12: { start: 352000, end: 357364, type: 'Sound', ...extra },
+        sfx13: { start: 357364, end: 395201, type: 'Sound', split: true, ...extra },
+        sfx14: { start: 395201, end: 396000, type: 'Sound', ...extra },
+    } } });
+    const plan = async (ops: unknown[], files: unknown) => {
+        const p = makeProject();
+        writeJson(p.root, 'db-us/files.json', files);
+        const project = { ...p.project, fileTypes: { Sound: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try { return { plan: await planBlocks(project, ops, errors, warnings), errors, cleanup: p.cleanup }; }
+        finally { console.log = log; }
+    };
+
+    test('the file op sets and removes chain and upper', async () => {
+        const r = await plan([
+            { op: 'file', name: 'sfx12', chain: 'sfx', upper: false },
+            { op: 'file', name: 'sfx13', chain: 'sfx', upper: false },
+            { op: 'file', name: 'sfx14', chain: 'sfx', upper: false },
+        ], sfx());
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.files.sfx[''].sfx13, { start: 357364, end: 395201, type: 'Sound', split: true, upper: false, chain: 'sfx' });
+            assert.deepEqual(chainErrors(r.plan!.w.files, 16), []);
+        } finally { r.cleanup(); }
+        const off = await plan([{ op: 'file', name: 'sfx13', chain: null, upper: null }], sfx({ chain: 'sfx', upper: false }));
+        try { assert.deepEqual(off.errors, []); assert.deepEqual(off.plan!.w.files.sfx[''].sfx13, { start: 357364, end: 395201, type: 'Sound', split: true }); } finally { off.cleanup(); }
+    });
+
+    test('a file already in its chain is left as it is', async () => {
+        const r = await plan([{ op: 'file', name: 'sfx12', chain: 'sfx', upper: false }], sfx({ chain: 'sfx', upper: false }));
+        try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.changed, false); } finally { r.cleanup(); }
+    });
+
+    test('a chain or upper of the wrong kind is refused', async () => {
+        const r = await plan([{ op: 'file', name: 'sfx12', chain: 'not a name' }], sfx());
+        try { assert.match(r.errors[0], /'chain' must be/); } finally { r.cleanup(); }
+        const u = await plan([{ op: 'file', name: 'sfx12', upper: 1 }], sfx());
+        try { assert.match(u.errors[0], /'upper' must be/); } finally { u.cleanup(); }
+    });
+
+    test('chained files lie back to back, in one half of a bank', () => {
+        assert.deepEqual(chainErrors(sfx({ chain: 'sfx', upper: false }) as any, 16), []);
+        const gap = sfx({ chain: 'sfx' }) as any; gap.sfx[''].sfx14.start = 395300;
+        assert.match(chainErrors(gap, 16)[0], /'sfx14' .* does not start where 'sfx13'/);
+        const mixed = sfx({ chain: 'sfx', upper: false }) as any; mixed.sfx[''].sfx14.upper = true;
+        assert.match(chainErrors(mixed, 16).join('\n'), /do not share one 'upper'/);
+        const wrongHalf = sfx({ chain: 'sfx', upper: true }) as any;
+        assert.match(chainErrors(wrongHalf, 16)[0], /starts in the lower half/);
+        // HiROM: a record that ends a half goes on in the same half of the next bank
+        const hop = { s: { '': { a: { start: 0x10000, end: 0x18000, type: 'Sound', chain: 'c', upper: false }, b: { start: 0x20000, end: 0x20010, type: 'Sound', chain: 'c', upper: false } } } };
+        assert.deepEqual(chainErrors(hop as any, 16), []);
+        assert.equal(chainErrors(hop as any, 15).length, 1); // LoROM runs straight on
+    });
+});
+
+describe('split files', () => {
+    // IoG sfx13: a sound file that holds only the halves of banks with bit 15 of its start; the parts of bank $058000 lie in the gap
+    const files = { sfx: { '': { sfx13: { start: 357364, end: 395201, type: 'Sound', split: true } } } };
+    const gap = { chunk_058000: { parts: { actor_def_058000: { start: 360448, end: 393144, type: 'actor-def' } } } };
+
+    test('cover only their own half-banks', () => {
+        assert.deepEqual(fileRanges(files.sfx[''].sfx13), [[357364, 360448], [393216, 395201]]);
+        assert.deepEqual(fileRanges({ start: 1, end: 5 }), [[1, 5]]);
+    });
+
+    test('do not overlap the parts in their gaps', () => {
+        assert.deepEqual(fileOverlaps({ g: gap } as any, files), []);
+    });
+
+    test('still overlap a part in their own range', () => {
+        const inside = { b: { parts: { p: { start: 393200, end: 393220, type: 'Byte' } } } };
+        assert.equal(fileOverlaps({ g: inside } as any, files).length, 1);
+    });
+});
+
+describe('blocks: part', () => {
+    const plan = async (ops: unknown[]) => {
+        const p = makeProject();
+        const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try { return { plan: await planBlocks(project, ops, errors, warnings), errors, warnings, cleanup: p.cleanup }; }
+        finally { console.log = log; }
+    };
+
+    test('changes a range and a type in place', async () => {
+        const r = await plan([{ op: 'part', part: 'diary_like', start: 40010, end: 40050, type: 'actor-def' }]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.blocks.engine.diary_like.parts.diary_like, { start: 40010, end: 40050, type: 'actor-def' });
+            assert.ok(r.plan!.w.partsEdited.has('diary_like'));
+        } finally { r.cleanup(); }
+    });
+
+    test('is re-appliable', async () => {
+        const r = await plan([{ op: 'part', part: 'alpha_block', end: 33010 }]);
+        try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.changed, false); } finally { r.cleanup(); }
+    });
+
+    test('moves a part to another block', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' },
+            { op: 'part', part: 'diary_tail', end: 40060, to: 'alpha_block' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.alpha_block.parts), ['alpha_block', 'diary_tail']);
+            assert.deepEqual(r.plan!.w.blocks.engine.alpha_block.parts.diary_tail, { start: 40050, end: 40060, type: 'thinker-def' });
+        } finally { r.cleanup(); }
+    });
+
+    test('removes a part, and the block it empties', async () => {
+        const r = await plan([{ op: 'part', part: 'rename_like', remove: true }]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.equal(r.plan!.w.blocks.engine.rename_like, undefined);
+        } finally { r.cleanup(); }
+    });
+
+    test('refuses a bad range, a bad type and an unknown part', async () => {
+        for (const op of [
+            { op: 'part', part: 'alpha_block', start: 33010 },
+            { op: 'part', part: 'alpha_block', type: 'a b' },
+            { op: 'part', part: 'nope', end: 5 },
+            { op: 'part', part: 'alpha_block', remove: true, end: 3 },
+        ]) {
+            const r = await plan([op]);
+            try { assert.equal(r.errors.length, 1, JSON.stringify(op)); } finally { r.cleanup(); }
+        }
+    });
+});
+
+describe('blocks: a block named like its only part', () => {
+    const plan = async (ops: unknown[]) => {
+        const p = makeProject();
+        const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try { return { plan: await planBlocks(project, ops, errors, warnings), errors, warnings, cleanup: p.cleanup }; }
+        finally { console.log = log; }
+    };
+    const create = { group: 'engine', scene: 'engine' };
+
+    test('split-part and move-part create it', async () => {
+        for (const ops of [
+            [{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail', to: 'diary_tail', create }],
+            [{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }, { op: 'move-part', part: 'diary_tail', to: 'diary_tail', create }],
+        ]) {
+            const r = await plan(ops);
+            try {
+                assert.deepEqual(r.errors, [], JSON.stringify(ops));
+                assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.diary_tail.parts), ['diary_tail']);
+            } finally { r.cleanup(); }
+        }
+    });
+
+    test('rename gives a block the name of its only part', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail', to: 'tail_block', create },
+            { op: 'rename', block: 'tail_block', to: 'diary_tail' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.equal(r.plan!.w.blocks.engine.tail_block, undefined);
+            assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.diary_tail.parts), ['diary_tail']);
+        } finally { r.cleanup(); }
+    });
+
+    test('other clashes are still refused', async () => {
+        for (const [ops, message] of [
+            // the part is in another block
+            [[{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }, { op: 'rename', block: 'beta_block', to: 'diary_tail' }], /'diary_tail' is already the name of a part$/],
+            // the block has other parts too
+            [[{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }, { op: 'rename', block: 'diary_like', to: 'diary_tail' }], /of 'diary_like', which has other parts too/],
+            // a new block of two parts
+            [[{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }, { op: 'split-part', part: 'diary_tail', at: 40070, name: 'diary_end' },
+                { op: 'move-part', parts: ['diary_tail', 'diary_end'], to: 'diary_tail', create }], /already the name of a part or a file/],
+        ] as [unknown[], RegExp][]) {
+            const r = await plan(ops);
+            try { assert.match(r.errors.join('\n'), message, JSON.stringify(ops)); } finally { r.cleanup(); }
+        }
+    });
+
+    test('such a block may get more parts, as gaia-core reads it either way', async () => {
+        const r = await plan([{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail', to: 'alpha_block' }]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.alpha_block.parts), ['alpha_block', 'diary_tail']);
+        } finally { r.cleanup(); }
+    });
+});
+
+describe('blocks: json operations', () => {
+    test('are checked like the json command', async () => {
+        const p = makeProject();
+        writeFileSync(join(p.project.dbDir, 'stringTypes.json'), '{\n  "S": { "layers": [ { "map": ["a", "b"] } ] }\n}\n');
+        const project = { ...p.project, fileTypes: {}, loadDb: async () => ({ types: {}, overrides: {}, copdef: {}, rewrites: {}, labels: {}, strings: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try {
+            const ok = await planBlocks(project, [{ op: 'json', file: 'stringTypes', path: ['S', 'layers', 0, 'map', 1], set: 'c' }], errors, warnings);
+            assert.deepEqual(errors, []);
+            assert.equal(ok!.w.json.size, 1);
+            assert.deepEqual((ok!.w.json.module({} as any) as any).strings.S.layers[0].map, ['a', 'c']);
+            const dup = await planBlocks(project, [{ op: 'json', file: 'stringTypes', path: ['S', 'layers', 0, 'map', 1], set: 'a' }], errors, warnings);
+            assert.equal(dup, null);
+            assert.match(errors.join('\n'), /'a' is mapped to layers\[0\]\[\$00\] and layers\[0\]\[\$01\]/);
+            errors.length = 0;
+            assert.equal(await planBlocks(project, [{ op: 'json', file: 'types', path: ['1'], set: 'Code' }], errors, warnings), null);
+            assert.match(errors.join('\n'), /op "types"/);
+        } finally { console.log = log; p.cleanup(); }
+    });
+});
+
+describe('blocks: rewrites and labels', () => {
+    const plan = async (ops: unknown[], db: Record<string, unknown> = {}) => {
+        const p = makeProject();
+        const project = { ...p.project, fileTypes: {}, loadDb: async () => ({ types: {}, overrides: {}, copdef: {}, rewrites: {}, labels: {}, ...db }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try { return { plan: await planBlocks(project, ops, errors, warnings), errors, cleanup: p.cleanup }; }
+        finally { console.log = log; }
+    };
+
+    test('set, change and remove entries', async () => {
+        const r = await plan([
+            { op: 'rewrites', set: { '575459': 575426, '100': null } },
+            { op: 'labels', set: { '34587': '$3', '33888': '' } },
+        ], { rewrites: { '100': 90 } });
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.database.after('rewrites'), { '575459': 575426 });
+            assert.deepEqual(r.plan!.w.database.after('labels'), { '34587': '$3', '33888': '' });
+        } finally { r.cleanup(); }
+    });
+
+    test('are re-appliable', async () => {
+        const r = await plan([{ op: 'rewrites', set: { '10': 8 } }], { rewrites: { '10': 8 } });
+        try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.database.size, 0); } finally { r.cleanup(); }
+    });
+
+    test('refuse bad keys and values', async () => {
+        for (const op of [
+            { op: 'rewrites', set: { '10': '8' } },
+            { op: 'rewrites', set: { '10': 10 } },
+            { op: 'rewrites', set: { 'x': 8 } },
+            { op: 'labels', set: { '10': 3 } },
+        ]) {
+            const r = await plan([op]);
+            try { assert.equal(r.errors.length, 1, JSON.stringify(op)); } finally { r.cleanup(); }
+        }
+    });
+
+    test('are written sorted, in the file\'s indent, and create a missing file', async () => {
+        const r = await plan([{ op: 'rewrites', set: { '20': 10, '5': 1 } }]);
+        try {
+            const writes = [...r.plan!.w.database.writes()];
+            assert.equal(writes.length, 1);
+            assert.match(writes[0][0], /rewrites\.json$/);
+            assert.equal(writes[0][1], '{\n  "5": 1,\n  "20": 10\n}\n');
+        } finally { r.cleanup(); }
+    });
+});

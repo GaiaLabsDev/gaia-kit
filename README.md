@@ -5,13 +5,16 @@ The GaiaLabs tools for SNES ROMs. They turn a ROM into readable assembly and fil
 | Package | What it does |
 |---|---|
 | [`@gaialabs/core`](packages/core) | Extracts and rebuilds ROMs, loads game folders. Runs in Node.js and, except for file access, in the browser |
-| [`@gaialabs/analysis`](packages/analysis) | Commands with which people and AI agents map a ROM: `audit`, `names`, `merge`, `blocks` |
+| [`@gaialabs/analysis`](packages/analysis) | Commands with which people and AI agents map a ROM: `audit`, `names`, `merge`, `blocks`, `census`, `json` |
 
 The maps are in [gaia-games](https://github.com/GaiaLabsDev/gaia-games). Neither repository contains a ROM: you need your own copy of each game.
+
+> **AI agents:** read [AGENTS.md](AGENTS.md) and run `npm start` before you do anything else. To map a game you work in gaia-games, not here.
 
 - [How to map a ROM](packages/core/docs/rom-mapping/README.md)
 - [Game folders](packages/core/docs/rom-mapping/17-game-folders.md)
 - [Writing patches](packages/core/docs/patch-development.md)
+- [Instructions and prompts for AI agents](packages/core/docs/rom-mapping/18-agent-prompts.md): `CLAUDE.md` text, mapping and audit prompts to copy
 
 Questions, ideas or bug reports? Join the [GaiaLabs Discord](https://discord.com/invite/TbeN7YA2F7).
 
