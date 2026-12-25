@@ -179,7 +179,7 @@ Five operations change how the extractor reads the ROM instead of the blocks: ne
 | Operation | Effect |
 |---|---|
 | `{ "op": "types", "set": { "1234": "Binary", "5678": null } }` | The type of the label at a file offset (`types.json`). `null` removes it. |
-| `{ "op": "overrides", "set": { "1234": { "M": 1, "X": 0 }, "5678": null } }` | The processor state at a file offset (`overrides.json`), the whole entry. `M` and `X` change only the flag named. |
+| `{ "op": "overrides", "set": { "1234": { "M": 1, "X": 0 }, "5678": null } }` | The processor state at a file offset (`overrides.json`), the whole entry. `M` and `X` change only the flag named. `recordX` / `recordY` (a record of records.json) say what X or Y points at from there on (core guide 06, "Records in RAM"). |
 | `{ "op": "copdef", "set": { "Cop09": { "id": 9, "parts": ["Word", "&Code"] } } }` | One COP command (`copdef.json`), the whole entry, list parts included. A region that takes its copdef from the region it extends edits it there. |
 | `{ "op": "rewrites", "set": { "575459": 575426 } }` | `rewrites.json`: every reference to the first offset is written as the label at the second plus the distance (`&loc_08C7C2+21`): a pointer or jump into the middle of an instruction, a table or a file. The second offset must have a label. `null` removes an entry. |
 | `{ "op": "labels", "set": { "34587": "$3" } }` | `labels.json`: the operand text written for the instruction at an offset (a bank number, `^label`, `""`), in the form the region's labels.json uses. `null` removes an entry. |
@@ -189,7 +189,7 @@ They may change the text anywhere and make generated labels (`code_0A1B2C`) come
 
 ## json
 
-Sets or removes single values in the region's `stringTypes.json`, `structs.json`, `fileTypes.json` and `groups.json`: a character slot of a string map, a struct member, a file type field. Use it instead of a script or a hand edit. In a main region that has no such file yet, the first operation starts it; a region that extends another takes the file from there and is refused.
+Sets or removes single values in the region's `stringTypes.json`, `structs.json`, `fileTypes.json`, `groups.json` and `records.json` (fields of records in RAM, core guide 06): a character slot of a string map, a struct member, a file type field. Use it instead of a script or a hand edit. In a main region that has no such file yet, the first operation starts it; a region that extends another takes the file from there and is refused.
 
 ```
 npm run json -- <spec.json> --game=<id> --region=<region> [--dry-run]
@@ -210,7 +210,7 @@ The spec is an array of operations, applied in order:
 - `set`: the new value; it replaces the old text where it stands, and the rest of the file keeps its layout. A new key goes at the end of its object, a new array element only at the end of the array. `remove: true` removes an object key; array elements cannot be removed (their index is their meaning), set them to `null`.
 - `note`: printed with the change.
 
-Only these four files. Every other file of a region has a command that checks what its values mean, and an edit by path would skip those checks, so `json` refuses it and names the command: `blocks` for blocks, files, transforms, types, overrides, copdef, rewrites and labels; `names` for names and aliases; `merge` for notes and comments. `config.json` is edited by hand.
+Only these five files. Every other file of a region has a command that checks what its values mean, and an edit by path would skip those checks, so `json` refuses it and names the command: `blocks` for blocks, files, transforms, types, overrides, copdef, rewrites and labels; `names` for names and aliases; `merge` for notes and comments. `config.json` is edited by hand.
 
 Checks, before anything is written:
 

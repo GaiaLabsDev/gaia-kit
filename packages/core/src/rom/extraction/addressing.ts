@@ -15,6 +15,7 @@ import { RomDataReader } from './reader';
 import { StackOperations } from './stack';
 import { TransformProcessor } from './transforms';
 import { CopCommandProcessor } from './cop';
+import { RecordTracking } from './records';
 import type { DbRoot, CopDef, OpCode } from '../../database';
 import type { BlockReader } from './blocks';
 
@@ -72,6 +73,7 @@ export class AddressingModeHandler {
       case 'AbsoluteIndexedY':
         this.handleAbsoluteMode(code.mnem, undefined, context.nextAddress, reg.value['dataBank'], operands, reg);
         if (code.mode !== 'Absolute') this.markField(operands, code.mode === 'AbsoluteIndexedY');
+        if (code.mode === 'AbsoluteIndexedX' || code.mode === 'AbsoluteIndexedY') this.markRecord(operands, code.mode === 'AbsoluteIndexedY');
         break;
 
       case 'AbsoluteLong':
@@ -211,6 +213,23 @@ export class AddressingModeHandler {
     if (!addr.isShort && (addr.bank & 0x7F) !== 0 && addr.bank !== 0x7E) return;
     const field = this.slotAddress(part, byY, addr.offset);
     operands[operands.length - 1] = new FieldAddress(addr.bank, addr.offset, addr.mode, addr.isShort, field);
+  }
+
+  /**
+   * An indexed absolute operand (`$0004, X`) while X (or Y) points at a record of records.json reads a field of it: it
+   * becomes a FieldAddress named after the field (`$R_formationCell_posX, X`), with the field's offset defined in the
+   * chunk, so the bytes stay the same. An operand past the last field's start keeps its number.
+   */
+  private markRecord(operands: unknown[], byY: boolean): void {
+    const addr = operands[operands.length - 1];
+    if (!(addr instanceof Address) || addr instanceof FieldAddress || !addr.isShort) return;
+    const name = this._blockReader.recordIn(byY);
+    if (name === undefined) return;
+    const at = RecordTracking.fieldAt(this._blockReader._root.records[name].fields, addr.offset);
+    if (at === undefined) return;
+    const field = new FieldAddress(addr.bank, addr.offset, addr.mode, addr.isShort);
+    field.record = { name, field: at.field, extra: at.extra };
+    operands[operands.length - 1] = field;
   }
 
   /** The address an indexed operand reads (`offset` + X or Y), when the register's constant or slot is known; see markField. */

@@ -1,3 +1,4 @@
+import type { DbRecord } from './records';
 import { DbAddressingMode, DbStringType, CopDef, DbConfig, DbStruct, DbBlock, DbGroup, DbTransform, DbFile, DbFileType, DbHeader } from ".";
 import { PackageFileEntry } from "../static/types";
 import type { MemoryMapMode } from "../types/addressing";
@@ -66,6 +67,8 @@ export interface DbGameRomModule {
     comments?: Record<number, string>
     blockNotes?: Record<string, string>
     partNotes?: Record<string, string>
+    /** Layouts of records in RAM (records.json), by name: see DbRecord */
+    records?: Record<string, DbRecord>
     /** Struct member types of this game, by name, beside the built-in ones (`Byte`, `Word`, `Address`, ...) */
     memberTypes?: Record<string, DbMemberType>
     /** Compression codecs of this game, by name, beside the built-in ones; `compression` in config, files and file types may name them */

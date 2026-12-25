@@ -50,10 +50,12 @@ export class AsmReader {
 
     // Merge the register state that branches carry to this instruction (direct page and slot names)
     this._blockReader.enterInstruction(opStart);
+    this._blockReader.enterRecords(opStart);
 
     // Process operands based on the addressing mode
     const operands = this._addressingModeHandler.processAddressingMode(code, operationContext, reg);
     this._blockReader.trackDirect(code.mnem, code.mode, operands);
+    this._blockReader.trackRecords(code.mnem, code.mode, operands);
     
     // Apply label transforms to operands after processing. This ensures that the ROM state is processed and valid.
     this._transformProcessor.applyTransforms(operationContext.xForm1, operationContext.xForm2, operands);

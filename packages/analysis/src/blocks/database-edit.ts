@@ -100,7 +100,8 @@ export class DatabaseEdits {
         if (name === 'rewrites') return Number.isInteger(value) && (value as number) >= 0 ? (value === Number(key) ? 'must name another offset' : null) : 'must be the decimal file offset of a label, or null';
         if (name === 'labels') return typeof value === 'string' ? null : 'must be the operand text (a string) or null';
         if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) return 'must be an object such as { "M": 1, "X": 1 } or null';
-        return Object.values(value as Raw).every(v => Number.isInteger(v)) ? null : 'every value must be an integer';
+        // recordX / recordY: the record of records.json that the register points at there
+        return Object.entries(value as Raw).every(([k, v]) => k === 'recordX' || k === 'recordY' ? typeof v === 'string' && IDENT.test(v) : Number.isInteger(v)) ? null : 'every value must be an integer (recordX and recordY: the name of a record)';
     }
 
     /** The values the extractor uses now: the module's (for copdef with those of the region it extends). */

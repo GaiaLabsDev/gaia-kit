@@ -33,6 +33,7 @@ import type { DbRoot } from '../../database';
 import { ChunkFile, ChunkFileUtils } from '../../types/files';
 import { indexOfAny } from '../../utils';
 import { TransformProcessor } from './transforms';
+import { RecordTracking, type RecordRegs } from './records';
 
 /**
  * Central class for reading and analyzing ROM blocks
@@ -84,6 +85,16 @@ export class BlockReader {
   private _directStart = 0;
   /** The registers each instruction of the routine was read with: a branch back (a loop) keeps what its turns leave the same */
   private _directSeen = new Map<number, DirectRegs>();
+  /** What `trackRecords` knows: the record each register points at */
+  private _records: RecordRegs = {};
+  /** Records carried by forward branches to their target (file offset) */
+  private _recordPending = new Map<number, RecordRegs>();
+  /** The instruction before ended the flow: only branches reach the next one */
+  private _recordFlowEnds = false;
+  /** overrides.json `recordX` / `recordY`: file offset -> the record the register points at there */
+  public _recordOverrides = new Map<number, RecordRegs>();
+  /** RAM address (as mnemonics.json keys it) -> the record whose address it holds (records.json `pointers`) */
+  private _recordPointers = new Map<number, string>();
   /** Jump targets made labels inside their routine (AddressingModeHandler.markInsideJump); re-read if they turn out to be routines */
   public _insideJumps = new Set<number>();
   public _enrichedChunks: ChunkFile[] = [];
@@ -119,6 +130,12 @@ export class BlockReader {
           case 'D':
             this._directOverrides.set(parseInt(location), value);
             break;
+          case 'recordX': case 'recordY': {
+            if (this._root.records?.[value] === undefined) throw new Error(`overrides.json ${location}: '${register}' names '${value}', which is not a record of records.json`);
+            const at = parseInt(location);
+            this._recordOverrides.set(at, { ...this._recordOverrides.get(at), [register === 'recordX' ? 'X' : 'Y']: value });
+            break;
+          }
           case 'type':
             this._referenceManager.tryAddStruct(parseInt(location), value);
             break;
@@ -927,6 +944,50 @@ export class BlockReader {
   }
 
   /**
+   * Called before each instruction is read (every part): where a forward branch lands, the records it carried are merged
+   * with those of the instruction before (one that differs is not known); after `BRA`, `JMP`, `RTS` and the like only
+   * the branches reach it, and with none nothing is known. overrides.json `recordX` / `recordY` then set the register.
+   */
+  public enterRecords(position: number): void {
+    const pending = this._recordPending.get(position);
+    this._recordPending.delete(position);
+    if (this._recordFlowEnds) { this._recordFlowEnds = false; this._records = pending ?? {}; }
+    else if (pending) this._records = RecordTracking.merge(this._records, pending);
+    const forced = this._recordOverrides.get(position);
+    if (forced) this._records = { ...this._records, ...forced };
+  }
+
+  /** The record that X (or Y) points at before the instruction being read, if known */
+  public recordIn(byY: boolean): string | undefined {
+    return byY ? this._records.Y : this._records.X;
+  }
+
+  /**
+   * Follows the records of records.json through one instruction: a load of a RAM name listed in `pointers` (`LDX
+   * formationGrid`) makes the register point at that record, the transfers copy it, and anything else that writes the
+   * register (another load, `INX`, a pull, a call) forgets it. Branches carry it forward, as for `trackDirect`.
+   */
+  public trackRecords(mnem: string, mode: string, operands: unknown[]): void {
+    if (!this._root.records || Object.keys(this._root.records).length === 0) return;
+    if (this._recordPointers.size === 0) this._recordPointers = RecordTracking.pointers(this._root);
+    const target = operands[0] instanceof LocationWrapper ? operands[0].location : undefined;
+    const next = RecordTracking.step(this._records, mnem, mode, operands[0], this._recordPointers);
+    if (RecordTracking.BRANCHES.has(mnem) && target !== undefined && target > this._romDataReader.position - 1) {
+      const pending = this._recordPending.get(target);
+      this._recordPending.set(target, pending ? RecordTracking.merge(pending, this._records) : { ...this._records });
+    }
+    this._records = next;
+    if (RecordTracking.ENDS.has(mnem)) this._recordFlowEnds = true;
+  }
+
+  /** Starts a part: nothing is known of the records */
+  public resetRecords(): void {
+    this._records = {};
+    this._recordPending = new Map();
+    this._recordFlowEnds = false;
+  }
+
+  /**
    * Names a direct page operand after the mnemonic at its address, written `D_name` with a define of the byte in the
    * chunk. A name that would need another byte in the same chunk (another D) keeps the number.
    */
@@ -939,6 +1000,14 @@ export class BlockReader {
    * `FL_name` (long, 6 digits), with a define of the operand as it was encoded.
    */
   private resolveField(obj: FieldAddress): void {
+    if (obj.record !== undefined) {
+      // R_<record>_<field>: the offset of the field, defined in the chunk; an operand past the field's start adds to it
+      const { name, field, extra } = obj.record;
+      const key = `R_${name}_${field}`;
+      this._currentChunk!.mnemonics[key] = (this._root.records[name].fields[field] & 0xFFFF).toString(16).toUpperCase().padStart(4, '0');
+      obj.label = extra ? `${key}+${extra.toString(16).toUpperCase()}` : key;
+      return;
+    }
     if (obj.field === undefined) return;
     obj.label = obj.isShort
       ? this.defineSlotName(obj.field, obj.offset, 'F_', 4)
