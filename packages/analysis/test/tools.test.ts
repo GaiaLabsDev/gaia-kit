@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
-import { addressing, bankPaired, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
+import { addressing, bankPaired, missingBinaryTargets, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { bankFromDirective } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
@@ -227,6 +227,16 @@ describe('asm index and audit', () => {
         const refs = [ref('short', 'Drops', 'FlagSet'), ref('bank', 'Drops', 'FlagSet'), ref('short', 'Drops', 'FlagClear'), ref('bank', 'Other', 'FlagClear')];
         assert.deepEqual([...bankPaired(refs)], [refs[0]]);
     });
+
+    test('a pointer target inside Binary data without a label gets a types spec (evermore-R3)', withProject(({ root }) => {
+        writeText(root, 'tree/g/a.asm', '---------------------------------------------\nbinary_00BB00 #00112233\n---------------------------------------------\ntbl [\n  t < !binary_00BBFD >\n  t < !binary_00BB00 >\n  t < !a.binary_1FAAEB >   ; binary_000001\n]\n');
+        const tree = loadAsmTree(join(root, 'tree'));
+        const hint = missingBinaryTargets(tree, "Unknown label '!binary_00BBFD' in tbl");
+        assert.match(hint!, /^2 pointer target\(s\) inside Binary data have no label/);
+        assert.match(hint!, /\{ "op": "types", "set": \{"48125":"Binary","2075371":"Binary"\} \}$/);
+        assert.equal(missingBinaryTargets(tree, "Unknown label '!code_008000' in x"), undefined);
+        assert.equal(missingBinaryTargets(tree, null), undefined);
+    }));
 
     test('the command of a COP line is not a reference to the routine of that name', withProject(({ root }) => {
         writeText(root, 'tree/g/a.asm', '---------------------------------------------\nUser {\n    COP [AnimOnce]\n    COP [AnimOnce] ( &AnimOnce )\n    RTL\n}\n');

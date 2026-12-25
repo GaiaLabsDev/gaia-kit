@@ -4,6 +4,9 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · evermore-R3 · blocks
+Where a retyped table's pointers lead into Binary data before it, the dry run no longer stops at "Unknown label '!...binary_00BBFD'" alone: it adds the `types` op that gives every such target a label, `{ "op": "types", "set": { "48125": "Binary", ... } }`. Put that op in the same spec, before the `type` op. Core guide 08, "Module member types".
+Run: the dry run of `map_tile_table` as `MapTileRefHigh` (evermore us). Expect: "97 pointer target(s) inside Binary data have no label" with the op; with it in the spec, the byte-exact test passes.
 ## 2026-12-25 · rs1-R9 · rebuild, files.json
 A build fails where a file sets the data bank to that of a label (`LDA #$^X`, `PHA`, `PLB`) and reads with a 2-byte address a target that shared X's bank in the original ROM but not in this build: "LDA &audio_sequence_pointers is in bank $04, but audio_service sets the data bank to that of spc_driver ...". A pinned layout never fails it. Keep such a file in place with the new files.json key `"sameBank": "<block or file with a fixed bank>"`. Core guide 08, "Reads through the data bank".
 Run: `npm run rebuild rs1 jp` with `pinnedLayout` off. Expect: the three audio_service reads reported, and with `"sameBank": "audio_tables"` on spc_driver the build passes, spc_driver in bank $04.

@@ -164,4 +164,6 @@ export const db: DbGameRomModule = { /* ... */ memberTypes: { MapPointer: { size
 
 `context` holds `part.location` (the start of the blocks.json part that holds the value, so a table's start), `members` (extraction: the members of the struct read before it, numbers or `{ target }`), `pinned` (`pinnedLayout`), `memoryMode`, and `address(location)`, the CPU address the rebuild writes for a 3-byte pointer.
 
+Core cuts Binary data at a pointer's target only when it knows the target before it reads that data. A target with `target: 'Binary'` (or a built-in `@Binary`) that lies before its pointer gets no label, and the rebuild fails with `Unknown label '!chunk_008000.binary_00BBFD'`. Give such targets a `types` entry of `"Binary"`, in the same `blocks` spec as the op that types the pointers; the dry run lists the entries it needs, ready to copy.
+
 `!` is an error outside a struct member of a module type. Models: `games/robotrek/types/` in gaia-games (map-list pointers; a pinned build writes the game's count, others the plain address for a patched loader) and `games/brainlord/types/` (big-endian offsets counted over upper halves, sizes of files, counts).

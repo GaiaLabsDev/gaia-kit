@@ -127,6 +127,24 @@ function firstLines(message: string): string {
     return lines.length === 1 ? lines[0] : `${lines[0]}: ${lines.slice(1, SHOW + 1).join(', ')}${lines.length > SHOW + 1 ? ', ...' : ''}`;
 }
 
+/**
+ * A label the rebuild could not find that names a place inside Binary data (`binary_00BBFD`): core cuts Binary data at
+ * a pointer's target only when it knows the target before it reads the data, which it does not for a target that lies
+ * before its pointer. A `types` entry of "Binary" at the target tells it in time. Returns the hint, or undefined.
+ */
+export function missingBinaryTargets(tree: AsmTree, failure: string | undefined | null): string | undefined {
+    if (!failure || !/binary_[0-9A-F]{6}/i.test(failure)) return undefined;
+    const at = new Set<number>();
+    for (const file of tree.files.values()) for (const unit of file.units) for (const line of unit.body) {
+        const code = line.replace(/;.*$/, '');
+        for (const m of code.matchAll(/[!@&^*](?:\w+\.)?(binary_([0-9A-F]{6}))\b/g)) if (!tree.labels.has(m[1])) at.add(parseInt(m[2], 16));
+    }
+    if (!at.size) return undefined;
+    const set = Object.fromEntries([...at].sort((x, y) => x - y).map(n => [String(n), 'Binary']));
+    return `${at.size} pointer target(s) inside Binary data have no label: core cuts Binary data only at targets it knows before it reads the data. ` +
+        `Add them to types.json in the same spec, before the op that types the pointers: { "op": "types", "set": ${JSON.stringify(set)} }`;
+}
+
 /** Placement of every block: `bank` is the bank a non-movable block is pinned to, null for a movable block. */
 export function placementOf(blocks: BlocksFile, bankShift: number): Map<string, { movable: boolean; bank: number | null }> {
     const out = new Map<string, { movable: boolean; bank: number | null }>();
@@ -227,7 +245,12 @@ async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapsho
         report.errors.push(`the new state does not extract yet: ${error instanceof Error ? error.message : error}`);
         return;
     }
-    if (a.failure) { report.errors.push(`the new state does not rebuild yet: ${a.failure}`); return; }
+    if (a.failure) {
+        report.errors.push(`the new state does not rebuild yet: ${a.failure}`);
+        const binaryHint = missingBinaryTargets(a.tree, a.failure);
+        if (binaryHint) report.errors.push(binaryHint);
+        return;
+    }
     report.info.push(`rebuild: OK, ${a.rom!.size} bytes, SHA-1 ${a.rom!.sha1.slice(0, 12)}...`);
     if (a.exactFailure) { report.errors.push(`the byte-exact test does not run with the new state: ${firstLines(a.exactFailure)}`); return; }
     if (!a.exact?.passed) { report.errors.push(`the byte-exact test fails with the new state: ${a.exact?.differing} bytes differ from the original ROM${whereDiffer(a.exact?.differences)}`); return; }
@@ -343,6 +366,8 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
 
         // ---------------------------------------------------------------- rebuild
         if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);
+        const binaryHint = missingBinaryTargets(a.tree, a.failure ?? a.exactFailure);
+        if (binaryHint) report.errors.push(binaryHint);
         else if (b.rom && a.rom) {
             const same = a.rom.sha1 === b.rom.sha1;
             report.info.push(`rebuild: OK, ${a.rom.size} bytes, SHA-1 ${a.rom.sha1.slice(0, 12)}... (${same ? 'identical to the current build' : `current build ${b.rom.sha1.slice(0, 12)}..., ${b.rom.size} bytes`})`);
