@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · iog-R3 · rebuild --move-test
+The move test is now the build of the byte-exact test with the named blocks moved: every other block keeps its original size and place, run by run, so a one-block move test no longer fails on blocks that the normal build packs elsewhere (chunk_028000, system_strings). Patches are left out, as in the byte-exact test.
+Run: `npm run rebuild iog us -- --move-test=wa78_crazy_man --fill=FF`. Expect: "Pinned layout: 1790 files at their original location, 1 to place" and "Move test: 1 block(s) moved". A block that has `?BANK` in its region (wa78_crazy_man in jp) still moves only inside its bank: the error's hint says so.
+
 ## 2026-12-25 · brainlord-R2 · rebuild --move-test
 `npm run rebuild <game> <region> -- --move-test` (gaia-games) builds a test ROM where every movable block (or those of `--move-test=a,b`) sits away from its original place and the old ranges hold one byte (`--fill=FF`, default 00). It writes `rebuilt/<region>/move-test.sfc` and `move-test.json` with the old ranges as SNES addresses, for a Mesen2 read watch. Core guide 08, "Move test".
 Run: `npm run rebuild brainlord us -- --move-test=blue_bat --fill=FF`. Expect: "Move test: 1 block(s) moved, 1 old range(s) filled with $FF", and move-test.json with blue_bat's old range.

@@ -223,4 +223,11 @@ test('a move test places the movable blocks away from their old ranges and keeps
   assert.ok(outside(one.at.mov, 0x100, [0x18000, 0x18100]));
 
   assert.throws(() => run({ only: ['nosuch'] }), /move test: not a block of the ROM: nosuch/);
+
+  // a block placed run by run (its pieces are `<block>@<location>`) is named by the block (iog-R3)
+  const files = [block('blk', 0x18000, 0x40), block('blk@019000', 0x19000, 0x40), block('keep', 0x18040, 0x40)];
+  const layout = new RomLayout(files, { ...root, files: [], config: { ...config, pinnedLayout: false, moveTest: { only: ['blk'] } } });
+  layout.organize();
+  assert.deepEqual(layout.moved.map(m => m.name).sort(), ['blk', 'blk@019000']);
+  assert.equal(files[2].location, 0x18040);
 });

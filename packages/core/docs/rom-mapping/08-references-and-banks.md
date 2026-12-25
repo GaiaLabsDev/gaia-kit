@@ -130,7 +130,8 @@ A normal rebuild puts unchanged blocks back where they were, so a fixed address 
 npm run rebuild brainlord us -- --move-test
 ```
 
-- Every movable block (`movable: true`, no `?BANK`) goes somewhere else; everything else keeps its original location, as in a pinned layout. The old ranges stay empty and hold one byte: `$00`, or the one of `--fill=FF`.
+- It is the build of the byte-exact test (the extract without `patches/`, read with `byteExact.json`), so every file keeps its original size and place, block by block and run by run, except the blocks it moves. If the byte-exact test fails, so does the move test.
+- Every movable block (`movable: true`, no `?BANK`) goes somewhere else. The old ranges stay empty and hold one byte: `$00`, or the one of `--fill=FF`.
 - `--move-test=<block>,<block>` moves only those, for a block under test. A block with `?BANK` moves only inside its bank, where there is rarely room: make it movable first.
 - It writes `local/<game>/rebuilt/<region>/move-test.sfc` and `move-test.json`, and leaves the normal build alone. `move-test.json` lists each block's old ranges, as file offsets and SNES addresses (`C3:4712-C3:4AE0`), and where it went. The ROM may grow: the moved blocks need room of their own.
 - Play the move-test ROM in Mesen2 with a read breakpoint on each old range, and run the code of the blocks you moved. A read there is a fixed address the map does not know of; a hidden address only fails when its code runs.
