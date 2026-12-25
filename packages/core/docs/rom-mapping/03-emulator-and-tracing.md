@@ -14,7 +14,7 @@ Either one works. The DLL path is the first argument of the configuration below.
 
 | From | Steps | DLL path |
 |---|---|---|
-| A release | Download `GaiaMesen-MCP-<version>-win-x64.zip` from the [GaiaMesen releases](https://github.com/Azarem/GaiaMesen/releases/latest). Unblock it (right click, Properties, Unblock), extract it to `C:/Tools/GaiaMesen-MCP-<version>`, never to Downloads or a temp folder. The zip holds one `gaiamesen-mcp` folder. To update, extract the next version to its own folder and change the path | `C:/Tools/GaiaMesen-MCP-<version>/gaiamesen-mcp/MesenMcpHost.dll` |
+| A release | Download `GaiaMesen-MCP-<version>-win-x64.zip` from the [GaiaMesen releases](https://github.com/GaiaLabsDev/GaiaMesen/releases/latest). Unblock it (right click, Properties, Unblock), extract it to `C:/Tools/GaiaMesen-MCP-<version>`, never to Downloads or a temp folder. The zip holds one `gaiamesen-mcp` folder. To update, extract the next version to its own folder and change the path | `C:/Tools/GaiaMesen-MCP-<version>/gaiamesen-mcp/MesenMcpHost.dll` |
 | The local build | The checkout `C:/Work/GaiaMesen`, built by User (`MCP_README.md`, "Building from source"). Use it to get a fix before its release | `C:/Work/GaiaMesen/McpHost/bin/Release/net10.0/MesenMcpHost.dll` |
 
 Do not build, pull or switch the branch of `C:/Work/GaiaMesen` yourself: other agents run its DLLs, and a build fails while a server holds them. A change to GaiaMesen is a [request](#report-a-problem-or-ask-for-a-tool).
