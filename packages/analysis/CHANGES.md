@@ -4,6 +4,9 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · terranigma-R5 · blocks
+`split-part` warns when its `name` ends in six hex digits that are not `at`, such as `code_0ECCD5` for 970005 (0x0ECD15). Such a name was another label of the part, so the dry run failed with a duplicate label and a label that disappears. A cut at a code label inside a Binary part works when `name` is that label.
+Run: `{"op":"split-part","part":"binary_0ECCA5","at":970005,"name":"code_0ECD15"}` with `--dry-run`. Expect: text identical and the byte-exact test passing.
 ## 2026-12-25 · iog-R2 · blocks
 The ?INCLUDE closure check of `blocks` compares references, not file pairs: a reference without an ?INCLUDE before, that a cut moves into a new file, is not new. Only a reference that had an ?INCLUDE, or did not exist, fails the spec.
 Run: the dry run of the Case again. Expect: a warning "49 file pair(s) ... (48 before, none from a new reference)" and no refusal.

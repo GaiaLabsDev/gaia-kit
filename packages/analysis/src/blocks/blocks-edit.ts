@@ -749,6 +749,9 @@ function opSplitPart(w: Work, spec: Raw, where: string, errors: string[], warnin
     const group = groupOf(w, owner)!;
     const block = w.blocks[group][owner];
     const p = block.parts[part];
+    // an offset in the name that is not 'at' is a slip, such as hex 0ECCD5 for 970005 (0ECD15): it may be another label (terranigma-R5)
+    const named = /^[a-z][a-z0-9_]*_([0-9A-F]{6})$/.exec(name);
+    if (named && parseInt(named[1], 16) !== at) warnings.push(`${where}: '${name}' names offset ${named[1]} (${parseInt(named[1], 16)}), but 'at' is ${at} (${at.toString(16).toUpperCase().padStart(6, '0')}): check both`);
     const existing = owners.get(name);
     if (existing !== undefined) {
         const q = w.blocks[groupOf(w, existing)!][existing].parts[name];
