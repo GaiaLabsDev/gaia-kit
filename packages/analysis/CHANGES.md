@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · mesen
+How to set up the Mesen MCP server is now in core guide 03, "The Mesen MCP server": GaiaMesen 0.7.0 or later from a release or the local build (`net10.0`), one server per game started in gaia-games, with that game's `--mcp-lib-dir` and `--mcp-results-dir` in `local/<game>/`. A path with `mesen2-mcp` or `net8.0`, or results in a `gaia-*-baserom` folder, is an old setup. A server problem or a missing tool is a request with the topic `mesen`.
+Run: `get_capabilities`. Expect: `serverVersion` 0.7.0 or later, `resultsDir` and `libDirs` in `local/<game>/` of gaia-games. Otherwise change the configuration as 03 says, and restart the client.
+
 ## 2026-12-25 · rs1-R7 · merge
 `merge` takes the block note of a file that is not `.asm`: key it by its path in the extract (`system/graphics/bank0c_tiles_c000.bin`), with `blockNote` only. A note given as an array that holds something other than lines of text (an edit list without `{ "edit": ... }`) is now refused; before, it was written as `[object Object]`.
 Run: `{ "system/graphics/bank0c_tiles_c000.bin": { "blockNote": { "edit": [ { "find": "<the old line>", "with": "" } ] } } }` with `--dry-run` (rs1 jp). Expect: "block +0 ~1" for that file and the bank file of its note to change.

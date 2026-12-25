@@ -9,6 +9,7 @@ Rules for AI agents. **Run `npm start` first.** It says where your task belongs,
 | **Map a game:** names, notes, blocks, types, text, a new ROM | **Not here.** Go to gaia-games, next to this folder, read its `AGENTS.md` and run `npm start <game>`. Do not read the source here to find out how to map, and do not call it from a script of your own: the commands and the [guide](packages/core/docs/rom-mapping/README.md) are the interface |
 | **Change or repair a tool,** or its guide | Here: [Change the tools](#change-the-tools) |
 | **Take a request** of a mapping agent | Here: [Requests](#requests), then [Change the tools](#change-the-tools) |
+| **Set up the Mesen MCP server** (GaiaMesen), for you or a mapping agent | [03, The Mesen MCP server](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#the-mesen-mcp-server): one server per game, started in gaia-games |
 | **Find out how something works** | [The mapping guide](packages/core/docs/rom-mapping/README.md), [the commands](packages/analysis/AGENTS.md), [patches](packages/core/docs/patch-development.md). Then the source |
 
 If the guide and the code disagree, the code is right, and the guide is a bug to repair.
@@ -69,6 +70,15 @@ In a game's `requests.md` you change two things only: the status tag after the i
 | `{declined}` | you | Not needed. Your `Kit` line says what to run instead; the asker tries it and ticks `[x]` |
 | `{built <branch> <commit>}` | you | Committed and tested on your branch, waiting for User |
 | `{released <commit>}` | you | Merged into `dev` and in the build the mapping agents run. The asker retests and ticks `[x]` |
+
+### Requests for GaiaMesen
+
+A request with the topic `mesen` is for the Mesen MCP server, not for these tools ([03](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#report-a-problem-or-ask-for-a-tool)). Triage it the same way, with the server: the asker's call again, `MCP_README.md` of GaiaMesen, the same thing done another way. A change is made in GaiaMesen, in the same way as here:
+
+- A worktree next to `C:/Work/GaiaMesen`, never that checkout: mapping agents run its Release build. `git worktree add ../GaiaMesen-<topic> -b mcp/<game>-r<n> master`, then build there (`MCP_README.md`, "Building from source").
+- Test with the server of your worktree: its pytest suite (`MCP_README.md`, "Testing with pytest"), and the asker's Case against that DLL.
+- Commit on your branch with a `Request: <game>-R<n>` line. Its `{built <branch> <commit>}` tag names the GaiaMesen branch. User merges, builds `C:/Work/GaiaMesen` or cuts a release; then tag it `{released <commit>}`.
+- No `CHANGES.md` entry here: GaiaMesen documents a change in its `MCP_README.md`. A change to how agents set the server up also changes 03.
 
 **Claim** a request by creating its branch `tools/<game>-r<n>` (step 1 above). `npm start` then lists it as claimed, so take one that is listed as open or accepted. One request per branch; a second request that the same change fixes gets a `Kit` line that names the branch.
 
