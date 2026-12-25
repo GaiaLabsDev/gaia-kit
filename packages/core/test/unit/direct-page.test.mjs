@@ -192,3 +192,29 @@ test('a loop makes the registers unknown; a forward branch carries its state to 
   assert.equal(t._direct, 0x1200);
   assert.deepEqual(t.indexBase(false), { slot: 0 });
 });
+
+test('a D override sets D where it stands, over the state that reaches it (rs1-R1)', () => {
+  // LDX #$1F00, PHX, PLD, BRA forward: the loop head after the BRA is reached only by a later branch back
+  const r = reader({ direct: 0x1700 });
+  r._directOverrides = new Map([[20, 0x1F00]]);
+  run(r, [10, ['LDX', 'Immediate', [new Word(0x1F00)]], ['PHX', 'Stack'], ['PLD', 'Stack'], ['BRA', 'PCRelative', [], 20]]);
+  assert.equal(run(r, [20]), 0x1F00);
+  // without the override the head starts like a routine, with D of the part
+  const plain = reader({ direct: 0x1700 });
+  run(plain, [10, ['LDX', 'Immediate', [new Word(0x1F00)]], ['PHX', 'Stack'], ['PLD', 'Stack'], ['BRA', 'PCRelative', [], 20]]);
+  assert.equal(run(plain, [20]), 0x1700);
+  // it also wins over a known D that falls through
+  const known = reader({ direct: 0 });
+  known._directOverrides = new Map([[5, 0x0300]]);
+  assert.equal(run(known, [5]), 0x0300);
+});
+
+test('a labels.json bank of work RAM makes an immediate the RAM address, printed by its name (rs1-R6)', async () => {
+  const { TransformProcessor } = await import('../../dist/index.mjs');
+  const tp = Object.assign(Object.create(TransformProcessor.prototype), { _blockReader: { _root: { config: { memoryMode: 'Lo' } } }, _romDataReader: { position: 0x4C809 } });
+  const ram = tp.applyTransform('$7F', new Word(0x8188));
+  assert.ok(ram instanceof Address);
+  assert.deepEqual([ram.bank, ram.offset, ram.isShort, ram.isWram], [0x7F, 0x8188, true, true]);
+  // a ROM bank stays a reference to a ROM location
+  assert.ok(tp.applyTransform('$02', new Word(0x8188)) instanceof LocationWrapper);
+});

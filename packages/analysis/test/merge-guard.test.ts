@@ -9,12 +9,39 @@ import { merge } from '../src/notes/merge.ts';
 import { runCheck } from '../src/notes/merge-check.ts';
 import { TransformGuard, literalOfKey, parseRule } from '../src/notes/transform-guard.ts';
 import { detectBankDetailed, loadDbStartLookup } from '../src/lib/notes-common.ts';
-import { makeProject, projectAt, quiet, readNotes, snapshotNotes, writeJson } from './helpers.ts';
+import { makeProject, projectAt, quiet, readNotes, snapshotNotes, writeJson, writeText } from './helpers.ts';
 
 const run = (root: string, spec: object, dryRun = false) => {
     const path = writeJson(root, 'spec.json', spec);
     return quiet(() => merge(projectAt(root), path, { dryRun }));
 };
+
+describe('block notes of files that are not .asm (rs1-R7)', () => {
+    test('a graphics file takes a block note by its name without extension; part notes and comments are refused', () => {
+        const p = makeProject();
+        try {
+            writeText(p.root, 'extracted/gfx/tiles_c000.bin', 'xx');
+            writeJson(p.root, 'db-us/files.json', { gfx: { title: { tiles_c000: { type: 'Bitmap', start: 0x10000, end: 0x10002 } } } });
+            let r = run(p.root, { 'gfx/tiles_c000.bin': { blockNote: 'Tiles of the title screen.' } }).value;
+            assert.equal(r.ok, true, r.errors.join('\n'));
+            assert.equal(readNotes(p.root, 'blockNotes', 1).tiles_c000, 'Tiles of the title screen.');
+            r = run(p.root, { 'gfx/tiles_c000.bin': { blockNote: { edit: [{ find: ' of the title screen', with: '' }] } } }).value;
+            assert.equal(r.ok, true, r.errors.join('\n'));
+            assert.equal(readNotes(p.root, 'blockNotes', 1).tiles_c000, 'Tiles.');
+            r = run(p.root, { 'gfx/tiles_c000.bin': { partNotes: { x: 'y' } } }).value;
+            assert.match(r.errors.join('\n'), /only a blockNote can be set for a file that is not .asm/);
+        } finally { p.cleanup(); }
+    });
+
+    test('a note array that is not lines of text is refused, not written as [object Object]', () => {
+        const p = makeProject();
+        try {
+            const r = run(p.root, { 'engine/alpha_block.asm': { blockNote: [{ find: 'a', with: 'b' }] } }).value;
+            assert.equal(r.ok, false);
+            assert.match(r.errors.join('\n'), /blockNote: an array must hold lines of text/);
+        } finally { p.cleanup(); }
+    });
+});
 
 describe('part notes on a label named by a multi-line key (AC-7)', () => {
     test('a part note on diary_band_slot1 is refused and nothing is written', () => {

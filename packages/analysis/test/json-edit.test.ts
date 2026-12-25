@@ -42,6 +42,15 @@ describe('json: editText', () => {
         assert.match(one, /"entries": \["一", "ー", "x"\], "base": 0 \}/);
     });
 
+    test('a new key with an object value is written one key per line, in the indentation of the file (evermore-R1)', () => {
+        const group = { prefix: 'po', scenes: { town: { id: 1 } } };
+        assert.equal(editText('{}\n', ['podunk'], { set: group }),
+            '{\n    "podunk": {\n        "prefix": "po",\n        "scenes": {\n            "town": {\n                "id": 1\n            }\n        }\n    }\n}\n');
+        const two = '{\n  "a": {\n    "x": 1\n  }\n}\n';
+        assert.equal(editText(two, ['b'], { set: { y: 2 } }), '{\n  "a": {\n    "x": 1\n  },\n  "b": {\n    "y": 2\n  }\n}\n');
+        assert.equal(editText('{ "a": 1 }', ['b'], { set: { y: 2 } }), '{ "a": 1, "b": {"y":2} }');
+    });
+
     test('removes a key, first, middle or last', () => {
         for (const key of ['command', 'entries']) {
             const out = editText(strings, ['DialogString', 'dictionaries', 'kanji1', key], { remove: true });
@@ -82,15 +91,15 @@ describe('json: stringTypes', () => {
         assert.equal(slots.has('null'), false);
     });
 
-    const run = async (spec: unknown[], text = strings) => {
+    const run = async (spec: unknown[], text = strings, extra: Record<string, unknown> = {}) => {
         const p = makeProject();
         writeFileSync(join(p.project.dbDir, 'stringTypes.json'), text);
         const specPath = join(p.root, 'spec.json');
         writeFileSync(specPath, JSON.stringify(spec));
-        const project = { ...p.project, loadDb: async () => ({ strings: JSON.parse(text), blocks: {}, transforms: {} }) as any };
+        const project = { ...p.project, ...extra, loadDb: async () => ({ strings: JSON.parse(text), blocks: {}, transforms: {} }) as any };
         const saved = [console.log, console.warn, console.error];
         console.log = console.warn = console.error = () => {};
-        try { return { r: await applyJson(project, specPath), text: () => readFileSync(join(p.project.dbDir, 'stringTypes.json'), 'utf-8'), cleanup: p.cleanup }; }
+        try { return { r: await applyJson(project, specPath), text: (file = 'stringTypes') => readFileSync(join(p.project.dbDir, file + '.json'), 'utf-8'), cleanup: p.cleanup }; }
         finally { [console.log, console.warn, console.error] = saved; }
     };
 
@@ -132,11 +141,22 @@ describe('json: stringTypes', () => {
             [{ file: 'stringTypes', path: ['DialogString'], value: 1 }, /unknown key/],
             [{ file: 'stringTypes', path: [], set: 1 }, /non-empty array/],
             [{ op: 'json', file: 'stringTypes', path: ['DialogString'], set: {} }, /belongs to a blocks spec/],
-            [{ file: 'structs', path: ['x'], set: {} }, /no structs.json of its own/],
         ] as const) {
             const t = await run([op]);
             try { assert.match(t.r.errors.join('\n'), re, JSON.stringify(op)); } finally { t.cleanup(); }
         }
+    });
+
+    test('a main region without the file starts one from {}; a region that extends another takes it from there', async () => {
+        const op = { file: 'structs', path: ['record'], set: { types: ['Byte', 'Word'] } };
+        const main = await run([op]);
+        try {
+            // not refused for the missing file: the check goes on to the rebuild (which this test project, without a ROM, cannot do)
+            assert.doesNotMatch(main.r.errors.join('\n'), /of its own/);
+            assert.match(main.r.errors.join('\n'), /does not extract yet/);
+        } finally { main.cleanup(); }
+        const child = await run([op], strings, { mainExtractedDir: 'main/extracted' });
+        try { assert.match(child.r.errors.join('\n'), /no structs.json of its own; it takes it from the region it extends/); } finally { child.cleanup(); }
     });
 
     test('refuses a slot that does not exist or a bad character', async () => {

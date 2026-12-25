@@ -19,17 +19,20 @@
  * the first RTS, RTL, RTI, JMP, JML, BRA or BRL, with 16-bit M and X), `keepLabels` (hex offsets of data the code refers to
  * whose `binary_X` label must stay: a Binary part starts there) and `keepRanges` ({ "X": "Y" }: data at X..Y inside a
  * Code part), and `redecide` (hex offsets of labels whose type in types.json goes, so that `--resolve` decides them again,
- * after a census that typed them wrongly). Labels typed `Code` in types.json are taken as branch targets and leave types.json.
+ * after a census that typed them wrongly). Labels typed `Code` in types.json are taken as branch targets and leave types.json. The code from
+ * a branch target ends with its part at most.
  */
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, appendFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, appendFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { loadAsmTree } from '../lib/asm-index.ts';
+import { loadAsmTree, AUTO_LABEL } from '../lib/asm-index.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
 import { planBlocks } from '../blocks/blocks-edit.ts';
 import { moduleOf, quiet } from '../blocks/blocks-verify.ts';
 import type { Project } from '../project.ts';
 import { followCode } from './follow.ts';
+import { opcodeTable, findOverruns } from '../lib/overruns.ts';
+export { opcodeTable, findOverruns } from '../lib/overruns.ts';
 
 export interface CensusOptions {
     out: string;
@@ -53,19 +56,46 @@ export function readCdl(path: string): Uint8Array {
     return new Uint8Array(data.buffer, data.byteOffset + 9, data.length - 9);
 }
 
-/** Operand bytes after the opcode, by addressing mode; 'm' / 'x' = immediate sized by M / X, 'c' = COP. */
-export function opcodeTable(addressingModes: Record<string, { size: number; instructions?: Record<string, number> }>): (number | 'm' | 'x' | 'c')[] {
-    const BY_M = new Set(['ADC', 'AND', 'BIT', 'CMP', 'EOR', 'LDA', 'ORA', 'SBC']), BY_X = new Set(['CPX', 'CPY', 'LDX', 'LDY']);
-    const table: (number | 'm' | 'x' | 'c')[] = new Array(256).fill(1);
-    for (const [mode, m] of Object.entries(addressingModes)) {
-        for (const [mnemonic, op] of Object.entries(m.instructions ?? {})) {
-            table[op] = mode === 'Immediate' && BY_M.has(mnemonic) ? 'm' : mode === 'Immediate' && BY_X.has(mnemonic) ? 'x' : mnemonic === 'COP' ? 'c' : m.size - 1;
-        }
+/**
+ * Names a cut so that a label the current extract already has at that offset survives it: a name from the names
+ * files (keyed by file offset), else a generated label of any kind (`code_`, `loc_`, `text_`, `binary_`, ...) whose
+ * six-digit offset is the cut, else `<kind>_<offset>`. Only labels that the extract has count.
+ */
+export function labelsAtOffsets(known: Set<string>, namesDir: string | null, hex: (n: number) => string): (kind: string, at: number) => string {
+    const byOffset = new Map<number, string>();
+    const generated = new Map<number, string[]>();
+    for (const l of known) if (AUTO_LABEL.test(l)) { const o = parseInt(l.slice(-6), 16); generated.set(o, [...(generated.get(o) ?? []), l]); }
+    if (namesDir && existsSync(namesDir)) for (const f of readdirSync(namesDir).filter(x => x.endsWith('.json'))) {
+        for (const [k, v] of Object.entries<string>(JSON.parse(readFileSync(join(namesDir, f), 'utf-8')))) if (/^\d+$/.test(k) && known.has(v)) byOffset.set(+k, v);
     }
-    return table;
+    return (kind, at) => {
+        const named = byOffset.get(at);
+        if (named) return named;
+        const gen = generated.get(at);
+        if (gen?.length) return gen.find(l => l.startsWith(`${kind}_`)) ?? gen.find(l => l.startsWith('binary_')) ?? gen.sort()[0];
+        return `${kind}_${hex(at)}`;
+    };
 }
 
+
 /** Bytes of one COP operand type (`Byte`, `Word`, `&Code`, `@Code`, `Address`, `^`, `*`, with or without a bank hint). */
+/**
+ * The `Code` entries of types.json at branch targets that the census may remove: those where a part it types Code now
+ * starts. One inside a part the map already types Code (a skeleton) stays: it gives the label that code elsewhere
+ * still calls (blazer-R2).
+ */
+export function codeTypesToRemove(typed: number[], codeStarts: Set<number>): { remove: number[]; keep: number[] } {
+    return { remove: typed.filter(k => codeStarts.has(k)), keep: typed.filter(k => !codeStarts.has(k)) };
+}
+
+/**
+ * Where the code from a branch target that the log did not reach ends: at the next code, the end of the page, or the end
+ * of the part that holds it, whichever comes first. Past the part lie other parts, such as padding (blazer-R1).
+ */
+export function branchTargetEnd(x: number, pageEnd: number, parts: { start: number; end: number }[], pieces: [number, number][]): number {
+    return Math.min(pageEnd, ...parts.filter(p => p.start <= x && x < p.end).map(p => p.end), ...pieces.filter(([a]) => a > x).map(([a]) => a));
+}
+
 export function copPartSize(type: string): number {
     const t = type.replace(/\$.*$/, '');
     const bySigil: Record<string, number> = { '^': 1, '&': 2, '*': 2, '@': 3, '%': 3 };
@@ -207,12 +237,15 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     let redecided = 0;
     for (const h of targetSpec.redecide ?? []) { const k = parseInt(h, 16); if (types[k] !== undefined) { typeSet[k] = null; redecided++; } }
     const extra = [...Object.entries(types).filter(([, v]) => v === 'Code').map(([k]) => +k), ...(targetSpec.branchTargets ?? []).map(h => parseInt(h, 16))];
-    for (const k of extra) if (types[k] !== undefined) typeSet[k] = null;
+    // a types entry at a branch target goes only where the census cuts a Code part there (below): one inside a part the
+    // map already types Code (a skeleton) is what gives that label, which code elsewhere may still call (blazer-R2)
+    const extraTyped = extra.filter(k => types[k] !== undefined && typeSet[k] === undefined);
 
     const pieces: [number, number][] = [];
     for (const [a, b] of merged) for (let x = a; x < b;) { const y = Math.min(b, pageEnd(x)); pieces.push([x, y]); x = y; }
     for (const x of extra) { const q = pieces.find(([a, b]) => a < x && x < b); if (q) { pieces.push([x, q[1]]); q[1] = x; } }
-    for (const x of extra) if (!pieces.some(([a, b]) => a <= x && x < b)) pieces.push([x, Math.min(pageEnd(x), ...pieces.filter(([a]) => a > x).map(([a]) => a))]);
+    const allParts = Object.values(db.blocks).flatMap(g => Object.values(g as Record<string, any>)).flatMap(blk => Object.values<{ start: number; end: number }>(blk.parts ?? {}));
+    for (const x of extra) if (!pieces.some(([a, b]) => a <= x && x < b)) pieces.push([x, branchTargetEnd(x, pageEnd(x), allParts, pieces)]);
     const skipped: string[] = [];
     const EXIT = new Set([0x60, 0x6B, 0x40, 0x4C, 0x5C, 0x6C, 0x7C, 0xDC, 0x80, 0x82]);
     let swept = 0;
@@ -247,10 +280,12 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     // name the cuts; a cut at a label the current extract already has keeps that label
     if (!existsSync(project.extractedDir)) throw new Error(`there is no extract at ${project.extracted}: run ${project.commands.extractTagged} first`);
     const known = new Set([...loadAsmTree(project.extractedDir).labels.keys()]);
-    const cutName = (kind: string, at: number) => known.has(`binary_${hex(at)}`) ? `binary_${hex(at)}` : `${kind}_${hex(at)}`;
+    const cutName = labelsAtOffsets(known, project.namesDir, hex);
     const parts: Part[] = [];
     for (const g of Object.values(db.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [name, p] of Object.entries<any>(blk.parts ?? {})) parts.push({ name, start: p.start, end: p.end, type: p.type });
     const ops: Record<string, unknown>[] = [];
+    /** Where a part typed Code by this census starts */
+    const codeStarts = new Set<number>();
     let typed = 0, bytes = 0, inCode = 0;
     for (const [a0, b0] of pieces) {
         for (let a = a0; a < b0;) {
@@ -273,10 +308,15 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
             }
             ops.push({ op: 'type', part: cur.name, type: 'Code', labels: 'new' });
             cur.type = 'Code';
+            codeStarts.add(cur.start);
             if (f[a] & CODE) overrides[a] = mx(a);
             typed++; bytes += b - a; a = b;
         }
     }
+    let typesKept = 0;
+    const { remove, keep } = codeTypesToRemove(extraTyped.filter(k => typeSet[k] === undefined), codeStarts);
+    for (const k of remove) typeSet[k] = null;
+    typesKept = keep.length;
     let kept = 0;
     for (const at of [...(targetSpec.keepLabels ?? []).map(h => parseInt(h, 16)), ...rangeEnds]) {
         const p = parts.find(q => q.start <= at && at < q.end);
@@ -295,7 +335,7 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const overrideSet = Object.fromEntries(Object.entries(overrides).filter(([k, v]) => JSON.stringify(current[k]) !== JSON.stringify(v)).sort((x, y) => +x[0] - +y[0]));
     if (Object.keys(overrideSet).length) ops.push({ op: 'overrides', set: overrideSet });
     if (Object.keys(typeSet).length) ops.push({ op: 'types', set: typeSet });
-    const summary = `${redecided ? `${redecided} label type(s) to decide again; ` : ''}${runs.length} runs, ${merged.length} after joining, ${typed} Code parts (${extra.length} branch targets, ${swept} pointer targets, ${kept} kept data labels), ${bytes} bytes; ${Object.keys(overrideSet).length} M/X entries (${entries} at jump targets, entries and returns)`;
+    const summary = `${redecided ? `${redecided} label type(s) to decide again; ` : ''}${runs.length} runs, ${merged.length} after joining, ${typed} Code parts (${extra.length} branch targets, ${swept} pointer targets, ${kept} kept data labels), ${bytes} bytes; ${Object.keys(overrideSet).length} M/X entries (${entries} at jump targets, entries and returns)${typesKept ? `; ${typesKept} Code type(s) kept, where no part starts (their labels stay)` : ''}`;
     // coverage of the log against the map: how much of what the map types Code the log saw run
     let mapCode = 0, mapCodeRun = 0, logCode = 0;
     for (const p of parts) if (/^&?Code$/.test(p.type)) for (let i = p.start; i < p.end && i < f.length; i++) { mapCode++; if (log[i] & CODE) mapCodeRun++; }
@@ -329,6 +369,7 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
     let unreachedPass = options.unreached !== false;
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-census-'));
     const { DbRootUtils, extractWithSweep, testByteExact } = project.core;
+    const romBytes = new Uint8Array(readFileSync(project.romPath())), opcodes = opcodeTable(project.core.snes.addressingModes as any);
     try {
         for (let pass = 1; pass <= (options.max ?? 30); pass++) {
             const types = { ...(w.database.after('types') ?? db.types ?? {}), ...added } as Record<string, string>;
@@ -423,6 +464,10 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                 // never-executed label that holds the last instruction of the block is typed Binary
                 const room = /No bank has room for (\w+) \((\d+) bytes\)/.exec(error);
                 if (room) {
+                    // first the instructions that need more bytes than their part has: their never-executed label is data
+                    const chunk = listAsmFiles(extracted).filter(p => p.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`));
+                    const over = findOverruns(chunk, romBytes, opcodes).filter(o => !(flags[o.first] & CODE) && types[o.first] !== 'Code');
+                    if (over.length) return over.map(o => [o.first, 'Binary', `test: ${room[1]} grew to ${room[2]} bytes; ${o.op} at ${hex(o.at)} in ${o.label} needs ${o.size} bytes, the next line starts after ${o.room}; never executed`]);
                     const last = labels.filter(r => r.file.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`) && !(flags[r.first] & CODE) && types[r.first] !== 'Code').sort((x, y) => y.last - x.last)[0];
                     return last ? [[last.first, 'Binary', `test: ${room[1]} grew to ${room[2]} bytes; ${last.label} holds its last instruction, never executed`]] : `${error} (no never-executed label in it: settle by hand)`;
                 }

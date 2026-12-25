@@ -15,6 +15,7 @@ export * from './paths';
 export * from './rewrites';
 export * from './strings';
 export * from './structs';
+export * from './records';
 export * from './transforms'; 
 export * from './opcode';
 export * from './assets';

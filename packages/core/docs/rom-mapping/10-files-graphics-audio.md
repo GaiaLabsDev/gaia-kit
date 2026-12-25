@@ -25,7 +25,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `upper` | HiROM: `true` places the file only in upper halves of banks (`$8000`-`$FFFF`), `false` only in lower halves. Unset: either |
 | `crossPage` | May cross a 32 KB page **at its original place**. Only with `pinnedLayout`, and only while its size is unchanged. Without `pinnedLayout` it is packed like any other file (see below) |
 | `split` | HiROM: the data uses one half of a bank and goes on in the same half of the next (`$C4:FFFF` → `$C5:8000`). The extracted file is joined |
-| `chain` | Files with the same chain name are placed back to back in files.json order, as a loader that walks records one after another reads them, see below |
+| `chain` | Files with the same chain name are placed back to back in the order of their original place, as a loader that walks records one after another reads them, see below |
 
 ## fileTypes.json
 
@@ -64,7 +64,7 @@ Palette files keep their ROM size. Older cores padded them to 512 bytes.
 
 | `pinnedLayout` | Effect |
 |---|---|
-| Absent | The packer fills 32 KB pages as it likes, assembly first, then by size |
+| Absent | The packer fills 32 KB pages as it likes, assembly first, then by size. In a region with a `crossPage` file or a `split` file larger than a page, a layout that would grow the ROM past its original size is packed again so that each page is filled as fully as its files allow ("Packed by subset sum" in the log); the layout with fewer pages is kept |
 | `true` | Everything that keeps its size keeps its place. What changed is packed into the free space |
 
 Use `true` while the pointer tables of a region are not mapped yet. The [byte-exact test](04-workflow-and-gates.md#byte-exact-test) sets it in memory, whatever `config.json` says. Without it nothing keeps its original location. A `split` file may fill the room left at the end of a page and run on into the same half of the next bank. A `crossPage` file or block is packed like any other: one that fits in a page goes into a page, and one larger than a page (HiROM) is placed whole inside one bank, at the first free place there, since a DMA source or a bank-relative read does not leave its bank. A block may group parts from different places in the ROM: with `pinnedLayout` it is placed as one piece per run of adjacent parts, each at its original place (the pieces after the first are named `<block>@<location>` in the layout). A run is found again by the label of its first part, so a block whose first-part label was renamed in the assembly but not in `blocks.json` stays whole and moves. Without `pinnedLayout` the block is one file, as it is written. A chain is placed first: with `pinnedLayout` at its original location, otherwise from the start of the page it was in (upward, then downward) in the half of a bank it keeps to. With `pinnedLayout`, no file larger than what fits in a page can move. "Unable to match N files" means that no page has room for the listed files.
@@ -89,7 +89,9 @@ Some loaders find a record by walking the ones before it: the Quintet sound effe
 "sfx01": { "start": 589871, "end": 589909, "type": "Sound", "chain": "sfx", "upper": false }
 ```
 
-The rebuild places the files back to back in files.json order. A file of a project that files.json does not list joins the chain whose entries share its folder (`<group>/<scene>`, such as `sfx/`), after the listed ones and by name, so `sfx/sfx34.sfx` becomes the next record the loader reaches. In HiROM the chain keeps to the half of a bank set by `upper` (unset: the half it was in) and goes on in the same half of the next bank; a record across that end is written `split`. In LoROM it runs straight on. The loader takes the chain's start from the label of its first file: make its immediates labels in labels.json (`LDX #$&sfx00` / `LDA #$^sfx00`). Set `chain` and `upper` with the `file` operation of `blocks` (`{ "op": "file", "name": "sfx00", "chain": "sfx", "upper": false }`, one per record); it refuses a chain whose files do not lie back to back.
+The rebuild places the files back to back in the order of their original place, so files.json may group them by scene or anything else. A file of a project that files.json does not list joins the chain whose entries share its folder (`<group>/<scene>`, such as `sfx/`), after the listed ones and by name, so `sfx/sfx34.sfx` becomes the next record the loader reaches. In HiROM the chain keeps to the half of a bank set by `upper` (unset: the half it was in) and goes on in the same half of the next bank; a record across that end is written `split`. In LoROM it runs straight on. The loader takes the chain's start from the label of its first file: make its immediates labels in labels.json (`LDX #$&sfx00` / `LDA #$^sfx00`). Set `chain` and `upper` with the `file` operation of `blocks` (`{ "op": "file", "name": "sfx00", "chain": "sfx", "upper": false }`, one per record); it refuses a chain whose files, in the order of their start, do not lie back to back.
+
+A chain also keeps data together that is reached from one origin, even when no loader walks it: RS1's 356 map streams fill $16:8000-$17:FFFF and are found by 16-bit offsets from $16:8000. As a chain they stay in two banks in a free layout, and the blocks of offsets name their [origin](08-references-and-banks.md#tables-of-offsets).
 
 ## Tables of offsets and sizes
 

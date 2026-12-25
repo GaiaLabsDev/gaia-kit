@@ -29,8 +29,12 @@ import { listAsmFiles } from './notes-common.ts';
 
 export type LabelKind = 'code' | 'table' | 'data';
 
-/** How a reference reaches its target: `short` = 2-byte offset (`&`, `$&`, JSR/JMP/absolute), `long` = 3-byte (`@`, `$@`, JSL/JML), `bank` = bank byte (`^`), `rel` = relative branch. */
-export type RefForm = 'short' | 'long' | 'bank' | 'rel';
+/**
+ * How a reference reaches its target: `short` = 2-byte offset (`&`, `$&`, JSR/JMP/absolute), `long` = 3-byte (`@`, `$@`, JSL/JML),
+ * `bank` = bank byte or word (`^`, `*`), `rel` = relative branch, `module` = a struct member of a module type (`!`), which
+ * its type writes.
+ */
+export type RefForm = 'short' | 'long' | 'bank' | 'rel' | 'module';
 
 export interface AsmUnit {
     label: string;
@@ -97,7 +101,7 @@ const SUB = /^\s{2}(\w+):\s*(?:;.*)?$/;
 const INSTRUCTION = /^\s+([A-Z]{3})(?:\s|$)/;
 const TAG_ONLY = /;\s*\{\d+\}\s*$/;
 const TAG_AT = /;\s*\{\d+\}\s*(.*)$/;
-const IDENT_TOKEN = /(?<![A-Za-z0-9_.])([&@^]?)([A-Za-z_][A-Za-z0-9_]*)(?:\.([A-Za-z_][A-Za-z0-9_]*))?/g;
+const IDENT_TOKEN = /(?<![A-Za-z0-9_.])([&@^*!]?)([A-Za-z_][A-Za-z0-9_]*)(?:\.([A-Za-z_][A-Za-z0-9_]*))?/g;
 const BRANCHES = new Set(['BRA', 'BRL', 'BCC', 'BCS', 'BEQ', 'BNE', 'BMI', 'BPL', 'BVC', 'BVS', 'PER']);
 const LONG_JUMPS = new Set(['JSL', 'JML']);
 
@@ -187,8 +191,15 @@ function stripTail(line: string): string {
     return i < 0 ? line : line.slice(0, i);
 }
 
+/** Whether `at` lies inside a `` `...` `` string of the line */
+function inString(code: string, at: number): boolean {
+    let open = false;
+    for (let i = 0; i < at; i++) if (code[i] === '`') open = !open;
+    return open;
+}
+
 /** All label references of one unit body line that name a label of `labels`. */
-function refsOfLine(line: string, labels: ReadonlyMap<string, LabelInfo>, strip: boolean, emit: (label: string, form: RefForm, qualifier: string | null) => void): void {
+function refsOfLine(line: string, labels: ReadonlyMap<string, LabelInfo>, strip: boolean, stringUnit: boolean, emit: (label: string, form: RefForm, qualifier: string | null) => void): void {
     const code = strip ? stripTail(line) : line;
     const mnem = mnemonicOf(code);
     IDENT_TOKEN.lastIndex = 0;
@@ -201,10 +212,14 @@ function refsOfLine(line: string, labels: ReadonlyMap<string, LabelInfo>, strip:
         // the command of `COP [SpawnListAppend] ( ... )` is a name of copdef.json, not a reference, also where a routine
         // has the same name
         if (mnem === 'COP' && !sigil && qualifier === null && /^\s*COP\s+\[\s*$/.test(code.slice(0, m.index))) continue;
+        // the first word of a `[...]` command in a string names the command (`[TypingSoundStop]`), also where a routine
+        // has the same name: its bytes are the command's id
+        if (!sigil && qualifier === null && code[m.index - 1] === '[' && (stringUnit || inString(code, m.index))) continue;
         if (!labels.has(label)) continue;
         let form: RefForm;
         if (sigil === '@') form = 'long';
-        else if (sigil === '^') form = 'bank';
+        else if (sigil === '^' || sigil === '*') form = 'bank';
+        else if (sigil === '!') form = 'module';
         else if (sigil === '&') form = 'short';
         else if (mnem && LONG_JUMPS.has(mnem)) form = 'long';
         else if (mnem && BRANCHES.has(mnem)) form = 'rel';
@@ -247,9 +262,10 @@ export function loadAsmTree(dir: string): AsmTree {
     for (const file of files.values()) {
         for (const unit of file.units) {
             // the label line itself matters for data parts: strings carry `[JMP:&block.label]` commands
+            const stringUnit = unit.body[0].slice(unit.label.length).trimStart().startsWith('`');
             for (let i = 0; i < unit.body.length; i++) {
                 const line = i === 0 ? unit.body[0].slice(unit.label.length) : unit.body[i];
-                refsOfLine(line, labels, i > 0, (label, form, qualifier) => {
+                refsOfLine(line, labels, i > 0, stringUnit, (label, form, qualifier) => {
                     refs.push({ fileName: file.name, fromLabel: unit.label, to: label, toFile: labels.get(label)!.file, form, qualifier });
                 });
             }

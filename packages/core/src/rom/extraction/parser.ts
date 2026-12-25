@@ -409,6 +409,7 @@ export class TypeParser {
 
     let first = true;
     this._blockReader.resetDirect();
+    this._blockReader.resetRecords();
     while (this._romDataReader.position < this._blockReader._partEnd) {
       // Check the chunk table for a new type block, but not on the first iteration
       if (first) {

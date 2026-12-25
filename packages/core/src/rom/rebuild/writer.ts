@@ -20,6 +20,7 @@ import { CpuMode, MemoryMapMode } from '../../types/addressing';
 import { dataRanges } from '../halves';
 import { CrossBankCheck } from './cross-bank';
 import { BuildErrors } from './errors';
+import type { MovedBlock } from './layout';
 //import { ConditionBlock } from './assembler';
 /**
  * The byte sum of the image the SNES sees: the largest power of two that fits, then the rest (itself mirrored up to a
@@ -63,6 +64,8 @@ export class RomWriter {
   private romSize? : number;
   public readonly root: DbRoot;
   public readonly crossBank: CrossBankCheck;
+  /** config.moveTest: the blocks the layout moved away from their original place */
+  public moved: MovedBlock[] = [];
 
   constructor(root: DbRoot) {
     this.root = root;
@@ -70,16 +73,16 @@ export class RomWriter {
   }
 
   public async repack(files: ChunkFile[], modules?: string[])
-  : Promise<{ masterLookup: Record<string, AsmBlock>, files: ChunkFile[], header: any, romData: Uint8Array }> {
+  : Promise<{ masterLookup: Record<string, AsmBlock>, files: ChunkFile[], header: any, romData: Uint8Array, moved: MovedBlock[] }> {
     // A pinnedOnly file type (filler) only holds space at its original location: without pinnedLayout it is left out.
-    if (!this.root.config.pinnedLayout) files = files.filter(file => !file.type.pinnedOnly);
+    if (!this.root.config.pinnedLayout && !this.root.config.moveTest) files = files.filter(file => !file.type.pinnedOnly);
     const processor = new RebuildProcessor(this);
     const masterLookup = await processor.repack(files, modules);
 
     const header = this.writeHeaders(masterLookup);
 
     //await this.generatePatch();
-    return { masterLookup, files, header, romData: this.outBuffer! };
+    return { masterLookup, files, header, romData: this.outBuffer!, moved: this.moved };
   }
 
   public allocate(pages: number): void {
@@ -364,8 +367,14 @@ export class RomWriter {
           throw new Error('Assembly was not based properly');
         }
         
-        // Parse assembly parts
-        RomWriter.parseAssembly(this.root, file.parts, fileLookup, file.includeLookup!, this.outBuffer!, file.base, this.crossBank, fileSizes, errors);
+        // Parse assembly parts. With an origin the pointers count from where it is placed now: target - origin
+        let base = file.base;
+        if (file.origin !== undefined) {
+          const origin = fileLookup[file.origin.toUpperCase()];
+          if (origin === undefined) throw new Error(`Block ${file.name}: its origin '${file.origin}' is not in the build`);
+          base = file.parts[0].location - origin;
+        }
+        RomWriter.parseAssembly(this.root, file.parts, fileLookup, file.includeLookup!, this.outBuffer!, base, this.crossBank, fileSizes, errors);
       }
     }
 
@@ -572,6 +581,9 @@ export class RomWriter {
             if(addrOffset !== undefined) {
               loc += addrOffset;
               loc -= rootLoc;
+              // an offset from an origin (blocks.json `base` or `origin`) that a moved target no longer fits
+              if (type === AddressType.Offset && (loc < 0 || loc > 0xFFFF))
+                throw new Error(`Offset out of range in ${block.label ?? block.file?.name}: '${label}' is ${loc} bytes from the origin of the block, which does not fit in 2 bytes`);
             } else if(!isRelative && type !== AddressType.Location) {
               const address = Address.fromLocation(loc, root.config.memoryMode, root.config.cpuMode, root.config.bankMirror);
               loc = address.toInt();

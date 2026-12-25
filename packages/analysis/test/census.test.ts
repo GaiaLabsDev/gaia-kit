@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { copOperandSize, copPartSize, opcodeTable, readCdl } from '../src/census/census.ts';
+import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
+import { mkdtempSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import type { CopLists } from '../src/census/census.ts';
 import { followCode, usesBrk } from '../src/census/follow.ts';
 import { DatabaseEdits } from '../src/blocks/database-edit.ts';
@@ -23,6 +25,45 @@ describe('census', () => {
         assert.equal(t[0x02], 'c');    // COP
         assert.equal(t[0x80], 1);      // BRA
         assert.equal(t[0x82], 2);      // BRL
+    });
+
+    test('a branch target typed Code ends with its part, not at the end of the page (blazer-R1)', () => {
+        // blazer jp: a Code label at 1FB26, then FF padding in its own Binary part from 1FF4E to the end of the bank
+        const parts = [{ start: 0x1FAFE, end: 0x1FBAC }, { start: 0x1FBAC, end: 0x1FF4E }, { start: 0x1FF4E, end: 0x20000 }];
+        assert.equal(branchTargetEnd(0x1FB26, 0x20000, parts, []), 0x1FBAC);
+        assert.equal(branchTargetEnd(0x1FB26, 0x20000, parts, [[0x1FB30, 0x1FB40]]), 0x1FB30);
+        assert.equal(branchTargetEnd(0x1FB26, 0x20000, [], []), 0x20000);
+    });
+
+    test('a Code type at a branch target stays unless a part typed Code now starts there (blazer-R2)', () => {
+        assert.deepEqual(codeTypesToRemove([71923, 18054], new Set([18054])), { remove: [18054], keep: [71923] });
+    });
+
+    test('a cut keeps the label the extract has at its offset', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'census-names-'));
+        const names = join(dir, 'names'); mkdirSync(names);
+        writeFileSync(join(names, 'bank00.json'), JSON.stringify({ '33714': 'CopHandlerTable', '40000': 'NotInExtract' }));
+        const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+        const name = labelsAtOffsets(new Set(['CopHandlerTable', 'code_0E8225', 'loc_0E8300', 'binary_0E8400', 'code_0E8400']), names, hex);
+        assert.equal(name('binary', 33714), 'CopHandlerTable');   // a named label
+        assert.equal(name('binary', 0x0E8225), 'code_0E8225');    // a code label inside a Binary part
+        assert.equal(name('code', 0x0E8300), 'loc_0E8300');       // a generated label of another kind
+        assert.equal(name('code', 0x0E8400), 'code_0E8400');      // the one of the cut's kind first
+        assert.equal(name('code', 40000), 'code_009C40');         // a name the extract does not have does not count
+        assert.equal(name('code', 0x0E8500), 'code_0E8500');
+    });
+
+    test('an instruction that needs bytes of the next part is found', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'census-overrun-'));
+        const file = join(dir, 'chunk_000000.asm');
+        writeFileSync(file, [
+            'code_000000 {', '    ORA $34, S            ; {0}', '    JSR $01A9             ; {2}', '}', '',
+            'code_000003 {', '    LDA #$0001            ; {3}', '    COP [Cop60] ( #58, #$01A4, #34 ) ; {6}', '}', '',
+            'binary_000009 #A401', '',
+        ].join('\n'));
+        const rom = new Uint8Array([0x03, 0x34, 0x20, 0xA9, 0x01, 0x00, 0x02, 0x60, 0x58, 0xA4, 0x01]);
+        const found = findOverruns([file], rom, opcodeTable(core.snes.addressingModes as any));
+        assert.deepEqual(found.map(o => [o.label, o.op, o.at, o.size, o.room]), [['code_000000', 'JSR', 2, 3, 1], ['code_000003', 'COP', 6, 6, 3]]);
     });
 
     test('COP operand types have their sizes', () => {
@@ -77,6 +118,18 @@ describe('blocks: types, overrides and copdef', () => {
             const writes = edits.writes();
             assert.equal(writes.get(join(p.project.dbDir, 'types.json')), '{\r\n    "50": "Code",\r\n    "300": "Binary"\r\n}\r\n');
             assert.equal(writes.get(join(p.project.dbDir, 'overrides.json')), '{\n  "10": {\n    "M": 0,\n    "X": 0\n  }\n}\n');   // no file yet: the module's entries stay where they are
+        } finally { p.cleanup(); }
+    });
+
+    test('recordX and recordY take the name of a record (rs1-R5)', () => {
+        const p = makeProject();
+        try {
+            const edits = new DatabaseEdits(p.project, db());
+            const errors: string[] = [];
+            edits.apply({ op: 'overrides', set: { 78955: { recordX: 'formationCell' } } }, '#1', errors);
+            assert.deepEqual(errors, []);
+            edits.apply({ op: 'overrides', set: { 78956: { recordY: 4 } } }, '#2', errors);
+            assert.match(errors.join('\n'), /recordX and recordY: the name of a record/);
         } finally { p.cleanup(); }
     });
 

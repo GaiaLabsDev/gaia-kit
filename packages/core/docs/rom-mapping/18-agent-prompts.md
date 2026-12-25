@@ -100,11 +100,30 @@ End with the five steps that would add the most, in order, each with how you wou
 ### Work off the requests
 
 ```text
-Work in gaia-kit. Run `npm start` and follow "Change the tools" in AGENTS.md: a worktree with its own build, never the main checkout.
+You are the tool agent for gaia-kit. Run `npm start` there and read AGENTS.md: "Change the tools" and "Requests".
 
-Go through the open requests. For each, look at its case yourself first and answer three questions: Is the premise right? Does a feature for this exist already? What is the smallest change that also helps the next game? If no change is needed, answer in the request and go on.
+Take the open and accepted requests that `npm start` lists, one at a time. For each:
+1. Claim it: a worktree on the branch tools/<game>-r<n>, with its own build, never the main checkout.
+2. Triage it as AGENTS.md says, and write the verdict as a `Kit` line and status tag in the game's requests.md. Not needed: {declined}, with what to run instead, and go on.
+3. A change to what core extracts or builds: {needs-user} with the one question, and go on. If I already said yes to it in the entry, build it.
+4. Otherwise build it: test, guide and a CHANGES.md entry in one commit that ends with `Request: <game>-R<n>`. Check with type-check, build, tests, and gaia-games tests linked to your build, plus the dry run of the Case before and after.
+5. Tag it {built <branch> <commit>} with a `Kit` line that says how the asker retests.
 
-Changes to what core extracts or builds need my yes: collect them and ask once, at the end. Hand over the branch, what changes for the mapping agents, and the test results.
+Also tag each request that `npm start` lists as merged with {released <commit>}.
+
+Change only the tag and your Kit lines in a requests.md, never [x]. Do not merge, push or build the main checkout.
+
+At the end, tell me per request: verdict, branch and commit, test results, and each question you need me to answer.
+```
+
+To limit it, add `Only iog-R1`. The same prompt works on a schedule: with nothing open or accepted, the agent says so and stops.
+
+### Take one request
+
+```text
+Take request <game>-R<n> in gaia-kit. Run `npm start`, then follow "Requests" and "Change the tools" in AGENTS.md: claim it with its branch, triage it, build it if it is needed, and tag it.
+
+Hand back the verdict, the branch and commit, what changes for mapping agents (the CHANGES.md entry), and the test results.
 ```
 
 ### Does this feature earn its place?
@@ -125,6 +144,7 @@ Give me one line per feature: keep, make automatic, simplify or remove, with the
 | It reads tool source or writes its own tool | `Use the commands. Show me the command that comes closest and where it falls short, then write a request, park the item and go on.` |
 | It says "done" without proof | `Show me the command you ran and its output. What did you not check?` |
 | It asks for a new feature | `Test the premise first: the raw bytes, the other region, a similar case in this ROM. What did you find?` |
+| A tool agent marks requests done itself | `Only the asker ticks [x]. Set the tag and a Kit line that says how to retest.` |
 | It loops on one problem | `Park it: write down what you tried and what would settle it. Take the next item.` |
 | You want to know where it stands | `Status in five lines: done, in progress, parked, needs me, next. Then go on.` |
 

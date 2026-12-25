@@ -4,25 +4,68 @@ Runtime evidence settles what static reading cannot: whether the ROM boots, what
 
 ## The Mesen MCP server
 
-Use the **GaiaMesen** build: `C:/Work/GaiaMesen/McpHost/bin/Release/net10.0/MesenMcpHost.dll` (0.7.0, needs the .NET 10 runtime). The older `mesen2-mcp` builds target .NET 8, and one of their folders (`net8.0/win-x64`) holds a stale version. Tool reference: `GaiaMesen/MCP_README.md`.
+Use **GaiaMesen** 0.7.0 or later. It needs the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0): `dotnet --list-runtimes` shows a `Microsoft.NETCore.App 10.x` line. Tool reference: `MCP_README.md` of GaiaMesen.
 
-None of the baserom repositories has an `.mcp.json` yet (2026-12-21). Create one in the repository root, so that every agent gets the server and its results stay with the project:
+**Old setups to replace.** A path with `mesen2-mcp` or `net8.0` in it, or a server whose results go into a `gaia-*-baserom` folder, is an old setup. The `mesen2-mcp` builds target .NET 8, and one of their folders (`net8.0/win-x64`) holds a stale version. GaiaMesen builds to `net10.0`; there is no `net8.0` GaiaMesen build.
+
+### Get the server
+
+Either one works. The DLL path is the first argument of the configuration below.
+
+| From | Steps | DLL path |
+|---|---|---|
+| A release | Download `GaiaMesen-MCP-<version>-win-x64.zip` from the [GaiaMesen releases](https://github.com/Azarem/GaiaMesen/releases/latest). Unblock it (right click, Properties, Unblock), extract it to `C:/Tools/GaiaMesen-MCP-<version>`, never to Downloads or a temp folder. The zip holds one `gaiamesen-mcp` folder. To update, extract the next version to its own folder and change the path | `C:/Tools/GaiaMesen-MCP-<version>/gaiamesen-mcp/MesenMcpHost.dll` |
+| The local build | The checkout `C:/Work/GaiaMesen`, built by User (`MCP_README.md`, "Building from source"). Use it to get a fix before its release | `C:/Work/GaiaMesen/McpHost/bin/Release/net10.0/MesenMcpHost.dll` |
+
+Do not build, pull or switch the branch of `C:/Work/GaiaMesen` yourself: other agents run its DLLs, and a build fails while a server holds them. A change to GaiaMesen is a [request](#report-a-problem-or-ask-for-a-tool).
+
+### Configure it, one server per game
+
+Mapping agents work in `C:/Work/gaia-games`: start the client there, so that the MCP server runs with that working directory. Do not start it in a `gaia-*-baserom` folder.
+
+Each game gets its own server entry, with two folders of that game in `local/<game>/` of gaia-games (ignored by git):
+
+- `--mcp-lib-dir=`: the game's Lua kit modules (`*.lua`) and recipes (`recipes/*.lua`). They are searched after the kit that ships with the server (`mesen_kit`, `iog_kit`), so both work together.
+- `--mcp-results-dir=`: where result files, screenshots, traces and every relative output path go. Without it they stay in the server's temporary instance folder under `%TEMP%/GaiaMesen-mcp/`, which is pruned after 3 days.
+
+| Game | `--mcp-lib-dir=` | `--mcp-results-dir=` |
+|---|---|---|
+| iog | `C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/kit/lib` | `C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/raw` |
+| any other | `C:/Work/gaia-games/local/<game>/mesen/lib` | `C:/Work/gaia-games/local/<game>/mesen/raw` |
+
+Create the folders if they are missing. The configuration for iog, with the local build (in a release setup only the DLL path differs):
 
 ```json
-{
-  "mcpServers": {
-    "mesen": {
-      "command": "dotnet",
-      "args": [
-        "C:/Work/GaiaMesen/McpHost/bin/Release/net10.0/MesenMcpHost.dll",
-        "--mcp-results-dir=C:/Work/my-game-baserom/artifacts/mesen"
-      ]
-    }
-  }
+"GaiaMesen MCP (IOG)": {
+  "command": "dotnet",
+  "args": [
+    "C:/Work/GaiaMesen/McpHost/bin/Release/net10.0/MesenMcpHost.dll",
+    "--mcp-lib-dir=C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/kit/lib",
+    "--mcp-results-dir=C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/raw"
+  ]
 }
 ```
 
-The paths are for this machine. Ask User whether the file should be committed. Restart the client after a change. Each server process has its own instance folder, so several agents can run one at the same time; give each its own results folder.
+It goes under `mcpServers` of the client's configuration. Use forward slashes and absolute paths. In Claude Code, add it from `C:/Work/gaia-games` with `claude mcp add-json --scope local "GaiaMesen MCP (IOG)" '<the object above>'`, so that it is not committed. Restart the client, or reload its MCP servers, after every change.
+
+`"env": { "MESEN_MCP_DEBUG": "1" }` is optional. It writes the server's debug log to stderr, which the client shows in its MCP log. Leave it out until you need to see why the server fails or hangs.
+
+Several agents can run servers at the same time: each server has its own instance folder (settings, saves, save states, code/data log, slot states). Agents that share a results folder overwrite each other's files of the same name, so give each run file a name of its own.
+
+### Check it
+
+Call `get_capabilities` before the first use in a session, and after every change of the configuration:
+
+| Field | Expect |
+|---|---|
+| `serverVersion` | 0.7.0 or later. Older, or no such field: an old setup, see above |
+| `baseDirectory` | The folder of the DLL you configured |
+| `resultsDir` | The results folder of your game, `resultsDirCloudSynced` false |
+| `libDirs` | The lib folder of your game, after the server's own `lua/lib` |
+
+Then `self_test`, and `list_recipes` to see the recipes of your game's kit. A server that does not start: run the `dotnet` command of the configuration by hand in PowerShell, and read the troubleshooting table of `MCP_README.md`.
+
+### Use it
 
 | Need | Tools |
 |---|---|
@@ -34,9 +77,25 @@ The paths are for this machine. Ask User whether the file should be committed. R
 | Input | `play_input`, `record_input`, `play_input_file` |
 | Look | `take_screenshot`, `get_ppu_state`, `get_dma_state` |
 | Compare two builds | `load_rom` with `slot`, then `compare_runs` |
-| Check the setup | `get_capabilities`, `self_test` |
+| Check the setup | `get_capabilities`, `self_test`, `get_server_status` (a call that timed out or is busy) |
 
 In Brain Lord `emu.setInput` inside a `run_script` did not reach the game, while `play_input` did. RS1 uses `emu.setInput` inside an `inputPolled` event callback in test-runner mode (`play-probe.mjs`). If input seems dead, try the other way before you doubt the game.
+
+### Report a problem or ask for a tool
+
+A GaiaMesen tool that fails, gives a wrong result, hangs, or lacks something you need is a request, like a request for the mapping tools, in `local/<game>/plans/requests.md` of gaia-games (format: `AGENTS.md` there, "A request"). Use the topic `mesen`, so that it goes to GaiaMesen and not to gaia-kit:
+
+```markdown
+- [ ] R4 {open} `mesen`: run_until with a write condition never stops
+  Server: 0.7.0, local build (`serverVersion` and `baseDirectory` of get_capabilities). Case: load_rom iog us, run_until {...} with timeoutMs 5000.
+  Expected: stops at the first write to the watched address. Happened: timeout after 20 s, get_server_status busy.
+  Tested: the same write as a set_breakpoints log hit (works). Blocks: plan item 9.
+```
+
+- Test your premise first: the tool reference in `MCP_README.md`, `get_capabilities`, and the same thing done another way (a breakpoint instead of `run_until`, `play_input` instead of `emu.setInput`).
+- Give the server version and whether it is a release or the local build, the exact call with its arguments, what you expected and what happened. Attach a short Lua script or input file from your lib or results folder by its path, never a ROM.
+- An enhancement is the same entry: what you need it for, and the smallest addition that would do.
+- Park what depends on it and go on. Do not work around a server bug with a script of your own that patches the results.
 
 ### Without MCP
 

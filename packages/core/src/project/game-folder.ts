@@ -78,7 +78,7 @@ export interface GameLoadOptions {
 /** File name → module property. A region takes the shared ones from the region it extends, entry by entry. */
 const SHARED_FILES = {
     config: 'config', structs: 'structs', stringTypes: 'strings', fileTypes: 'fileTypes',
-    groups: 'groups', mnemonics: 'mnemonics', copdef: 'copdef',
+    groups: 'groups', mnemonics: 'mnemonics', copdef: 'copdef', records: 'records',
 } as const;
 /** Tied to the addresses or labels of one ROM: never taken from another region */
 const OWN_FILES = {

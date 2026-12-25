@@ -25,13 +25,15 @@
  *             first part, so this also catches a part moved into a block of another bank.
  */
 
-import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DbGameRomModule } from '@gaialabs/core';
 import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
+import { findOverruns, opcodeTable } from '../lib/overruns.ts';
+import { listAsmFiles } from '../lib/notes-common.ts';
 import type { MemoryMode, Project } from '../project.ts';
 
 /**
@@ -60,7 +62,7 @@ export function addressing(memoryMode: MemoryMode) {
 export type BlocksFile = Record<string, Record<string, any>>;
 
 /** Block properties; the other keys of a one-part block (`{ "start", "end", "type", "scene" }`) belong to its part. */
-export const BLOCK_KEYS = new Set(['scene', 'movable', 'order', 'base', 'postProcess', 'group']);
+export const BLOCK_KEYS = new Set(['scene', 'movable', 'order', 'base', 'origin', 'postProcess', 'group']);
 
 /**
  * gaia-core also reads a block of one part written without `parts` (`"name": { "start": 1, "end": 2, "type": "Code" }`,
@@ -199,7 +201,15 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     } catch (error) {
         exactFailure = error instanceof Error ? error.message : String(error);
     }
-    return { tree, assets, rom, failure, exact, exactFailure };
+    // a block that grew: name the instructions that need more bytes than their part has
+    const grew = (msg: string | null) => {
+        const room = msg && /No bank has room for (\w+) \(\d+ bytes\)/.exec(msg);
+        if (!room) return msg;
+        const files = listAsmFiles(extracted).filter(p => p.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`));
+        const over = findOverruns(files, new Uint8Array(readFileSync(romPath)), opcodeTable(project.core.snes.addressingModes as any));
+        return over.length ? `${msg} (it grows at ${over.map(o => `${o.op} at ${o.at.toString(16).toUpperCase().padStart(6, '0')} in ${o.label}: ${o.size} bytes, ${o.room} before the next line`).join('; ')})` : msg;
+    };
+    return { tree, assets, rom, failure: grew(failure), exact, exactFailure: grew(exactFailure) };
 }
 
 /**
@@ -244,6 +254,26 @@ function closureGaps(tree: AsmTree): Set<string> {
     return gaps;
 }
 
+/**
+ * The references without an ?INCLUDE that a change adds, as file pairs: a reference from the same label to the same label
+ * that had no ?INCLUDE before is not new, also when a cut puts it in another file (iog-R2).
+ */
+/**
+ * The 2-byte references (`short`) whose label also gives its bank to the same routine or table (`#$&label` with
+ * `#$^label`): a long pointer built from one label, which moves with its bank (brainlord-R3, as audit R-2).
+ */
+export function bankPaired<R extends { form: string; fromLabel: string; to: string }>(refs: R[]): Set<R> {
+    const bank = new Set(refs.filter(r => r.form === 'bank').map(r => `${r.fromLabel}\u0000${r.to}`));
+    return new Set(refs.filter(r => r.form === 'short' && bank.has(`${r.fromLabel}\u0000${r.to}`)));
+}
+
+export function newClosureGaps(before: AsmTree, after: AsmTree): Set<string> {
+    const key = (r: AsmTree['refs'][number]) => `${r.fromLabel}\u0000${r.to}`;
+    const open = (tree: AsmTree) => tree.refs.filter(r => r.fileName !== r.toFile && !tree.files.get(r.fileName)!.includes.includes(r.toFile));
+    const old = new Set(open(before).map(key));
+    return new Set(open(after).filter(r => !old.has(key(r))).map(r => `${r.fileName} -> ${r.toFile}`));
+}
+
 /** The top-level labels after the start label of a retyped part, up to the next part start, in each file of the tree. */
 export function unitsInsideRetyped(tree: AsmTree, partStart: ReadonlyMap<string, number>, retyped: ReadonlySet<string>): string[] {
     const out: string[] = [];
@@ -255,6 +285,27 @@ export function unitsInsideRetyped(tree: AsmTree, partStart: ReadonlyMap<string,
         }
     }
     return out;
+}
+
+/**
+ * How the new text of a Binary split is written back in the old form before the comparison: each new label as
+ * `<label that existed before>+<distance>` (`splitBack`), and each cut offset as that form too (`rawAt`, for raw
+ * addresses of the old text). A cut at a label the old text already had (`hadLabel`) keeps its name on both sides,
+ * so it is left out, and a chain of cuts stops at it.
+ */
+export function splitBackRules(binarySplits: ReadonlyMap<string, string>, partStart: ReadonlyMap<string, number>, hadLabel: (label: string) => boolean) {
+    const splitBack: [RegExp, string, number][] = [];
+    // a raw long address of the old text (`$@1CAE20`, no label there before) that a split now labels
+    const rawAt = new Map<number, string>();
+    for (const [name, source] of binarySplits) {
+        if (hadLabel(name)) continue;
+        let src = source, delta = (partStart.get(name) ?? 0) - (partStart.get(source) ?? 0);
+        // a part cut from a part that was itself cut in this run: follow the chain to a label that existed before
+        while (binarySplits.has(src) && !hadLabel(src)) { const up = binarySplits.get(src)!; delta += (partStart.get(src) ?? 0) - (partStart.get(up) ?? 0); src = up; }
+        splitBack.push([new RegExp(`\\b${name}(?:\\+([0-9A-F]+))?\\b`, 'g'), src, delta]);
+        rawAt.set(partStart.get(name) ?? -1, `${src}+${delta.toString(16).toUpperCase()}`);
+    }
+    return { splitBack, rawAt };
 }
 
 /**
@@ -387,16 +438,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         // `name+M`): write such references back in the old form before comparing.
         const partStart = new Map<string, number>();
         for (const s of [before, after]) for (const g of Object.values(s.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (!partStart.has(n) || s === before) partStart.set(n, q.start);
-        const splitBack: [RegExp, string, number][] = [];
-        // a raw long address of the old text (`$@1CAE20`, no label there before) that a split now labels
-        const rawAt = new Map<number, string>();
-        for (const [name, source] of binarySplits) {
-            let src = source, delta = (partStart.get(name) ?? 0) - (partStart.get(source) ?? 0);
-            // a part cut from a part that was itself cut in this run: follow the chain to a label that existed before
-            while (binarySplits.has(src)) { const up = binarySplits.get(src)!; delta += (partStart.get(src) ?? 0) - (partStart.get(up) ?? 0); src = up; }
-            splitBack.push([new RegExp(`\\b${name}(?:\\+([0-9A-F]+))?\\b`, 'g'), src, delta]);
-            rawAt.set(partStart.get(name) ?? -1, `${src}+${delta.toString(16).toUpperCase()}`);
-        }
+        const { splitBack, rawAt } = splitBackRules(binarySplits, partStart, l => b.tree.labels.has(l));
         const unsplit = (s: string) => splitBack.reduce((acc, [re, src, delta]) => acc.replace(re, (_m, off) => `${src}+${(delta + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), s);
         if (splitBack.length) for (const [label, text] of ta) ta.set(label, unsplit(text));
         const { fileOffset, longAddress, nearAddress } = addressing(project.memoryMode);
@@ -519,9 +561,9 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (dangling.size) report.errors.push(`${dangling.size} ?INCLUDE target(s) do not exist: ${sample([...dangling])}`);
         const badQualifier = a.tree.refs.filter(r => r.qualifier !== null && r.qualifier !== r.toFile).map(r => `${r.fileName}: ${r.qualifier}.${r.to}`);
         if (badQualifier.length) report.errors.push(`${badQualifier.length} qualified reference(s) name the wrong block: ${sample(badQualifier)}`);
-        const gapsBefore = closureGaps(b.tree), gapsAfter = closureGaps(a.tree);
-        if (gapsAfter.size > gapsBefore.size) report.errors.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (${gapsBefore.size} before): ${sample([...gapsAfter])}`);
-        else if (gapsAfter.size > 0) report.warnings.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (already so before): ${sample([...gapsAfter])}`);
+        const gapsBefore = closureGaps(b.tree), gapsAfter = closureGaps(a.tree), gapsNew = newClosureGaps(b.tree, a.tree);
+        if (gapsNew.size) report.errors.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (${gapsBefore.size} before), new: ${sample([...gapsNew])}`);
+        else if (gapsAfter.size > 0) report.warnings.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (${gapsBefore.size} before, none from a new reference): ${sample([...gapsAfter])}`);
         const incBefore = new Set([...b.tree.files.values()].flatMap(f => f.includes.map(i => `${f.name}>${i}`)));
         const incAfter = new Set([...a.tree.files.values()].flatMap(f => f.includes.map(i => `${f.name}>${i}`)));
         const crossBefore = b.tree.refs.filter(r => r.fileName !== r.toFile).length, crossAfter = a.tree.refs.filter(r => r.fileName !== r.toFile).length;
@@ -533,8 +575,13 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         const broken = new Map<string, string>();
         const pinLost = new Map<string, string>();
         let checked = 0;
+        // a 2-byte reference whose label also gives its bank to the same routine (`#$&label` with `#$^label`, a long
+        // pointer built from one label) moves with its bank: no pin needed, as in audit R-2 (brainlord-R3)
+        const withBank = bankPaired(b.tree.refs);
+        let paired = 0;
         for (const r of b.tree.refs) {
             if (r.form !== 'short' && r.form !== 'rel') continue;
+            if (withBank.has(r)) { paired++; continue; }
             const sf = a.tree.labels.get(r.fromLabel)?.file, tf = a.tree.labels.get(r.to)?.file;
             if (sf === undefined || tf === undefined) continue;
             const s0 = fixed(pinBefore, r.fileName), t0 = fixed(pinBefore, r.toFile);
@@ -550,7 +597,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         }
         if (broken.size) report.errors.push(`${broken.size} 2-byte reference(s) were guaranteed to stay in one bank (same file, or both blocks pinned to the same bank) and no longer are: ${sample([...broken.values()], 4)}`);
         if (pinLost.size) report.errors.push(`${pinLost.size} label(s) that other files reach with a 2-byte reference lose their bank pin: ${sample([...pinLost.values()], 4)}`);
-        report.info.push(`banks: ${checked} 2-byte references with a bank guarantee checked, ${broken.size + pinLost.size} broken`);
+        report.info.push(`banks: ${checked} 2-byte references with a bank guarantee checked, ${broken.size + pinLost.size} broken${paired ? `; ${paired} left out, their routine also loads the bank of the same label` : ''}`);
     } finally {
         // GAIA_BLOCKS_KEEP=1 keeps the scratch extracts, ROMs and the tools' logs (extract.log, rebuild.log, byte-exact.log), to look at what failed
         if (process.env.GAIA_BLOCKS_KEEP) console.log(`  scratch kept: ${scratch}`);

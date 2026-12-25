@@ -63,11 +63,36 @@ A one-byte operand is named after the mnemonic at its WRAM address once core kno
 - **Indexed operands** (`$nn, X`, `$nn, Y`, `($nn, X)`) are named only in blocks with `index`: X holds a slot, so the name is the mnemonic at D + index + the offset of X in the slot + nn. Name the fields of one slot in mnemonics.json at that slot's own address (Brain Lord: objects at `$0F00`, menus at `$0480`, the player at `$0880`; IoG: actors from `$1000`), and give each block the slot its code works on. In a block where X is a counter or a table index, leave `index` out.
 - **D is followed through the code**: every routine starts with the value set for its part. Core keeps the constants in A, X and Y (immediate loads, transfers, `TDC`) and the stack with the width of each push, so `TCD` and `PLD` give D its new value: `LDA #imm`, `TCD`; `LDX #imm`, `PHX`, `PLD`; `PEA`, `PLD`; `PHD` … `PLD`. When the value is not known, D is unknown, and the operands keep their numbers until it is known again.
 - **X and Y are followed too**: a load of an unknown value (`LDX $1C`) is the base of a slot, `INX`/`DEX`/`INY`/`DEY` move the offset, and `PLX`/`PLY` give back what was pushed. A register with a constant (`LDX #$0300`) gives the exact address, with or without `index`.
-- **Where the state ends**: after a `JSR` or `JSL`, A and the values in X and Y are unknown, but X and Y keep the slot they point at, so indexed operands after the call are still named. A branch back inside the routine (a loop) keeps the registers its turns leave the same; one that its turns change is unknown after it, and indexed operands with it **keep their numbers** until it is loaded or pulled again. Where forward branches meet, only what is equal on all ways stays known. Code after `BRA`, `JMP` or `RTS` that no branch reaches starts like a routine.
+- **Where the state ends**: after a `JSR` or `JSL`, A and the values in X and Y are unknown, but X and Y keep the slot they point at, so indexed operands after the call are still named. A branch back inside the routine (a loop) keeps the registers its turns leave the same; one that its turns change is unknown after it, and indexed operands with it **keep their numbers** until it is loaded or pulled again. Where forward branches meet, only what is equal on all ways stays known. Code after `BRA`, `JMP` or `RTS` that no branch reaches starts like a routine. A loop head after such a jump, reached only by a branch back from below, also starts with D of the part: give it a `D` override in `overrides.json` (`{ "132319": { "D": 7936 } }`), which wins over any D that reaches it.
 - **Output**: `LDA $D_obj_x, X` with a define `!D_obj_x 21` at the top of the file, like the `S_` and `L_` forms. The define keeps the operand one byte, so the rebuild is the same; absolute operands below `$100` keep their two bytes. If one file would need two values for the same name (two values of D), the later operands keep their numbers.
 - **Fields read with a full address** (`$0024, Y`, `$7E0060, X`: indexed absolute or long operands below `$100`) are fields of the slot in the index register too, named by the same rule and written `$F_name` (absolute) or `$FL_name` (long), with a define of the operand as encoded. Without `index` they keep their numbers; they are never named after the direct page variable at that address.
 - `indexY` gives Y its own slot where X and Y hold different kinds of slot (Brain Lord: in the player's code X is the player, `$0880`, and Y another object, `$0F00`).
 - Mnemonic names with an offset (`name+1`) work as for absolute names.
+
+## Records in RAM
+
+Records whose address is not fixed (a heap, a C stack frame) are read through a pointer: `LDX $81E4` (formationGrid), then `LDA $0004, X`. Name their fields in `records.json` (a shared file, like mnemonics.json), and core prints them by name in every part, with or without `directPage`:
+
+```json
+{ "formationCell": { "fields": { "state": 0, "posX": 4, "posY": 6, "next": 16 }, "pointers": ["formationGrid"] } }
+```
+
+- **Pointers**: a load of a RAM name listed in `pointers` (`LDX`, `LDY`, `LDA` with an absolute, long or direct operand) makes the register point at the record. `TAX`, `TXY` and the other transfers copy it; any other write to the register (another load, `INX`, a pull), a call (`JSR`, `JSL`) and a `COP` forget it. Forward branches carry it to their target, where both ways must agree; after `BRA`, `JMP` or `RTS` only the branches reach the next instruction.
+- **Where the code loses it** (X reloaded from the stack frame, `LDX $02`): `{ "recordX": "formationCell" }` (or `recordY`) in overrides.json at the instruction says what the register points at from there on. Set it with `blocks` (`{ "op": "overrides", "set": { "78955": { "recordX": "formationCell" } } }`).
+- **Output**: an indexed absolute operand (`$0004, X`) reads the field that starts at that offset, or the one before it up to the next field (`posX+1`): `STA $R_formationCell_posX, X`, with a define `!R_formationCell_posX 0004` at the top of the file. The bytes stay the same. An offset past the start of the last field keeps its number.
+- Edit records.json with `json` (`{ "file": "records", "path": ["formationCell"], "set": { "fields": { ... }, "pointers": [ ... ] } }`); a pointer must be a name of mnemonics.json.
+
+### Through a direct page long pointer
+
+Code that reaches a record through `[dp]` or `[dp], Y` names its fields by number: `LDA #$71`, `STA $1C`, `LDA [$1C]` reads field `$71`; `LDY #$0074`, `LDA [$1C], Y` reads field `$74`. Name the pointer and the routines that set it to the start of a record (low byte 0) in `longPointers`. It needs direct page names (`directPage`).
+
+```json
+{ "battleUnit": { "fields": { "place": 112, "action": 113 }, "longPointers": { "temp121C": ["BattleUnitPointer"] } } }
+```
+
+- After a call of a listed routine (`JSR`, `JSL`), the pointer is at the start of the record. `LDA #imm` stored to its low byte (`STA $1C`) prints as `LDA #$RB_battleUnit_action` (one byte, two-digit define); `LDY #imm` before a `[dp], Y` read prints as `LDY #$R_battleUnit_target` while the low byte is 0. The bytes stay the same.
+- A write to the pointer's other two bytes, a call of any other routine, and the end of the flow forget it; a store to the low byte that is not an immediate makes its place unknown (`[dp], Y` is no longer named), `INC` and `DEC` move it by one.
+- The pointer name is the RAM name of its low byte; each routine must be a name of the ROM (names.json).
 
 ### Parts, names or types?
 
@@ -107,6 +132,7 @@ The size of an immediate operand depends on M and X. Core follows `REP`, `SEP`, 
 |---|---|
 | `M`, `X` | `1` = 8-bit, `0` = 16-bit |
 | `B` | Data bank, decimal: `129` is `$81` |
+| `D` | Direct page register, decimal: `7936` is `$1F00`. Only for [direct page names](#direct-page-names) |
 
 An override changes only the flags it names: `{ "M": 0 }` makes A 16-bit and keeps X as it arrives. It wins over any state that reaches the offset.
 

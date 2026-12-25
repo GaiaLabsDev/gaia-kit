@@ -8,6 +8,8 @@ Rules for AI agents. **Run `npm start` first.** It says where your task belongs,
 |---|---|
 | **Map a game:** names, notes, blocks, types, text, a new ROM | **Not here.** Go to gaia-games, next to this folder, read its `AGENTS.md` and run `npm start <game>`. Do not read the source here to find out how to map, and do not call it from a script of your own: the commands and the [guide](packages/core/docs/rom-mapping/README.md) are the interface |
 | **Change or repair a tool,** or its guide | Here: [Change the tools](#change-the-tools) |
+| **Take a request** of a mapping agent | Here: [Requests](#requests), then [Change the tools](#change-the-tools) |
+| **Set up the Mesen MCP server** (GaiaMesen), for you or a mapping agent | [03, The Mesen MCP server](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#the-mesen-mcp-server): one server per game, started in gaia-games |
 | **Find out how something works** | [The mapping guide](packages/core/docs/rom-mapping/README.md), [the commands](packages/analysis/AGENTS.md), [patches](packages/core/docs/patch-development.md). Then the source |
 
 If the guide and the code disagree, the code is right, and the guide is a bug to repair.
@@ -21,6 +23,9 @@ Mapping agents run the build in the main checkout (`packages/*/dist`). Leave tha
    ```powershell
    git worktree add ../gaia-kit-<topic> -b tools/<topic> dev
    ```
+
+   For a request the topic is `<game>-r<n>` (`tools/iog-r1`): that branch is your claim on it.
+
    ```powershell
    npm install
    ```
@@ -29,8 +34,8 @@ Mapping agents run the build in the main checkout (`packages/*/dist`). Leave tha
    ```
 
    Run the last two in the new folder, then `npm start` until it shows no `FIX`.
-2. **Find out whether the change is needed.** Read the request, look at its case yourself, and search for an [existing feature](packages/core/docs/rom-mapping/13-core-changes-and-regression.md#before-you-ask-for-a-feature). A wrong premise is the most common result: then answer in the request instead. Look for the smallest change that also serves the next game, before you add an option for one ROM.
-3. **Change it**, with a test, and with its guide in the same commit. The people who read the guide are agents: say what to run and what they should see.
+2. **Find out whether the change is needed.** For a request, do the [triage](#triage) and write its verdict before any code. Otherwise: look at the case yourself, and search for an [existing feature](packages/core/docs/rom-mapping/13-core-changes-and-regression.md#before-you-ask-for-a-feature). A wrong premise is the most common result: then answer in the request instead. Look for the smallest change that also serves the next game, before you add an option for one ROM.
+3. **Change it**, with a test, and with its guide in the same commit. The people who read the guide are agents: say what to run and what they should see. A change mapping agents should know about also gets an entry in [`packages/analysis/CHANGES.md`](#changesmd), in the same commit.
 4. **Check:** `npm run type-check`, `npm run build`, `npm test`. After a change to core or to what a command writes, also `npm test` in a worktree of gaia-games that is linked to your build:
 
    ```powershell
@@ -41,8 +46,73 @@ Mapping agents run the build in the main checkout (`packages/*/dist`). Leave tha
    ```
 
    Copy `.env.local` there, and add `GAIA_LOCAL=<a scratch folder>` to it, so that your extracts do not overwrite those of the mapping agents.
-5. **Commit** on your branch, one topic per commit. That is always allowed there.
-6. **Hand over:** tell User the branch, what changes for mapping agents, and the test results. User merges to `dev`, builds the main checkout, and removes the worktree. Then mark the request as done (`- [x]`) with the commit.
+5. **Commit** on your branch, one topic per commit. That is always allowed there. For a request, end the message with a `Request: <game>-R<n>` line; `npm test` checks that such a commit changes `CHANGES.md` when it changes `packages/*/src`.
+6. **Hand over:** tell User the branch, what changes for mapping agents (the `CHANGES.md` entry), and the test results. For a request, tag it `{built <branch> <commit>}` first. User merges to `dev`, builds the main checkout, and removes the worktree. Then `npm start` lists the request as merged: tag it `{released <commit in dev>}`. The asker ticks `[x]` after its retest, not you.
+
+## Requests
+
+Mapping agents queue what they need in `local/<game>/plans/requests.md` of gaia-games (format: `AGENTS.md` there, "A request"). `npm start` lists the open ones by status. The full id of a request is `<game>-R<n>` (`iog-R1`); use it in branches, commit messages and `CHANGES.md`.
+
+In a game's `requests.md` you change two things only: the status tag after the id, and `Kit (<date>, <status>):` lines that you add under the entry. Never the asker's text, never `[x]`, nothing else in `local/<game>/`.
+
+```markdown
+- [ ] R1 {built tools/iog-r1 a1b2c3d} `blocks`: a cut of a data part ... (the asker's title)
+  Case: ... Tested: ... Blocks: ... (the asker's text)
+  Kit (2026-12-26, accepted): analysis only (blocks-verify.ts), no effect on what core extracts.
+  Kit (2026-12-26, built): a name the before text has stays. Retest: the dry run of the Case shows no changed label.
+```
+
+| Tag | Set by | Means |
+|---|---|---|
+| none, or `{open}` | the asker | Not looked at yet |
+| `{accepted}` | you | Triage passed |
+| `{needs-user}` | you | A change to what core extracts or builds, or a choice only User makes. Your `Kit` line holds the one question |
+| `{declined}` | you | Not needed. Your `Kit` line says what to run instead; the asker tries it and ticks `[x]` |
+| `{built <branch> <commit>}` | you | Committed and tested on your branch, waiting for User |
+| `{released <commit>}` | you | Merged into `dev` and in the build the mapping agents run. The asker retests and ticks `[x]` |
+
+### Requests for GaiaMesen
+
+A request with the topic `mesen` is for the Mesen MCP server, not for these tools ([03](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#report-a-problem-or-ask-for-a-tool)). Triage it the same way, with the server: the asker's call again, `MCP_README.md` of GaiaMesen, the same thing done another way. A change is made in GaiaMesen, in the same way as here:
+
+- A worktree next to `C:/Work/GaiaMesen`, never that checkout: mapping agents run its Release build. `git worktree add ../GaiaMesen-<topic> -b mcp/<game>-r<n> master`, then build there (`MCP_README.md`, "Building from source").
+- Test with the server of your worktree: its pytest suite (`MCP_README.md`, "Testing with pytest"), and the asker's Case against that DLL.
+- Commit on your branch with a `Request: <game>-R<n>` line. Its `{built <branch> <commit>}` tag names the GaiaMesen branch. User merges, builds `C:/Work/GaiaMesen` or cuts a release; then tag it `{released <commit>}`.
+- No `CHANGES.md` entry here: GaiaMesen documents a change in its `MCP_README.md`. A change to how agents set the server up also changes 03.
+
+**Claim** a request by creating its branch `tools/<game>-r<n>` (step 1 above). `npm start` then lists it as claimed, so take one that is listed as open or accepted. One request per branch; a second request that the same change fixes gets a `Kit` line that names the branch.
+
+### Triage
+
+Write the verdict as a `Kit (<date>, <status>):` line before you write code. Most requests so far were not needed, so the checks that can decline come first.
+
+1. **Reproduce** the Case in your linked gaia-games worktree (step 4 above), with `GAIA_LOCAL` set to a scratch folder. It does not happen: `{declined}`, with what you saw instead.
+2. **Test the premise:** the raw bytes, the same place in the other region, a similar case that works, a mistake in the game itself ([13](packages/core/docs/rom-mapping/13-core-changes-and-regression.md#before-you-ask-for-a-feature)).
+3. **Search** the [existing features](packages/core/docs/rom-mapping/13-core-changes-and-regression.md#before-you-ask-for-a-feature), [the commands](packages/analysis/AGENTS.md) and `CHANGES.md`. Found: `{declined}`, with the command or setting to use.
+4. **Look for a duplicate** among the open requests of the other games, and the branches that `npm start` lists.
+5. **Find the smallest change that also serves the next game.** A fix of a rule before an option for one ROM.
+6. **Classify the risk**, which decides who says yes and what you test:
+
+| Class | For example | Who decides | Test |
+|---|---|---|---|
+| Guide only | A page that is wrong or missing, a command that works as built | You | Run the commands the page quotes |
+| A command's output | A new `blocks` operation, a clearer error, `census` names | You | `npm test` here, and gaia-games `npm test` with your build |
+| What a command writes to a map | `names`, `merge`, `blocks` or `json` writing other files | You | Also the asker's dry run before and after |
+| What core extracts or builds | A new key in `overrides.json`, bank limits of the packer | User, one yes per change: `{needs-user}` | Also every finished region byte-exact |
+
+A game whose test passed before and fails with the change: the change is wrong, or must be opt-in. Never loosen a check to make a request fit.
+
+### CHANGES.md
+
+[`packages/analysis/CHANGES.md`](packages/analysis/CHANGES.md) ships with the package. gaia-games `npm start <game>` prints the entries that are newer than the tools of the game's last commit, and names the game's open requests whose id an entry carries. So write an entry for every change a mapping agent should know about, newest first, for that reader:
+
+```markdown
+## 2026-12-26 · iog-R1 · blocks
+A cut of a data part at a label that already had a name keeps that name; the dry run no longer reports the references to it as changed.
+Run: the parked `split-part` dry run again. Expect: no "text of N label(s) changes" for that label.
+```
+
+The heading is the date, the request ids if any, and the command or topic. Every entry has a `Run:` line with what to run and what to see. `npm test` checks the format.
 
 ## When you are stuck
 

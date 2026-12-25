@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'n
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PACKAGES } from './release.mjs';
+import { claimBranch, parseRequests, requestGroup } from './requests.mjs';
 
 const git = (cwd, ...args) => { const run = spawnSync('git', args, { cwd, encoding: 'utf-8' }); return run.status === 0 ? run.stdout.trimEnd() : ''; };
 const newest = dir => Math.max(0, ...readdirSync(dir, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => statSync(join(f.parentPath, f.name)).mtimeMs));
@@ -18,14 +19,34 @@ export function gamesFolder(root, env = process.env) {
     return resolve(common ? join(common, '..') : root, '../gaia-games');
 }
 
-/** The open entries ("- [ ]") of every local/<game>/plans/requests.md */
+/** The open entries ("- [ ]") of every local/<game>/plans/requests.md, parsed (scripts/requests.mjs) */
 export function openRequests(games) {
     const local = join(games, 'local');
     if (!existsSync(local)) return [];
     return readdirSync(local).flatMap(id => {
         const path = join(local, id, 'plans/requests.md');
-        return existsSync(path) ? readFileSync(path, 'utf-8').split(/\r?\n/).filter(l => /^- \[ \] /.test(l)).map(l => ({ game: id, text: l.slice(6), path })) : [];
+        return existsSync(path) ? parseRequests(readFileSync(path, 'utf-8'), id).filter(r => !r.done).map(r => ({ ...r, path })) : [];
     });
+}
+
+/** What the list of open requests says for each group, in this order */
+export const GROUPS = {
+    open: 'Open: nobody has it. Claim one with its branch, then triage it (AGENTS.md, "Requests")',
+    claimed: 'Claimed: its branch tools/<game>-r<n> exists, a tool agent works on it',
+    accepted: 'Accepted: triage passed, nobody has claimed it yet',
+    'needs-user': 'Needs User: the Kit line of the entry holds the question',
+    built: 'Built: waiting for User to merge',
+    merged: 'Merged into dev: tag it {released <commit>} in the requests.md of the game',
+    released: 'Released: waiting for the asker to retest and tick [x]',
+    declined: 'Declined: waiting for the asker to try what the Kit line says and tick [x]',
+    unknown: 'Unknown tag: write one of open, accepted, needs-user, declined, built, released',
+};
+
+/** Open requests by group, with the branches of gaia-kit (claims) and those merged into dev */
+export function groupRequests(open, branches, merged) {
+    const groups = {};
+    for (const r of open) (groups[requestGroup(r, branches, merged)] ??= []).push(r);
+    return Object.keys(GROUPS).filter(g => groups[g]).map(g => [g, groups[g]]);
 }
 
 /** [{ ok, text, fix }] of the setup for work on the tools */
@@ -56,8 +77,11 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
     console.log('Setup for work on the tools');
     const checks = setupChecks(root, games);
     for (const c of checks) console.log(`  ${c.ok ? 'ok  ' : 'FIX '} ${c.text}${c.ok ? '' : `\n         -> ${c.fix}`}`);
-    const open = openRequests(games);
+    const open = openRequests(games), list = (...args) => new Set(git(root, 'branch', '--format=%(refname:short)', ...args, '--list', 'tools/*').split('\n').filter(Boolean));
     console.log(open.length ? '\nOpen requests of the mapping agents' : '\nNo open requests in local/<game>/plans/requests.md');
-    for (const r of open) console.log(`  ${r.game.padEnd(12)} ${r.text}`);
+    for (const [group, rs] of groupRequests(open, list(), list('--merged', 'dev'))) {
+        console.log(`  ${GROUPS[group]}`);
+        for (const r of rs) console.log(`    ${(r.id ?? r.game).padEnd(16)} ${group === 'claimed' ? `[${claimBranch(r)}] ` : ''}${r.words.length ? `{${r.words.join(' ')}} ` : ''}${r.title}`);
+    }
     if (checks.some(c => !c.ok)) process.exitCode = 1;
 }

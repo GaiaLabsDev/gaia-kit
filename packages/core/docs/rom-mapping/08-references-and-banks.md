@@ -25,6 +25,7 @@ Tells core how to read **one** operand. The key is the decimal file offset of th
 |---|---|---|
 | `""` | 2 bytes | Address in the bank of this code |
 | `"$C3"` | 2 bytes | Address in bank `$C3` (hex) |
+| `"$7E"`, `"$7F"` | 2 bytes | Address in work RAM: printed by its name in mnemonics.json (`LDX #$S_bg1Scroll`, with `!S_bg1Scroll 8188` in the file), or as the number when it has none |
 | `"^0A8000"` | 1 byte | Bank of file offset `0x0A8000` |
 | `"*0A8000"` | 2 bytes | The same, as a word |
 | `"<0A8000"` | 1 byte | Low byte of the address of file offset `0x0A8000` |
@@ -99,9 +100,13 @@ If most references carry the same suffix, set it as the default: `"bankMirror": 
 
 ## Tables of offsets
 
-Some tables hold offsets from an origin instead of addresses. `base` on the **block** makes every 2-byte pointer in it `target − (block start − base)`. So `base` = block start − origin.
+Some tables hold offsets from an origin instead of addresses. Name the origin on the **block**: `"origin": "map_stream_16_8000"`, a file or block, makes every 2-byte pointer in it `target − origin`, wherever the build places that file. Set it with `blocks`: `{ "op": "set", "blocks": ["crystal_city_01_map"], "base": null, "origin": "map_stream_16_8000" }`.
 
-RS1's command pool counts from two origins, so its table is two blocks with their own `base`. Such a block must keep its place (`pinnedLayout`) and must not have holes.
+The older `base` counts from the block's own start: every 2-byte pointer is `target − (block start − base)`, so `base` = block start − origin, and the block must keep its place (`pinnedLayout`). A block has `base` or `origin`, not both.
+
+An offset that does not fit in 2 bytes fails the build: `Offset out of range in map_record_8BCD: 'map_stream_16_A4E9' is 247801 bytes from the origin of the block, which does not fit in 2 bytes`. In a free layout that means the targets moved away from the origin: keep them together, for example as a [chain](10-files-graphics-audio.md#chains-records-a-loader-walks).
+
+RS1 counts from three origins: the map streams ($16:8000, 227 map record blocks) and the two command pools ($1A:8000 and $1C:8000, one index block each).
 
 ## transforms.json
 
@@ -115,7 +120,21 @@ Never use them to change the game. The extracted text must show what the ROM con
 - [ ] No `$@` followed by six hex digits, unless the target really has no label
 - [ ] SHA-1 unchanged after each batch
 - [ ] Only a few `.bXX` suffixes, and you know why each is there
-- [ ] A test that moves one movable block still boots
+- [ ] A test that moves one movable block still boots ([move test](#move-test))
+
+## Move test
+
+A normal rebuild puts unchanged blocks back where they were, so a fixed address that the map does not know of (a hard-coded pointer, a DMA source as a number) still works. The move test shows it. In gaia-games:
+
+```powershell
+npm run rebuild brainlord us -- --move-test
+```
+
+- It is the build of the byte-exact test (the extract without `patches/`, read with `byteExact.json`), so every file keeps its original size and place, block by block and run by run, except the blocks it moves. If the byte-exact test fails, so does the move test.
+- Every movable block (`movable: true`, no `?BANK`) goes somewhere else. The old ranges stay empty and hold one byte: `$00`, or the one of `--fill=FF`.
+- `--move-test=<block>,<block>` moves only those, for a block under test. A block with `?BANK` moves only inside its bank, where there is rarely room: make it movable first.
+- It writes `local/<game>/rebuilt/<region>/move-test.sfc` and `move-test.json`, and leaves the normal build alone. `move-test.json` lists each block's old ranges, as file offsets and SNES addresses (`C3:4712-C3:4AE0`), and where it went. The ROM may grow: the moved blocks need room of their own.
+- Play the move-test ROM in Mesen2 with a read breakpoint on each old range, and run the code of the blocks you moved. A read there is a fixed address the map does not know of; a hidden address only fails when its code runs.
 
 ## Module member types
 

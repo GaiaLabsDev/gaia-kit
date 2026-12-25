@@ -167,3 +167,67 @@ test('the 16 bytes before the header are free unless the extended header is writ
   assert.equal(place(180), 0xF000);
   assert.notEqual(place(51), 0xF000);
 });
+
+test('a chain is laid out in the order of its files in the ROM, whatever order files.json lists them in (rs1-R3)', () => {
+  const rom = new Uint8Array(0x20000).fill(0xEE);
+  const entries = [{ name: 'late', start: 0x8100, end: 0x8200, chain: 'c' }, { name: 'early', start: 0x8000, end: 0x8100, chain: 'c' }];
+  const files = entries.map((e) => load(e, rom));
+  const layout = new RomLayout(files, { ...root, config: { ...config, memoryMode: 'Lo', pinnedLayout: false }, files: entries.map((e) => new DbFile({ type: 'Bin', ...e })) });
+  layout.organize();
+  assert.deepEqual(layout.chains.get('c').map((f) => f.name), ['early', 'late']);
+  assert.ok(files[0].location > files[1].location);
+});
+
+test('a free layout that would grow the ROM is packed again by subset sum (rs1-R4)', () => {
+  // largest first leaves too little room in the two pages (the first ends at the header), and the 64-byte files go to a
+  // third; two pages can hold all
+  const sizes = [16150, 16203, 16499, 16466, 64, 64];
+  const rom = new Uint8Array(0x10000).fill(0xEE);
+  let at = 0;
+  const entries = sizes.map((size, i) => { const e = { name: `f${i}`, start: at, end: at + size }; at += size; return e; });
+  entries.push({ name: 'cross', start: at, end: at + 8, crossPage: true });
+  const files = entries.map((e) => load(e, rom));
+  const layout = new RomLayout(files, { ...root, config: { ...config, memoryMode: 'Lo', pinnedLayout: false }, files: entries.map((e) => new DbFile({ type: 'Bin', ...e })) });
+  const log = console.log; console.log = () => {};
+  let pages;
+  try { pages = layout.organize(); } finally { console.log = log; }
+  assert.equal(pages, 2);
+  assert.ok(files.every((f) => f.location + f.size <= 0x10000), files.map((f) => `${f.name} ${f.location}`).join(', '));
+});
+
+test('a move test places the movable blocks away from their old ranges and keeps everything else in place (brainlord-R2)', () => {
+  const blockType = new DbFileType({ name: 'Assembly', extension: 'asm', type: 'Assembly', isBlock: true });
+  const block = (name, start, size, bank) => {
+    const f = new ChunkFile(blockType, name);
+    f.parts = [new AsmBlock(f, 0, size, name)];
+    Object.assign(f, { size, location: start, originalLocation: start, originalSize: size, bank, upper: true });
+    return f;
+  };
+  const run = (moveTest) => {
+    const files = [block('mov', 0x18000, 0x100), block('fix', 0x18100, 0x80, 1), block('other', 0x18180, 0x40)];
+    const layout = new RomLayout(files, { ...root, files: [], config: { ...config, pinnedLayout: false, moveTest } });
+    layout.organize();
+    return { at: Object.fromEntries(files.map(f => [f.name, f.location])), moved: layout.moved };
+  };
+  const outside = (to, size, [a, b]) => to + size <= a || to >= b;
+
+  const all = run({});
+  assert.equal(all.at.fix, 0x18100, 'a block with ?BANK keeps its place');
+  assert.deepEqual(all.moved.map(m => m.name).sort(), ['mov', 'other']);
+  for (const m of all.moved) assert.ok(outside(m.to, m.size, m.from[0]), `${m.name} stays out of its old range`);
+  assert.deepEqual(all.moved.find(m => m.name === 'mov').from, [[0x18000, 0x18100]]);
+
+  const one = run({ only: ['mov'] });
+  assert.deepEqual(one.moved.map(m => m.name), ['mov']);
+  assert.equal(one.at.other, 0x18180, 'a block not named keeps its place');
+  assert.ok(outside(one.at.mov, 0x100, [0x18000, 0x18100]));
+
+  assert.throws(() => run({ only: ['nosuch'] }), /move test: not a block of the ROM: nosuch/);
+
+  // a block placed run by run (its pieces are `<block>@<location>`) is named by the block (iog-R3)
+  const files = [block('blk', 0x18000, 0x40), block('blk@019000', 0x19000, 0x40), block('keep', 0x18040, 0x40)];
+  const layout = new RomLayout(files, { ...root, files: [], config: { ...config, pinnedLayout: false, moveTest: { only: ['blk'] } } });
+  layout.organize();
+  assert.deepEqual(layout.moved.map(m => m.name).sort(), ['blk', 'blk@019000']);
+  assert.equal(files[2].location, 0x18040);
+});

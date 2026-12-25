@@ -47,7 +47,7 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, resolve, relative, sep } from 'node:path';
 import {
     detectBank, loadNamesBankLookup, loadDbBankLookup, loadJsonFile, saveJsonFile, bankFileName,
-    TOP_LABEL, SUB_LABEL, TAG, normalizeNote, noteIsEmpty, loadTransformPatterns, resolveAsmPath,
+    TOP_LABEL, SUB_LABEL, TAG, normalizeNote, noteIsEmpty, loadTransformPatterns, resolveExtractedPath,
     type NoteValue, type CommentValue, type FileEdit,
 } from '../lib/notes-common.ts';
 import { TransformGuard, type FileMeasure } from './transform-guard.ts';
@@ -182,6 +182,14 @@ function fmt(c: Counts): string {
 interface NoteTextEdit { find: string; until?: string; with: string | string[] }
 interface NoteEditOps { edit: NoteTextEdit[] }
 
+/** What is wrong with a note value of the spec: null, a string, an array of strings, or `{ "edit": [...] }` */
+export function noteValueProblem(v: unknown): string | null {
+    if (v === null || typeof v === 'string') return null;
+    if (Array.isArray(v)) return v.every(l => typeof l === 'string') ? null : 'an array must hold lines of text (strings); to change part of a note use { "edit": [ { "find": ..., "with": ... } ] }';
+    if (isEditOps(v)) return v.edit.every(o => o && typeof o === 'object' && typeof (o as any).find === 'string' && (typeof (o as any).with === 'string' || Array.isArray((o as any).with))) ? null : 'each edit needs "find" (text) and "with" (text)';
+    return 'must be text, an array of lines, null, or { "edit": [...] }';
+}
+
 function isEditOps(v: unknown): v is NoteEditOps {
     return v !== null && typeof v === 'object' && !Array.isArray(v) && Array.isArray((v as NoteEditOps).edit);
 }
@@ -248,9 +256,12 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
     };
 
     for (const [fileKey, edit] of Object.entries(spec)) {
-        const abs = resolveAsmPath(project, fileKey);
-        if (!abs) { result.errors.push(`${fileKey}: not an .asm file under ${project.extracted}/`); continue; }
+        const abs = resolveExtractedPath(project, fileKey);
+        if (!abs) { result.errors.push(`${fileKey}: not a file under ${project.extracted}/`); continue; }
         if (!existsSync(abs)) { result.errors.push(`${fileKey}: file does not exist (run ${project.commands.extractTagged}?)`); continue; }
+        // a file that is not asm (graphics, palettes, data) takes a block note only: it has no labels or lines (rs1-R7)
+        const isAsm = abs.endsWith('.asm');
+        if (!isAsm && (edit.partNotes !== undefined || edit.comments !== undefined)) { result.errors.push(`${fileKey}: only a blockNote can be set for a file that is not .asm`); continue; }
         let badKey = false;
         for (const k of Object.keys(edit)) {
             if (!['blockNote', 'partNotes', 'comments'].includes(k)) {
@@ -259,11 +270,16 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
             }
         }
         if (badKey) continue;
+        const valueProblems = [
+            ...(edit.blockNote !== undefined ? [['blockNote', edit.blockNote] as const] : []),
+            ...Object.entries(edit.partNotes ?? {}).map(([k, v]) => [`partNotes.${k}`, v] as const),
+        ].flatMap(([k, v]) => { const p = noteValueProblem(v); return p ? [`${fileKey}: ${k}: ${p}`] : []; });
+        if (valueProblems.length) { result.errors.push(...valueProblems); continue; }
 
         const label = relative(project.extractedDir, abs).split(sep).join('/');
-        const lines = readFileSync(abs, 'utf-8').split(/\r?\n/);
-        // block name = file name without .asm; sprite maps are written as <block>.sprite.asm
-        const baseName = label.split('/').pop()!.replace(/\.asm$/, '').replace(/\.sprite$/, '');
+        const lines = isAsm ? readFileSync(abs, 'utf-8').split(/\r?\n/) : [];
+        // block name = file name without .asm; sprite maps are written as <block>.sprite.asm; other files: without extension
+        const baseName = isAsm ? label.split('/').pop()!.replace(/\.asm$/, '').replace(/\.sprite$/, '') : label.split('/').pop()!.replace(/\.[^.]+$/, '');
         // Bank: ?BANK, else the block's start in blocks.json / files.json, else labels, tags and names.
         const fileBank = detectBank(lines, baseName, namesLookup, dbLookup, project.memoryMode);
         const err = (msg: string) => result.errors.push(`${label}: ${msg}`);

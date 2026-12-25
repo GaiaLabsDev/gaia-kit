@@ -21,6 +21,8 @@ Then search this guide. These exist already and were nearly built again:
 | Original bytes of packed files | `keepPacked` ([11](11-compression.md#setting-it)) |
 | Filler only in the byte-exact test | `pinnedOnly` ([10](10-files-graphics-audio.md#filetypesjson)) |
 | Dictionary words only at the start of a word | `dictionaryWordStart` ([09](09-strings.md#dictionaries)) |
+| A test ROM with movable blocks moved and their old ranges filled | `npm run rebuild <game> <region> -- --move-test` ([08](08-references-and-banks.md#move-test)) |
+| Names for the fields of records in RAM reached through a pointer | `records.json` and `recordX` / `recordY` in overrides.json ([06](06-code.md#records-in-ram)) |
 | Names for direct page variables and slot fields | `directPage`, `direct`, `index`, `indexY` ([06](06-code.md#direct-page-names)) |
 | Extraction marker and removal of stale files | `extractWithSweep`, `assertExtractComplete`, `readExtractState` |
 | Kanji with a prefix byte | A dictionary with `command`, and raw strings `!` ([09](09-strings.md#dictionaries)) |
@@ -30,16 +32,16 @@ Then search this guide. These exist already and were nearly built again:
 | A text command with a list and its count | `Type[@N]` in `types` ([09](09-strings.md#commands)) |
 | A pointer into the middle of something | `rewrites.json` |
 | Another bank mirror | `.bXX`, `bankMirror` |
-| Data with an offset table | A struct with [module member types](08-references-and-banks.md#module-member-types), or a block `base` |
+| Data with an offset table | A block `origin` ([08](08-references-and-banks.md#tables-of-offsets)), or a struct with [module member types](08-references-and-banks.md#module-member-types) |
 | A pointer in one operand | `labels.json` |
 
 Then ask whether `@gaialabs/analysis` or a script in `local/<game>/` can do it. Only what extraction or rebuild itself must do belongs in core.
 
 ## Ask
 
-**You are mapping:** write a request in `local/<game>/plans/requests.md`, park the item and go on, see [gaia-games](https://github.com/GaiaLabsDev/gaia-games/blob/main/AGENTS.md#when-something-is-missing-or-wrong).
+**You are mapping:** write a request in `local/<game>/plans/requests.md`, park the item and go on, see [gaia-games](https://github.com/GaiaLabsDev/gaia-games/blob/main/AGENTS.md#when-something-is-missing-or-wrong). A tool agent answers under your entry with a status tag and `Kit` lines. When the tools you run contain the fix, `npm start <game>` says so: retest with your Case, tick `[x]`, and unpark the item.
 
-**You are working on the tools:** a change to what core extracts or builds needs User's yes before you make it. Describe the problem with one example, the options, the smallest change, and the effect on the other games. A yes covers that change and nothing more. Everything else you do on your own branch, see `AGENTS.md` of gaia-kit.
+**You are working on the tools:** take a request through the triage in `AGENTS.md` of gaia-kit ("Requests") before you write code. A change to what core extracts or builds needs User's yes before you make it. Describe the problem with one example, the options, the smallest change, and the effect on the other games. A yes covers that change and nothing more. Everything else you do on your own branch, see `AGENTS.md` of gaia-kit.
 
 ## Make it
 
@@ -53,7 +55,7 @@ npm run build
 npm test
 ```
 
-- Document it here and in the page of the topic.
+- Document it here and in the page of the topic, and add an entry to `packages/analysis/CHANGES.md` that says what a mapping agent runs and sees.
 - **Do not mix core and game changes.** They are in two repositories. Finish the core change on its branch, pass the regression, let User merge and build it, then use it in the game. Brain Lord and RS1 piled up uncommitted core work next to game work, and it became hard to say which change altered a SHA-1.
 
 ## Regression

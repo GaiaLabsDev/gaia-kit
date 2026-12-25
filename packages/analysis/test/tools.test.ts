@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
-import { addressing, placementOf, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
+import { addressing, bankPaired, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { bankFromDirective } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
@@ -210,11 +210,36 @@ describe('RAM names', () => {
 });
 
 describe('asm index and audit', () => {
+    test('a reference without an ?INCLUDE that a cut moves to another file is not a new gap (iog-R2)', () => {
+        const tree = (files: Record<string, string[]>, refs: [string, string, string, string][]) => ({
+            files: new Map(Object.entries(files).map(([name, includes]) => [name, { includes }])),
+            refs: refs.map(([fileName, fromLabel, toFile, to]) => ({ fileName, fromLabel, toFile, to })),
+        }) as any;
+        const before = tree({ chunk: [], spm: [] }, [['chunk', 'kara', 'spm', 'sprites'], ['chunk', 'lily', 'spm', 'sprites']]);
+        const after = tree({ chunk: [], kara: [], lily: [], spm: [] }, [['kara', 'kara', 'spm', 'sprites'], ['lily', 'lily', 'spm', 'sprites']]);
+        assert.deepEqual([...newClosureGaps(before, after)], []);
+        const more = tree({ chunk: [], spm: [] }, [['chunk', 'kara', 'spm', 'sprites'], ['chunk', 'lily', 'spm', 'sprites'], ['chunk', 'lily', 'spm', 'other']]);
+        assert.deepEqual([...newClosureGaps(before, more)], ['chunk -> spm']);
+    });
+
+    test('blocks: a 2-byte load whose routine also loads the bank of the same label needs no bank pin (brainlord-R3)', () => {
+        const ref = (form: string, fromLabel: string, to: string) => ({ form, fromLabel, to });
+        const refs = [ref('short', 'Drops', 'FlagSet'), ref('bank', 'Drops', 'FlagSet'), ref('short', 'Drops', 'FlagClear'), ref('bank', 'Other', 'FlagClear')];
+        assert.deepEqual([...bankPaired(refs)], [refs[0]]);
+    });
+
     test('the command of a COP line is not a reference to the routine of that name', withProject(({ root }) => {
         writeText(root, 'tree/g/a.asm', '---------------------------------------------\nUser {\n    COP [AnimOnce]\n    COP [AnimOnce] ( &AnimOnce )\n    RTL\n}\n');
         writeText(root, 'tree/g/b.asm', '---------------------------------------------\nAnimOnce {\n    RTL\n}\n');
         const refs = loadAsmTree(join(root, 'tree')).refs.filter(r => r.to === 'AnimOnce');
         assert.equal(refs.length, 1, 'only the operand');
+    }));
+
+    test('the command of a string is not a reference, `*` reads a bank and `!` a module member (brainlord-R1)', withProject(({ root }) => {
+        writeText(root, 'tree/g/a.asm', '---------------------------------------------\ntext_a `Hello[TypingSoundStop]\\\n[TypingSoundStop][JMP:&TypingSoundStop]`\n---------------------------------------------\ntbl [\n  t < !TypingSoundStop >\n]\n---------------------------------------------\nUser {\n    LDA #$&TypingSoundStop\n    LDA #$*TypingSoundStop\n    RTL\n}\n');
+        writeText(root, 'tree/g/b.asm', '---------------------------------------------\nTypingSoundStop {\n    RTL\n}\n');
+        const refs = loadAsmTree(join(root, 'tree')).refs.filter(r => r.to === 'TypingSoundStop');
+        assert.deepEqual(refs.map(r => `${r.fromLabel} ${r.form}`), ['text_a short', 'tbl module', 'User short', 'User bank']);
     }));
 
     test('a string line continued with `\\` does not open a label', withProject(({ root }) => {
@@ -238,6 +263,23 @@ describe('blocks verify: a retyped part', () => {
         assert.deepEqual(unitsInsideRetyped(tree, starts, new Set(['next_part'])), ['after_next']);
         assert.deepEqual(unitsInsideRetyped(tree, starts, new Set()), []);
     }));
+});
+
+describe('blocks verify: a Binary split', () => {
+    const starts = new Map([['actor_def', 0x1000], ['sFA_diary_menu', 0x1A3F], ['diary_tail', 0x1B00], ['new_cut', 0x1A80]]);
+    const back = (r: ReturnType<typeof splitBackRules>, s: string) => r.splitBack.reduce((acc, [re, src, d]) => acc.replace(re, (_m, off) => `${src}+${(d + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), s);
+    test('a new label is written back as the part it was cut from plus the distance', () => {
+        const r = splitBackRules(new Map([['new_cut', 'actor_def']]), starts, () => false);
+        assert.equal(back(r, '@new_cut+2'), '@actor_def+A82');
+        assert.equal(r.rawAt.get(0x1A80), 'actor_def+A80');
+    });
+    test('a cut at a label the old text already had keeps its name, and a chain stops there (iog-R1)', () => {
+        const had = (l: string) => l === 'sFA_diary_menu' || l === 'actor_def';
+        const r = splitBackRules(new Map([['sFA_diary_menu', 'actor_def'], ['diary_tail', 'sFA_diary_menu']]), starts, had);
+        assert.equal(back(r, '@sFA_diary_menu'), '@sFA_diary_menu');
+        assert.equal(back(r, '@diary_tail'), '@sFA_diary_menu+C1');
+        assert.equal(r.rawAt.has(0x1A3F), false);
+    });
 });
 
 describe('command line', () => {

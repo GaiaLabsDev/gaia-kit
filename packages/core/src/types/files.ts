@@ -44,6 +44,8 @@ export class ChunkFile {
   group?: string;
   scene?: string;
   base?: number;
+  /** A block's `origin`: its 2-byte pointers count from where this file or block is placed (rebuild) */
+  origin?: string;
   referenceManager?: ReferenceManager;
   isFile: boolean;
   struct?: string;

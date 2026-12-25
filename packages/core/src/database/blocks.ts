@@ -25,6 +25,12 @@ export class DbBlock {
   public postProcess?: string;
   public order?: number;
   public base?: number;
+  /**
+   * The file or block that the block's 2-byte pointers count from: each is written `target - origin`, wherever
+   * the origin is placed. Instead of `base`, which counts from the block's own start; the database sets `base` from it
+   * (block start - origin start) for the extraction.
+   */
+  public origin?: string;
   public location: number;
   /**
    * Value of the D register in this block's code. A direct page operand `$nn` (also `($nn)`, `[$nn]`, `($nn), Y`,
@@ -57,6 +63,7 @@ export class DbBlock {
     this.postProcess = data.postProcess ?? undefined;
     this.order = data.order ?? undefined;
     this.base = data.base ?? undefined;
+    this.origin = data.origin ?? undefined;
     this.direct = data.direct ?? undefined;
     this.index = data.index ?? undefined;
     this.indexY = data.indexY ?? undefined;

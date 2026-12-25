@@ -1,6 +1,6 @@
 /**
  * `json`: sets and removes single values in the region's plain JSON database files that no other command owns
- * (`stringTypes.json`, `structs.json`, `fileTypes.json`, `groups.json`), keeping the file's own layout, and checks the
+ * (`stringTypes.json`, `structs.json`, `fileTypes.json`, `groups.json`, `records.json`), keeping the file's own layout, and checks the
  * result with the scratch extract, rebuild and byte-exact test of `blocks`. The same operations go into a `blocks`
  * spec as `{ "op": "json", ... }`, which is the way while a region does not build yet: there they
  * are checked together with the rest of the spec.
@@ -30,7 +30,7 @@ import { normalizeBlocks, verifyRegroup } from '../blocks/blocks-verify.ts';
 import type { Snapshot } from '../blocks/blocks-verify.ts';
 
 /** The files this command edits -> the module field gaia-core reads each into. */
-export const JSON_FILES: Record<string, keyof DbGameRomModule> = { stringTypes: 'strings', structs: 'structs', fileTypes: 'fileTypes', groups: 'groups' };
+export const JSON_FILES: Record<string, keyof DbGameRomModule> = { stringTypes: 'strings', structs: 'structs', fileTypes: 'fileTypes', groups: 'groups', records: 'records' };
 /** The files other commands own, and what to use for them. */
 const OTHER_COMMAND: Record<string, string> = {
     blocks: 'npm run blocks', files: 'npm run blocks', transforms: 'npm run blocks', types: 'npm run blocks (op "types")',
@@ -152,12 +152,22 @@ export function editText(text: string, path: Key[], op: { set?: unknown; remove?
         }
         const value = JSON.stringify(op.set);
         if (at >= 0) { const n = members[at].node; return text.slice(0, n.start) + value + text.slice(n.end); }
-        const entry = `${JSON.stringify(last)}: ${value}`;
-        if (members.length === 0) return text.slice(0, node.start + 1) + entry + text.slice(node.end - 1);
+        // a new key in a file laid out one key per line is written the same way, in the file's indentation (evermore-R1)
+        const eol = text.includes('\r\n') ? '\r\n' : '\n';
+        const unit = /\n([ \t]+)"/.exec(text)?.[1] ?? '    ';
+        const pretty = (indent: string) => JSON.stringify(op.set, null, unit).replace(/\n/g, eol + indent);
+        if (members.length === 0) {
+            const isRoot = node.start === text.length - text.trimStart().length;
+            if (!isRoot && !text.trim().includes('\n')) return text.slice(0, node.start + 1) + `${JSON.stringify(last)}: ${value}` + text.slice(node.end - 1);
+            const outer = isRoot ? '' : lineIndent(node.start), inner = outer + unit;
+            return text.slice(0, node.start + 1) + eol + inner + `${JSON.stringify(last)}: ${pretty(inner)}` + eol + outer + text.slice(node.end - 1);
+        }
         const lastMember = members[members.length - 1];
         const sameLine = !text.slice(members[0].start, lastMember.start).includes('\n') && members.length > 1
             || !text.slice(node.start, lastMember.start).includes('\n');
-        const sep = sameLine ? ', ' : `,${text.includes('\r\n') ? '\r\n' : '\n'}${lineIndent(lastMember.start)}`;
+        const indent = lineIndent(lastMember.start);
+        const entry = `${JSON.stringify(last)}: ${sameLine ? value : pretty(indent)}`;
+        const sep = sameLine ? ', ' : `,${eol}${indent}`;
         return text.slice(0, lastMember.node.end) + sep + entry + text.slice(lastMember.node.end);
     }
     if (node.kind === 'array') {
@@ -226,13 +236,15 @@ export class JsonEdits {
         if (Object.hasOwn(OTHER_COMMAND, name)) { errors.push(`${where}: ${name}.json is not edited here: use ${OTHER_COMMAND[name]}`); return []; }
         if (!Object.hasOwn(JSON_FILES, name)) { errors.push(`${where}: ${name}.json: this command edits only ${Object.keys(JSON_FILES).map(f => f + '.json').join(', ')}`); return []; }
         const abs = join(this.project.dbDir, `${name}.json`);
-        if (!existsSync(abs)) { errors.push(`${where}: region '${this.project.region}' has no ${name}.json of its own; it takes it from the region it extends, so edit it there`); return []; }
+        // a region that extends another takes the file from there; a main region without the file starts one from {}
+        const own = existsSync(abs);
+        if (!own && this.project.mainExtractedDir !== null) { errors.push(`${where}: region '${this.project.region}' has no ${name}.json of its own; it takes it from the region it extends, so edit it there`); return []; }
         const path = op.path;
         if (!Array.isArray(path) || path.length === 0 || path.some(k => typeof k !== 'string' && typeof k !== 'number')) { errors.push(`${where}: 'path' must be a non-empty array of keys and indexes`); return []; }
         const hasSet = Object.hasOwn(op, 'set');
         if (op.remove !== undefined && op.remove !== true) { errors.push(`${where}: 'remove' must be true`); return []; }
         if (hasSet === (op.remove === true)) { errors.push(`${where}: give either 'set' or "remove": true`); return []; }
-        const t = this.files.get(name) ?? (() => { const text = readFileSync(abs, 'utf-8'); const e = { name, path: abs, before: text, after: text }; this.files.set(name, e); return e; })();
+        const t = this.files.get(name) ?? (() => { const text = own ? readFileSync(abs, 'utf-8') : '{}\n'; const e = { name, path: abs, before: text, after: text }; this.files.set(name, e); return e; })();
         let root: any;
         try { root = JSON.parse(t.after); } catch (e) { errors.push(`${where}: ${name}.json is not valid JSON: ${e}`); return []; }
         if (name === 'stringTypes') { const bad = slotProblem(root, path, hasSet ? op.set : undefined, op.remove === true); if (bad) { errors.push(`${where}: ${show(path)}: ${bad}`); return []; } }

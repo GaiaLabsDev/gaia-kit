@@ -8,6 +8,7 @@ import type { DbRoot } from '../database/root';
 import { BlockReader } from '../rom/extraction/blocks';
 import { BlockWriter } from '../rom/extraction/writer';
 import { RomWriter } from '../rom/rebuild/writer';
+import type { MovedBlock } from '../rom/rebuild/layout';
 import type { AsmBlock } from '../types/assembly';
 import { ChunkFile } from '../types/files';
 import { saveFileAsBinary } from '../utils/file';
@@ -63,17 +64,54 @@ export interface ByteExactResult {
  * keeps those of config.json, and nothing is written but the ROM.
  */
 export async function testByteExact(module: DbGameRomModule, options: ByteExactTestOptions): Promise<ByteExactResult> {
-    const {
-        romPath, romVariable = 'ROM_PATH', extractedPath = './extracted', extractCommand = 'npm run extract',
-        outPath = './rebuilt/pinned-test.smc', mapping,
-    } = options;
+    const { romPath, outPath = './rebuilt/pinned-test.smc' } = options;
+    const { original, root, sources } = await pinnedSources(module, options, { pinnedLayout: true });
+
+    const { romData, files, masterLookup } = await new RomWriter(root).repack(sources);
+    await saveFileAsBinary(outPath, romData);
+
+    const sha1 = createHash('sha1').update(romData).digest('hex');
+    const expectedSha1 = createHash('sha1').update(original).digest('hex');
+    let differing = Math.abs(original.length - romData.length);
+    for (let i = 0; i < Math.min(original.length, romData.length); i++) if (original[i] !== romData[i]) differing++;
+
+    const passed = sha1 === expectedSha1;
+    const differences = passed ? [] : describeDifferences(original, romData, files, masterLookup);
+    console.log(`ROM: ${resolve(outPath)}`);
+    console.log(`SHA-1: ${sha1}`);
+    console.log(`Original: ${expectedSha1} (${resolve(romPath!)})`);
+    console.log(passed ? 'PASS: byte-identical to the original ROM'
+        : `FAIL: ${differing} bytes differ from the original ROM (size ${romData.length}, original ${original.length})`);
+    for (const line of differences.slice(0, 20)) console.log(`  ${line}`);
+    if (differences.length > 20) console.log(`  ... and ${differences.length - 20} more`);
+    return { passed, sha1, expectedSha1, differing, differences, outPath };
+}
+
+/**
+ * Move test (brainlord-R2, iog-R3): the build of the byte-exact test, in which every file keeps its original size and
+ * place, except the blocks that `moveTest` moves (DbConfig.moveTest): they go into the room left, and their old ranges
+ * hold only the filler. Since nothing else moves or changes size, a read of an old range in an emulator is a fixed
+ * address of a moved block that the map does not know of. Writes the ROM to `outPath`.
+ */
+export async function buildMoveTest(module: DbGameRomModule, options: ByteExactTestOptions & { moveTest: NonNullable<DbConfig['moveTest']> })
+: Promise<{ romData: Uint8Array; moved: MovedBlock[]; root: DbRoot }> {
+    const { outPath = './rebuilt/move-test.smc', moveTest } = options;
+    const { root, sources } = await pinnedSources(module, options, { moveTest });
+    const { romData, moved } = await new RomWriter(root).repack(sources);
+    await saveFileAsBinary(outPath, romData);
+    return { romData, moved, root };
+}
+
+/** The sources of the byte-exact test, with `config` set in memory (pinnedLayout, or a move test) */
+async function pinnedSources(module: DbGameRomModule, options: ByteExactTestOptions, extra: Partial<DbConfig>) {
+    const { romPath, romVariable = 'ROM_PATH', extractedPath = './extracted', extractCommand = 'npm run extract', mapping } = options;
     if (!romPath || !existsSync(romPath)) throw new Error(`Original ROM not found: ${romPath ?? ''} (set ${romVariable} in .env.local)`);
     if (!existsSync(extractedPath)) throw new Error(`${extractedPath} not found; run ${extractCommand}`);
     assertExtractComplete(extractedPath, extractCommand);
 
     const exactModule = mapping ? byteExactModule(module, mapping) : module;
     const pinnedRoot = () => {
-        const config = { ...exactModule.config, pinnedLayout: true };
+        const config = { ...exactModule.config, ...extra };
         if (mapping) Object.assign(config, { keepPacked: true, uncompress: false });
         return DbRootUtils.fromGameModule({ ...exactModule, config });
     };
@@ -88,25 +126,7 @@ export async function testByteExact(module: DbGameRomModule, options: ByteExactT
         sources = [...sources.filter(file => !file.textData && !names.has(file.name)), ...fromRom];
     }
     assertAssets(root, sources, extractedPath, extractCommand);
-
-    const { romData, files, masterLookup } = await new RomWriter(root).repack(sources);
-    await saveFileAsBinary(outPath, romData);
-
-    const sha1 = createHash('sha1').update(romData).digest('hex');
-    const expectedSha1 = createHash('sha1').update(original).digest('hex');
-    let differing = Math.abs(original.length - romData.length);
-    for (let i = 0; i < Math.min(original.length, romData.length); i++) if (original[i] !== romData[i]) differing++;
-
-    const passed = sha1 === expectedSha1;
-    const differences = passed ? [] : describeDifferences(original, romData, files, masterLookup);
-    console.log(`ROM: ${resolve(outPath)}`);
-    console.log(`SHA-1: ${sha1}`);
-    console.log(`Original: ${expectedSha1} (${resolve(romPath)})`);
-    console.log(passed ? 'PASS: byte-identical to the original ROM'
-        : `FAIL: ${differing} bytes differ from the original ROM (size ${romData.length}, original ${original.length})`);
-    for (const line of differences.slice(0, 20)) console.log(`  ${line}`);
-    if (differences.length > 20) console.log(`  ... and ${differences.length - 20} more`);
-    return { passed, sha1, expectedSha1, differing, differences, outPath };
+    return { original, root, sources };
 }
 
 /** The files that left their original place, then the ranges that differ; ranges less than 16 bytes apart in one label are one */

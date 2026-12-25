@@ -37,3 +37,28 @@ test('every label with a reference to nothing is listed, across files', async ()
     assert.match(message, new RegExp(`Invalid operand '${name}'.* in ${label}: there is no such label`));
   }
 });
+
+test('an offset from the origin of a block that does not fit in 2 bytes fails the build (rs1-R3)', async () => {
+  const root = DbRootUtils.fromGameModule({
+    config: { memoryMode: 'Lo', cpuMode: 'Slow', compression: '' },
+    files: {}, blocks: {}, groups: {}, structs: {}, labels: {}, names: {}, rewrites: {}, transforms: {}, overrides: {},
+    mnemonics: {}, strings: {}, types: {}, headers: [], addrModes: snes.addressingModes, copdef: {},
+    fileTypes: { Block: { extension: 'asm', type: 'Block', isBlock: true } },
+  });
+  const make = (props) => [
+    Object.assign(new ChunkFile(root.fileExtLookup.asm, 'tbl'), { textData: 'tbl [\n  &Target\n]\n' }, props),
+    Object.assign(new ChunkFile(root.fileExtLookup.asm, 'code'), { textData: 'Target {\n RTS\n}\n' }),
+  ];
+  const message = await new RomWriter(root).repack(make({ base: 0x30000 })).then(() => assert.fail('the build passed'), (error) => error.message);
+  assert.match(message, /Offset out of range in tbl: 'Target' is \d+ bytes from the origin of the block, which does not fit in 2 bytes/);
+  // an origin counts from where that file is placed now
+  await new RomWriter(root).repack(make({ origin: 'code' }));
+});
+
+test('a block origin gives the block its base, and names a file or block (rs1-R3)', () => {
+  const root = { files: [{ name: 'stream', start: 0xB0000 }], blocks: [{ name: 'records', location: 0xC0000, origin: 'stream' }, { name: 'pool', location: 0xD0000, origin: 'records' }] };
+  DbRootUtils.resolveOrigins(root);
+  assert.deepEqual(root.blocks.map((b) => b.base), [0x10000, 0x10000]);
+  assert.throws(() => DbRootUtils.resolveOrigins({ files: [], blocks: [{ name: 'b', location: 0, origin: 'nothing' }] }), /origin 'nothing' is not the name of a file or block/);
+  assert.throws(() => DbRootUtils.resolveOrigins({ files: [], blocks: [{ name: 'b', location: 0, origin: 'b', base: 4 }] }), /both 'base' and 'origin'/);
+});
