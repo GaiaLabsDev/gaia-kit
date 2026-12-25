@@ -213,7 +213,7 @@ Checks, before anything is written:
 - No string may be mapped to two slots of one string type: the extractor reads both, and the rebuild writes one back as the other, so the byte-exact test fails. A duplicate that was there before is a warning.
 - Then the region is extracted and rebuilt in a scratch folder before and after, as in `blocks`: the new state must rebuild and pass the byte-exact test.
 
-While the region does not pass its byte-exact test yet, `json` writes nothing: put the operations into the `blocks` spec that fixes the region, as `{ "op": "json", "file": ..., "path": ..., "set": ... }`. There they are bootstrap operations, checked together with the rest of the spec. `--dry-run` prints the changed lines.
+While the region does not pass its byte-exact test yet, `json` writes nothing: put the operations into the `blocks` spec that fixes the region, as `{ "op": "json", "file": ..., "path": ..., "set": ... }`. There they are bootstrap operations, checked together with the rest of the spec. A file type that a `json` operation adds or changes counts for the `to-file` and `file` operations after it in the same spec, so a new type and the files that use it can go in one step. `--dry-run` prints the changed lines.
 
 ## census
 

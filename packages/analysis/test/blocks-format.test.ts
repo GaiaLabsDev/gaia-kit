@@ -108,6 +108,28 @@ describe('blocks: file and add-block', () => {
         try { assert.match(r.errors[0], /file type/); } finally { r.cleanup(); }
     });
 
+    test('a file type that an earlier json operation adds counts, a later one does not', async () => {
+        const typeOp = { op: 'json', file: 'fileTypes', path: ['Song'], set: { extension: 'bgm', type: 'Binary' } };
+        const add = { op: 'file', name: 'b', group: 'gfx', scene: '', start: 1, end: 2, type: 'Song' };
+        const withTypes = async (ops: unknown[]) => {
+            const p = makeProject();
+            writeJson(p.root, 'db-us/files.json', files);
+            writeJson(p.root, 'db-us/fileTypes.json', { Bitmap: { extension: 'bmp', type: 'Binary' } });
+            const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+            const errors: string[] = [], warnings: string[] = [];
+            const log = console.log; console.log = () => {};
+            try { return { plan: await planBlocks(project, ops, errors, warnings), errors, cleanup: p.cleanup }; }
+            finally { console.log = log; }
+        };
+        const r = await withTypes([typeOp, add]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.files.gfx[''].b, { start: 1, end: 2, type: 'Song' });
+        } finally { r.cleanup(); }
+        const late = await withTypes([add, typeOp]);
+        try { assert.match(late.errors[0], /or one that an earlier json operation adds/); } finally { late.cleanup(); }
+    });
+
     test('add-block adds a block of its own parts', async () => {
         const r = await plan([{ op: 'add-block', block: 'table_new', group: 'engine', parts: { table_new: { start: 80000, end: 80010, type: '&Binary' } } }]);
         try {

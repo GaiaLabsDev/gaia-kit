@@ -88,7 +88,7 @@
  *       Edits files.json. An existing file takes the keys given (`start`, `end`, `type`, `compressed`: true or false;
  *       `group` and `scene` move it); a new name needs `group`, `start`, `end` and `type` (`scene` defaults to "");
  *       `remove` drops the entry, and its bytes must then belong to something else in the same spec or stay unmapped.
- *       The type must be one of <db>/fileTypes.json. No two files may overlap, and no file may overlap a part.
+ *       The type must be one of <db>/fileTypes.json, or one an earlier json operation of the spec adds. No two files may overlap, and no file may overlap a part.
  *       The byte-exact test must pass after the change. Re-appliable.
  *
  *   { "op": "add-block", "block": "inventory_spritemap", "group": "system", "scene": "inventory",
@@ -705,7 +705,7 @@ function opToFile(w: Work, spec: Raw, where: string, errors: string[], fileNames
     const part = spec.part, type = spec.type;
     const group = (spec.group ?? 'system') as string, scene = (spec.scene ?? '') as string;
     if (typeof part !== 'string') { errors.push(`${where}: 'part' must be a part name`); return; }
-    if (typeof type !== 'string' || !(type in fileTypes)) { errors.push(`${where}: 'type' must be a file type of <db>/fileTypes.json`); return; }
+    if (typeof type !== 'string' || !(type in fileTypes)) { errors.push(`${where}: 'type' must be a file type of <db>/fileTypes.json, or one that an earlier json operation adds`); return; }
     if (typeof group !== 'string' || !PATH_PART.test(group) || typeof scene !== 'string' || (scene !== '' && !PATH_PART.test(scene))) { errors.push(`${where}: 'group'/'scene' must be folder names`); return; }
     const existing = Object.values(w.files).flatMap(g => Object.values(g)).find(s => part in s);
     if (existing) {
@@ -835,7 +835,7 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     const name = spec.name;
     if (typeof name !== 'string' || !IDENT.test(name)) { errors.push(`${where}: 'name' must be a valid identifier`); return; }
     for (const k of ['start', 'end']) if (k in spec && (!Number.isInteger(spec[k]) || (spec[k] as number) < 0)) { errors.push(`${where}: '${k}' must be a non-negative integer file offset`); return; }
-    if ('type' in spec && (typeof spec.type !== 'string' || !(spec.type in fileTypes))) { errors.push(`${where}: 'type' must be a file type of <db>/fileTypes.json`); return; }
+    if ('type' in spec && (typeof spec.type !== 'string' || !(spec.type in fileTypes))) { errors.push(`${where}: 'type' must be a file type of <db>/fileTypes.json, or one that an earlier json operation adds`); return; }
     if ('compressed' in spec && typeof spec.compressed !== 'boolean') { errors.push(`${where}: 'compressed' must be true or false`); return; }
     if ('group' in spec && (typeof spec.group !== 'string' || !PATH_PART.test(spec.group))) { errors.push(`${where}: 'group' must be a folder name`); return; }
     if ('scene' in spec && (typeof spec.scene !== 'string' || (spec.scene !== '' && !PATH_PART.test(spec.scene)))) { errors.push(`${where}: 'scene' must be a folder name or ""`); return; }
@@ -1105,11 +1105,12 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
             case 'split-part': opSplitPart(w, spec, where, errors, warnings, fileNames); break;
             case 'join-parts': opJoinParts(w, spec, where, errors); break;
             case 'type': opType(w, spec, where, errors); break;
-            case 'to-file': opToFile(w, spec, where, errors, fileNames, fileTypes); break;
+            // a file type that an earlier json operation of this spec adds counts
+            case 'to-file': opToFile(w, spec, where, errors, fileNames, w.json.current('fileTypes') ?? fileTypes); break;
             case 'file-tail': opFileTail(w, spec, where, errors, fileNames); break;
             case 'types': case 'overrides': case 'copdef': case 'rewrites': case 'labels': w.log.push(...w.database.apply(spec, where, errors)); break;
             case 'json': w.log.push(...w.json.apply(spec, where, errors)); break;
-            case 'file': opFile(w, spec, where, errors, fileNames, fileTypes); break;
+            case 'file': opFile(w, spec, where, errors, fileNames, w.json.current('fileTypes') ?? fileTypes); break;
             case 'add-block': opAddBlock(w, spec, where, errors, fileNames); break;
             case 'part': opPart(w, spec, where, errors, warnings, fileNames); break;
         }

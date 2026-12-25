@@ -250,6 +250,12 @@ export class JsonEdits {
 
     get size(): number { return [...this.files.values()].filter(t => t.after !== t.before).length; }
 
+    /** A file as the operations so far leave it (parsed), or undefined when none touched it. */
+    current(name: string): Record<string, unknown> | undefined {
+        const t = this.files.get(name);
+        return t ? JSON.parse(t.after) : undefined;
+    }
+
     /** The checks over the whole new file: duplicate characters in stringTypes. */
     finish(errors: string[], warnings: string[]): void {
         const t = this.files.get('stringTypes');
