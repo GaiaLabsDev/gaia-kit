@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · iog-R2 · blocks
+The ?INCLUDE closure check of `blocks` compares references, not file pairs: a reference without an ?INCLUDE before, that a cut moves into a new file, is not new. Only a reference that had an ?INCLUDE, or did not exist, fails the spec.
+Run: the dry run of the Case again. Expect: a warning "49 file pair(s) ... (48 before, none from a new reference)" and no refusal.
+
 ## 2026-12-25 · rs1-R3 · blocks.json origin, chains
 A block of 2-byte offsets can name the file or block they count from: `"origin": "map_stream_16_8000"`, set with `{ "op": "set", "blocks": [...], "base": null, "origin": "<name>" }`. Unlike `base`, it stays right when the build moves the block or its targets. An offset that does not fit in 2 bytes now fails the build instead of being written wrong. The files of a chain are placed in the order of their original place, so files.json may group them by scene.
 Run: the `set` above with `--dry-run`. Expect: "text: N labels compared, N identical" and the byte-exact test passing. In a free layout, a target too far from its origin fails with "Offset out of range"; a chain keeps such files together.

@@ -144,7 +144,7 @@ Expected exceptions: header fields, a core change (see [13](13-core-changes-and-
 When you make blocks movable or change their sizes, the packer may reorder the ROM. From then on the gate is:
 
 - the text of every label is unchanged (`blocks` checks this),
-- 0 undefined references, a closed `?INCLUDE` set, and 2-byte references still inside one bank,
+- 0 undefined references, no new reference without an `?INCLUDE` (one that had none before keeps counting as old when a cut moves it to another file), and 2-byte references still inside one bank,
 - the same recorded input on the old and new build gives the same screens (`compare_runs`).
 
 ## Second region
