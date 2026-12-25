@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · evermore-R4 · structs
+A list that ends after a record of certain variants (a token with bit 7 set) needs no new feature: chain the records, a record that goes on has the next one as its last member (`"types": ["Byte", "expr[1]"]`), a last record has not. Core guide 07, "A list that ends after a record, not at a delimiter".
+Run: a `blocks` dry run that types one expression this way (evermore us). Expect: the byte-exact test passing.
+
 ## 2026-12-25 · rs1-R8 · records.json
 A record of records.json may name a direct page long pointer and the routines that set it, `"longPointers": { "temp121C": ["BattleUnitPointer"] }`. After such a call, `LDA #$71` stored to the pointer's low byte prints as `LDA #$RB_battleUnit_action`, and `LDY #$0074` before `[dp], Y` as `LDY #$R_battleUnit_target`, with the same bytes. Core guide 06, "Through a direct page long pointer".
 Run: `{ "op": "json", "file": "records", "path": ["battleUnit"], "set": { "fields": { "place": 112, "action": 113, "target": 116 }, "longPointers": { "temp121C": ["BattleUnitPointer"] } } }` in a `blocks` spec with `--dry-run` (rs1 jp). Expect: the byte-exact test passing and BattleMenuDispatch, loc_005180 and BattleUnitPlace reading differently.
