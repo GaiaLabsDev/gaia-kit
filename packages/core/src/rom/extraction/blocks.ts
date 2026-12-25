@@ -68,6 +68,8 @@ export class BlockReader {
   public _direct?: number;
   /** What the routine pushed: the value when known, and its size in bytes (undefined: not known) */
   private _directStack: DirectStackEntry[] = [];
+  /** D set by overrides.json (`D`): file offset -> value, winning over the state that reaches it */
+  public _directOverrides = new Map<number, number>();
   /** State carried by forward branches to their target (file offset) */
   private _directPending = new Map<number, DirectState>();
   /** The instruction before ended the flow (BRA, JMP, RTS...): only branches reach the next one */
@@ -113,6 +115,9 @@ export class BlockReader {
             break;
           case 'B':
             this._stateManager.get('dataBank').set(parseInt(location), value);
+            break;
+          case 'D':
+            this._directOverrides.set(parseInt(location), value);
             break;
           case 'type':
             this._referenceManager.tryAddStruct(parseInt(location), value);
@@ -744,7 +749,8 @@ export class BlockReader {
    * Called before each instruction is read. Where a forward branch or jump of the routine lands, the state it carried is
    * merged with the state of the instruction before (a value that differs becomes unknown); after `BRA`, `JMP`, `RTS` and the
    * like, only the branches reach the instruction, so their state is taken; with none, the instruction is reached from
-   * elsewhere and starts like a routine (D of the part, A, X and Y not known, X and Y at the base of a slot).
+   * elsewhere and starts like a routine (D of the part, A, X and Y not known, X and Y at the base of a slot). A `D` key
+   * of overrides.json at the position then sets D, whatever reached it.
    */
   public enterInstruction(position: number): void {
     if (this._currentAsmBlock?.direct === undefined) return;
@@ -760,6 +766,9 @@ export class BlockReader {
         this._regs = { M: this._regs.M, XW: this._regs.XW, XD: 0, YD: 0 };
       }
     } else if (pending) this.mergeDirect(pending);
+    // overrides.json: D is known here, whatever reaches the instruction
+    const forced = this._directOverrides?.get(position);
+    if (forced !== undefined) this._direct = forced;
     this._directSeen.set(position, { ...this._regs });
   }
 

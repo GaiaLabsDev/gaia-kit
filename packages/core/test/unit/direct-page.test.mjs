@@ -192,3 +192,19 @@ test('a loop makes the registers unknown; a forward branch carries its state to 
   assert.equal(t._direct, 0x1200);
   assert.deepEqual(t.indexBase(false), { slot: 0 });
 });
+
+test('a D override sets D where it stands, over the state that reaches it (rs1-R1)', () => {
+  // LDX #$1F00, PHX, PLD, BRA forward: the loop head after the BRA is reached only by a later branch back
+  const r = reader({ direct: 0x1700 });
+  r._directOverrides = new Map([[20, 0x1F00]]);
+  run(r, [10, ['LDX', 'Immediate', [new Word(0x1F00)]], ['PHX', 'Stack'], ['PLD', 'Stack'], ['BRA', 'PCRelative', [], 20]]);
+  assert.equal(run(r, [20]), 0x1F00);
+  // without the override the head starts like a routine, with D of the part
+  const plain = reader({ direct: 0x1700 });
+  run(plain, [10, ['LDX', 'Immediate', [new Word(0x1F00)]], ['PHX', 'Stack'], ['PLD', 'Stack'], ['BRA', 'PCRelative', [], 20]]);
+  assert.equal(run(plain, [20]), 0x1700);
+  // it also wins over a known D that falls through
+  const known = reader({ direct: 0 });
+  known._directOverrides = new Map([[5, 0x0300]]);
+  assert.equal(run(known, [5]), 0x0300);
+});
