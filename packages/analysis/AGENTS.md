@@ -7,6 +7,7 @@ A baserom project describes a ROM in a database folder (`us/`, `jp/`, ...). `@ga
 ## Rules
 
 1. Change names, notes and blocks only with `names`, `merge` and `blocks`. Each takes a JSON spec, checks all of it first and writes nothing when one entry is wrong. Do not write a script or edit the JSON by hand for something these commands do.
+   Never write a script of your own that changes the database: not `blocks.json`, `files.json`, `types.json`, `overrides.json`, `copdef.json`, names or notes, not in a scratch copy, and not to port one region to another. A script may only read (the ROM, the extraction, an `audit --json` report) and write a spec or a report. If no command can make the change you need, or a command refuses a state you have to get out of, stop and request the feature from the user: say what it should do and which case needs it.
 2. Run every spec with `--dry-run` first and read the report.
 3. Run `npm run extract:lt` before you write a spec. It puts a `; {39414}` tag (decimal file offset) on each line; specs use these offsets. The tools refuse a tree that is incomplete or has no tags where they need them.
 4. Make one kind of change per step, then run the gate. When something changes, you then know why.

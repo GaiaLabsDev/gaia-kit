@@ -23,7 +23,7 @@ Keep an action plan in `plans/mapping/mapping-action-plan.md`: check boxes, evid
 
 ## One step
 
-1. Write the change: a spec for `blocks`, `names` or `merge`, or an edit of another database file.
+1. Write the change: a spec for `blocks`, `names` or `merge`, or an edit of another database file that no command covers. Never change the database with a script of your own (see rule 1 of `@gaialabs/analysis` AGENTS.md). If no command fits, request the feature instead.
 2. Dry run, if the tool has one. Read the report.
 3. Apply.
 4. Run the standard gate.
@@ -134,7 +134,7 @@ When you make blocks movable or change their sizes, the packer may reorder the R
 
 ## Second region
 
-Port from the finished region; do not map it again. Brain Lord matches code by instruction patterns (`jp-crosswalk.mjs`, `port-to-jp.mjs`) and generates the `jp/` files. Share what is equal (structs, RAM names, file types, groups) by spreading the first region's objects, and give each region its own baseline gate. Record the differences in one page.
+Port from the finished region; do not map it again. A script may find where something of the first region sits in the second (Brain Lord matches code by instruction patterns with `jp-crosswalk.mjs`), but it only reads: every entry is checked by hand (does the mapping make sense, do the bytes match) and goes in through `names`, `merge` and `blocks`. Never generate or rewrite the second region's files with a script; Brain Lord's `port-to-jp.mjs` is not the way to do it. Share what is equal (structs, RAM names, file types, groups) by spreading the first region's objects, and give each region its own baseline gate. Record the differences in one page.
 
 ## Final checklist
 
