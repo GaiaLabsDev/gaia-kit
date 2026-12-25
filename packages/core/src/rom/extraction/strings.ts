@@ -20,6 +20,21 @@ import { indexOfAny } from '../../utils';
 export class StringReader {
   public static readonly STRING_REFERENCE_CHARACTERS = ['~', '^'];
 
+  /** `type:byte` of the null map slots that a text used, warned once each (the text keeps them as `[XX]` values). */
+  private static readonly _nullSlots = new Set<string>();
+
+  /**
+   * A byte whose map slot is null: the map has a gap where the text has a character. Written as a value, so the
+   * rebuild stays exact, and warned once per string type and byte: give the slot its character, or move the map
+   * with `base` (or a second layer) so that it has no null where text occurs.
+   */
+  public static reportNullSlot(type: string, byte: number, location: number): void {
+    const key = `${type}:${byte}`;
+    if (StringReader._nullSlots.has(key)) return;
+    StringReader._nullSlots.add(key);
+    console.warn(`Warning: ${type} byte ${byte.toString(16).toUpperCase().padStart(2, '0')} at ${location.toString(16).toUpperCase().padStart(6, '0')} has a null slot in its map; written as [${byte.toString(16).toUpperCase().padStart(2, '0')}]`);
+  }
+
   private readonly _blockReader: BlockReader;
   private readonly _romDataReader: RomDataReader;
 
@@ -158,7 +173,7 @@ export class StringReader {
                 found = true;
                 break;
               }
-            } else if(layer.base && c >= layer.base && c < layer.base + layer.map.length){
+            } else if(layer.base && c >= layer.base && c < layer.base + layer.map.length && layer.map[c - layer.base] != null){
               builder.push(layer.map[c - layer.base]);
               found = true;
               break;
@@ -179,8 +194,9 @@ export class StringReader {
           if (index >= 0 && index < currentLayer.map.length && currentLayer.map[index] != null) {
             builder.push(currentLayer.map[index]);
           } else {
-            // Fallback for unknown characters
-            builder.push(`[${c.toString(16).toUpperCase()}]`);
+            // a byte with no character: a two-digit value (`[1F]`); a null slot that the text uses is a gap in the map
+            if (index >= 0 && index < currentLayer.map.length) StringReader.reportNullSlot(stringType.name, c, strLoc);
+            builder.push(`[${c.toString(16).toUpperCase().padStart(2, '0')}]`);
           }
         }
       }

@@ -39,7 +39,9 @@ All text types are defined in `stringTypes.json`. None is built in. Each key bec
 | `on` | A byte that switches to this layer |
 | `shiftBit` | One bit of the byte is not part of the index: the bits above it move down by one. With `4`, `$20` is index 16 |
 
-An unmapped byte is kept as a value, `[F9]`, and rebuilds to the same byte. So a type is usable before its map is complete. Never guess a glyph: look at the font graphics.
+An unmapped byte is kept as a two-digit value, `[F9]` or `[1F]`, and rebuilds to the same byte. So a type is usable before its map is complete. Never guess a glyph: look at the font graphics.
+
+A `null` slot is a gap in the map, not a character. When a text uses it, the byte is written as a value too, and the extraction warns once per string type and byte: give the slot its character, or start the layer later with `base` (or add a second layer) so that rows of unused bytes are not in the map at all.
 
 The reverse is dangerous: **a character that is in no map disappears on rebuild without a message.** Check the size of edited text.
 
