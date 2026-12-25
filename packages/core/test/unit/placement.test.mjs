@@ -177,3 +177,20 @@ test('a chain is laid out in the order of its files in the ROM, whatever order f
   assert.deepEqual(layout.chains.get('c').map((f) => f.name), ['early', 'late']);
   assert.ok(files[0].location > files[1].location);
 });
+
+test('a free layout that would grow the ROM is packed again by subset sum (rs1-R4)', () => {
+  // largest first leaves too little room in the two pages (the first ends at the header), and the 64-byte files go to a
+  // third; two pages can hold all
+  const sizes = [16150, 16203, 16499, 16466, 64, 64];
+  const rom = new Uint8Array(0x10000).fill(0xEE);
+  let at = 0;
+  const entries = sizes.map((size, i) => { const e = { name: `f${i}`, start: at, end: at + size }; at += size; return e; });
+  entries.push({ name: 'cross', start: at, end: at + 8, crossPage: true });
+  const files = entries.map((e) => load(e, rom));
+  const layout = new RomLayout(files, { ...root, config: { ...config, memoryMode: 'Lo', pinnedLayout: false }, files: entries.map((e) => new DbFile({ type: 'Bin', ...e })) });
+  const log = console.log; console.log = () => {};
+  let pages;
+  try { pages = layout.organize(); } finally { console.log = log; }
+  assert.equal(pages, 2);
+  assert.ok(files.every((f) => f.location + f.size <= 0x10000), files.map((f) => `${f.name} ${f.location}`).join(', '));
+});
