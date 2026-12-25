@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.19 (2026-12-25)
+
+- core: records.json names fields reached through a direct page long pointer
+- guide 03: set up GaiaMesen from a release or the local build, one server per game in gaia-games; report server problems as `mesen` requests
+- core: the move test is the byte-exact build with the named blocks moved
+- core: a move-test build moves the movable blocks and fills their old ranges
+- core: records.json names the fields of records in RAM reached through a pointer
+- core: a labels.json bank of work RAM prints an immediate by its RAM name
+- core: a free layout that would grow the ROM is packed again by subset sum
+- blocks: the ?INCLUDE closure check compares references, not file pairs
+- core: blocks count offsets from a named origin, an offset that does not fit fails, chains in ROM order
+- core: a D key in overrides.json sets the direct page register
+- guide 18: tool agent prompts follow the request queue (claim, triage, tags, CHANGES.md); one prompt for one request
+- requests: status tags, claims by branch, triage, and CHANGES.md for mapping agents
+
 ## 1.0.18 (2026-12-25)
 
 - guide 19: how to write code pages; the patch guide covers the assembler syntax, no page points to gaia-knowledge
