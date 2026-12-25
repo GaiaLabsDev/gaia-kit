@@ -106,10 +106,16 @@ export class BlockReader {
       for (const [register, value] of Object.entries(overrides)) {
         switch (register) {
           case 'M':
-            this._stateManager.get('statusFlags').setFlag(parseInt(location), StatusFlags.AccumulatorMode, value === 1);
+            this._stateManager.overrideFlag(parseInt(location), StatusFlags.AccumulatorMode, value === 1);
             break;
           case 'X':
-            this._stateManager.get('statusFlags').setFlag(parseInt(location), StatusFlags.IndexMode, value === 1);
+            this._stateManager.overrideFlag(parseInt(location), StatusFlags.IndexMode, value === 1);
+            break;
+          case 'returnM':
+            this._stateManager.returnFlag(parseInt(location), StatusFlags.AccumulatorMode, value === 1);
+            break;
+          case 'returnX':
+            this._stateManager.returnFlag(parseInt(location), StatusFlags.IndexMode, value === 1);
             break;
           case 'B':
             this._stateManager.get('dataBank').set(parseInt(location), value);
@@ -246,10 +252,33 @@ export class BlockReader {
     return name;
   }
 
+  private static readonly _entryReported = new Set<number>();
+
+  /**
+   * A routine or label is reached with another M or X than the one it is read with (the first way in decides). Warns
+   * once per location, unless an override there settles it or the routine sets the size itself first. Mostly a sign of a misread: a caller or the routine is read
+   * with the wrong state, or a callee before it returns in another state (`returnM`).
+   */
+  private reportEntryDisagreement(loc: number, stored: number, other: number): void {
+    const mask = StatusFlags.AccumulatorMode | StatusFlags.IndexMode;
+    const differ = (stored ^ other) & mask;
+    if (!differ || this._stateManager.flagOverrides.has(loc) || BlockReader._entryReported.has(loc)) return;
+    // a routine that sets the size itself (SEP or REP first, after pushes such as PHP) reads the same either way
+    const rom = this._romDataReader.romData;
+    let at = loc;
+    while ([0x08, 0x8B, 0xDA, 0x5A, 0x48, 0x0B, 0x4B].includes(rom[at])) at++;
+    if ((rom[at] === 0xE2 || rom[at] === 0xC2) && (rom[at + 1] & differ) === differ) return;
+    BlockReader._entryReported.add(loc);
+    const f = (p: number) => `M=${p & StatusFlags.AccumulatorMode ? 1 : 0} X=${p & StatusFlags.IndexMode ? 1 : 0}`;
+    const from = this._romDataReader.position.toString(16).toUpperCase().padStart(6, '0');
+    console.warn(`Warning: ${loc.toString(16).toUpperCase().padStart(6, '0')} is read with ${f(stored)}, but the reference near ${from} reaches it with ${f(other)}`);
+  }
+
   public updateRegisterState(loc: number, reg: Registers): void {
     for (const [key, value] of Object.entries(reg.value)) {
       if (value === undefined || value === null) continue;
-      this._stateManager.get(key).tryAdd(loc, value);
+      const bucket = this._stateManager.get(key);
+      if (!bucket.tryAdd(loc, value) && key === 'statusFlags') this.reportEntryDisagreement(loc, bucket.get(loc)!, value);
     }
     // if (reg.accumulatorFlag !== undefined) {
     //   this._stateManager.tryAddAccumulatorFlag(loc, reg.accumulatorFlag);

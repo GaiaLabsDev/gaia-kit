@@ -69,10 +69,13 @@ audit                    summary: coverage per group, most referenced labels, gr
 audit --blocks           one row per block (add --group=<name>)
 audit --block=<name>     one block: its labels, notes, includes and references
 audit --matrix           file-to-file references, sorted by count (--top=N)
-audit --json=<path>      the full report as JSON; the only thing audit ever writes
+audit --json=<path>      the full report as JSON
+audit --returns=<spec>   routines that return with another accumulator size, as a blocks spec of returnM overrides
 ```
 
-Prefer `--json` when you want to process the result.
+Prefer `--json` when you want to process the result. Audit writes only these two files, never the database.
+
+`--returns` reads each routine of the extract in order (branches are not followed). A routine whose every `RTS`/`RTL` comes after the `SEP`/`REP #$20` it starts with, and no `PLP` restores the state, is proposed as `returnM`. One that switches and switches back is left out. One whose exits differ is listed as "varies": its callers need an `M` override after the call. Read each routine, then apply the spec with `blocks` (`--dry-run` first). Signs that a routine returns with another size: right after a call to it, `AND #$FF` or `CMP #$xx` followed by `BRK` or `COP`, or the extraction's warning that a label is reached with another M than it is read with.
 
 ## names
 
@@ -170,7 +173,7 @@ Five operations change how the extractor reads the ROM instead of the blocks: ne
 | Operation | Effect |
 |---|---|
 | `{ "op": "types", "set": { "1234": "Binary", "5678": null } }` | The type of the label at a file offset (`types.json`). `null` removes it. |
-| `{ "op": "overrides", "set": { "1234": { "M": 1, "X": 0 }, "5678": null } }` | The processor state at a file offset (`overrides.json`), the whole entry. |
+| `{ "op": "overrides", "set": { "1234": { "M": 1, "X": 0 }, "5678": null } }` | The processor state at a file offset (`overrides.json`), the whole entry. `M` and `X` change only the flag named; `returnM`/`returnX` at a routine's entry set the state after every call to it. |
 | `{ "op": "copdef", "set": { "Cop09": { "id": 9, "parts": ["Word", "&Code"] } } }` | One COP command (`copdef.json`), the whole entry, list parts included. A region that takes its copdef from the region it extends edits it there. |
 | `{ "op": "rewrites", "set": { "575459": 575426 } }` | `rewrites.json`: every reference to the first offset is written as the label at the second plus the distance (`&loc_08C7C2+21`): a pointer or jump into the middle of an instruction, a table or a file. The second offset must have a label. `null` removes an entry. |
 | `{ "op": "labels", "set": { "34587": "$3" } }` | `labels.json`: the operand text written for the instruction at an offset (a bank number, `^label`, `""`), in the form the region's labels.json uses. `null` removes an entry. |

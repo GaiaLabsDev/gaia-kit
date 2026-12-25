@@ -33,6 +33,34 @@ export class ProcessorStateManager {
   // public readonly indexFlags = new MapExt<number, boolean | null>();
   // public readonly bankNotes = new MapExt<number, number | null>();
   public readonly stackPositions = new MapExt<number, number>();
+  /**
+   * Overrides of single status flags (overrides.json `M`, `X`): per location the flags an override names (`mask`) and
+   * their values. Applied over the state that arrives there, after any stored state, so an override changes only what
+   * it names and always wins: `{ "M": 0 }` makes A 16-bit and leaves X as it is.
+   */
+  public readonly flagOverrides = new Map<number, { mask: number; value: number }>();
+
+  /**
+   * The state a routine returns in (overrides.json `returnM`, `returnX` at the routine's entry): after each JSR or JSL to
+   * it the reader sets these flags, for a routine that changes M or X before its RTS or RTL without restoring them.
+   */
+  public readonly returnFlags = new Map<number, { mask: number; value: number }>();
+
+  /** Records the value of one status flag a routine returns with. */
+  public returnFlag(location: number, flag: number, set: boolean): void {
+    const o = this.returnFlags.get(location) ?? { mask: 0, value: 0 };
+    o.mask |= flag;
+    o.value = set ? o.value | flag : o.value & ~flag;
+    this.returnFlags.set(location, o);
+  }
+
+  /** Records an override of one status flag at a location. */
+  public overrideFlag(location: number, flag: number, set: boolean): void {
+    const o = this.flagOverrides.get(location) ?? { mask: 0, value: 0 };
+    o.mask |= flag;
+    o.value = set ? o.value | flag : o.value & ~flag;
+    this.flagOverrides.set(location, o);
+  }
 
   private readonly _buckets: Record<string, MapExt<number, number>> = {};
 
@@ -68,6 +96,8 @@ export class ProcessorStateManager {
     //   reg.dataBank = bnk ?? undefined;
     // }
 
+    const o = this.flagOverrides.get(position);
+    if (o) reg.value['statusFlags'] = ((reg.value['statusFlags'] ?? 0) & ~o.mask) | o.value;
     const stack = this.stackPositions.get(position);
     if (stack !== undefined) {
       reg.stack.location = stack;

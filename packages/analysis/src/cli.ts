@@ -10,6 +10,7 @@ import { merge } from './notes/merge.ts';
 import { mergeCheckCli, pruneNotes } from './notes/merge-check.ts';
 import { applyNames, checkNames } from './notes/names.ts';
 import { runAudit } from './audit/audit.ts';
+import { writeReturnStates } from './audit/returns.ts';
 import { applyBlocks } from './blocks/blocks-edit.ts';
 import { runCensus } from './census/census.ts';
 import { applyJson } from './json/json-edit.ts';
@@ -28,13 +29,14 @@ const str = (v: string | boolean | undefined) => (typeof v === 'string' ? v : un
 
 const COMMANDS: Record<string, Command> = {
     audit: {
-        usage: 'audit [--blocks] [--group=<name>] [--block=<name>] [--matrix] [--top=N] [--json=<path>]',
+        usage: 'audit [--blocks] [--group=<name>] [--block=<name>] [--matrix] [--top=N] [--json=<path>] [--returns=<spec.json>]',
         summary: 'report coverage, fan-in and cross-file references (read-only)',
-        options: { blocks: flag, group: text, block: text, matrix: flag, top: text, json: text },
+        options: { blocks: flag, group: text, block: text, matrix: flag, top: text, json: text, returns: text },
         run(project, args, v) {
             const top = v.top === undefined ? undefined : Number(v.top);
             if (args.length > 0 || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
-            return runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, top, json: str(v.json) });
+            const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, top, json: str(v.json) });
+            return ok && typeof v.returns === 'string' ? writeReturnStates(project, v.returns) : ok;
         },
     },
     names: {
