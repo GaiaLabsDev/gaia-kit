@@ -120,7 +120,20 @@ Never use them to change the game. The extracted text must show what the ROM con
 - [ ] No `$@` followed by six hex digits, unless the target really has no label
 - [ ] SHA-1 unchanged after each batch
 - [ ] Only a few `.bXX` suffixes, and you know why each is there
-- [ ] A test that moves one movable block still boots
+- [ ] A test that moves one movable block still boots ([move test](#move-test))
+
+## Move test
+
+A normal rebuild puts unchanged blocks back where they were, so a fixed address that the map does not know of (a hard-coded pointer, a DMA source as a number) still works. The move test shows it. In gaia-games:
+
+```powershell
+npm run rebuild brainlord us -- --move-test
+```
+
+- Every movable block (`movable: true`, no `?BANK`) goes somewhere else; everything else keeps its original location, as in a pinned layout. The old ranges stay empty and hold one byte: `$00`, or the one of `--fill=FF`.
+- `--move-test=<block>,<block>` moves only those, for a block under test. A block with `?BANK` moves only inside its bank, where there is rarely room: make it movable first.
+- It writes `local/<game>/rebuilt/<region>/move-test.sfc` and `move-test.json`, and leaves the normal build alone. `move-test.json` lists each block's old ranges, as file offsets and SNES addresses (`C3:4712-C3:4AE0`), and where it went. The ROM may grow: the moved blocks need room of their own.
+- Play the move-test ROM in Mesen2 with a read breakpoint on each old range, and run the code of the blocks you moved. A read there is a fixed address the map does not know of; a hidden address only fails when its code runs.
 
 ## Module member types
 

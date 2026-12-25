@@ -62,6 +62,9 @@ export function formatUnplaced(u: UnplacedItem): string {
   return out.join('; ');
 }
 
+/** A block a move-test build moved: where it was (its runs in the original ROM) and where it went. */
+export interface MovedBlock { name: string; from: [number, number][]; to: number; size: number }
+
 /**
  * ROM layout planner
  * Converted from ext/GaiaLib/Rom/Rebuild/RomLayout.cs
@@ -84,6 +87,9 @@ export class RomLayout {
   private config: DbConfig;
   /** The files of each chain (files.json `chain`): those files.json lists in the order of their original place, then added ones by name */
   public readonly chains = new Map<string, ChunkFile[]>();
+  /** config.moveTest: the blocks moved, and their old ranges (kept empty) */
+  public readonly moved: MovedBlock[] = [];
+  private readonly movedFiles = new Set<ChunkFile>();
 
   constructor(files: ChunkFile[], root: DbRoot) {
     this.root = root;
@@ -106,6 +112,24 @@ export class RomLayout {
     const startOf = new Map(root.files.map(f => [f.name, f.start]));
     const rank = (f: ChunkFile) => order.has(f.name) ? startOf.get(f.name)! : Infinity;
     for (const chain of this.chains.values()) chain.sort((a, b) => rank(a) - rank(b) || (rank(a) === Infinity ? a.name.localeCompare(b.name) : 0));
+
+    // config.moveTest: the movable blocks (no `?BANK`) with a known original place, or those named in `only`
+    const moveTest = root.config.moveTest;
+    if (moveTest) {
+      const only = moveTest.only ? new Set(moveTest.only) : undefined;
+      for (const f of files) {
+        if (!f.type.isBlock || f.type.isPatch || f.originalLocation === undefined || !f.originalSize) continue;
+        if (only ? !only.has(f.name) : f.bank !== undefined) continue;
+        this.movedFiles.add(f);
+        const from = f.originalRuns?.map(r => [r.start, r.end] as [number, number]) ?? [[f.originalLocation, f.originalLocation + f.originalSize]];
+        this.moved.push({ name: f.name, from, to: -1, size: f.size });
+      }
+      if (only) {
+        const known = new Set(this.moved.map(m => m.name));
+        const missing = [...only].filter(n => !known.has(n));
+        if (missing.length) throw new Error(`move test: not a block of the ROM: ${missing.join(', ')}`);
+      }
+    }
 
     // Filter out zero-size files and order: assembly first, then by size desc
     this.unmatchedFiles = files.filter(x => (x.size || 0) > 0)
@@ -139,7 +163,16 @@ export class RomLayout {
   }
 
   public organize(): number {
+    const pages = this.organizeLayout();
+    for (const m of this.moved) m.to = [...this.movedFiles].find(f => f.name === m.name)!.location;
+    return pages;
+  }
+
+  private organizeLayout(): number {
     if (this.config.pinnedLayout) return this.organizePinned(false);
+    // a move test changes the place of the blocks it moves only: everything else keeps its original location, as in a
+    // pinned layout, and the moved blocks go into the room left (their old ranges stay empty)
+    if (this.moved.length) return this.organizePinned(false);
     // files across a page, and split files larger than a page: placed by organizePinned in its free mode
     const PAGE_SIZE = RomProcessingConstants.PAGE_SIZE;
     if (this.unmatchedFiles.some(x => x.crossPage || (x.split && x.size > PAGE_SIZE))) return this.organizePinned(true);
@@ -280,13 +313,16 @@ export class RomLayout {
     const reserved: [number, number][] = [];
     const header = this.headerRange();
     if (header) reserved.push(header);
+    // config.moveTest: the old ranges of the blocks it moves stay empty
+    for (const m of this.moved) reserved.push(...m.from);
+    reserved.sort((a, b) => a[0] - b[0]);
 
     // Chains go first: pinned, at their original location; free, from the page they were in
     this.placeChains(reserved, maxPages, free);
 
     const pinned = new Set<ChunkFile>();
     const candidates = free ? [] : this.unmatchedFiles
-      .filter(f => f.originalLocation !== undefined && f.originalSize === f.size)
+      .filter(f => f.originalLocation !== undefined && f.originalSize === f.size && !this.movedFiles.has(f))
       .sort((a, b) => a.originalLocation! - b.originalLocation!);
     const displaced: string[] = [];
     for (const f of candidates) {
@@ -503,7 +539,11 @@ export class RomLayout {
         .filter(({ range: [a, b] }) => a < f.originalLocation! + (f.originalSize ?? f.size) && b > f.originalLocation!)
         .map((t) => t.name))];
       let hint: string | undefined;
-      if (f.originalSize !== undefined && f.originalSize !== f.size) {
+      if (this.movedFiles.has(f) && bankBound) {
+        hint = `move test: a block with ?BANK moves only inside its bank, and bank ${hexBank(f.bank!)} has no room outside its old place (the free room counted here includes the old ranges, which stay empty): make it movable to test it`;
+      } else if (this.movedFiles.size && bankBound) {
+        hint = `move test: the old ranges of the moved blocks stay empty and take the room of bank ${hexBank(f.bank!)}: name fewer blocks with --move-test=`;
+      } else if (f.originalSize !== undefined && f.originalSize !== f.size) {
         const d = f.size - f.originalSize;
         hint = `rebuilt size differs from its ROM range by ${d > 0 ? '+' : ''}${d} bytes, so it cannot keep its place: a wrong end, or data read as something that rebuilds to another size (an overlapping list, a misread instruction, a string written back another way), usually causes this`;
       } else if (takenBy.length) hint = 'another file now covers its original place: check the ends of the files named';

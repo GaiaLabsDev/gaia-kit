@@ -19,6 +19,7 @@ import { DbGroup } from './groups';
 import { resolveCompression } from '../compression';
 import type { DbGameRomModule, DbMemberType } from './modules';
 import type { DbRecord } from './records';
+import type { MovedBlock } from '../rom/rebuild/layout';
 import { BlockWriter } from '../rom/extraction/writer';
 import { BlockReader } from '../rom/extraction/blocks';
 import { RomWriter } from '../rom/rebuild/writer';
@@ -485,7 +486,7 @@ export class DbRootUtils {
   }
 
   public static async rebuildAllContent(root: DbRoot, inPath: string[], outPath: string, modules?: string[]) 
-  : Promise<{ masterLookup: Record<string, AsmBlock>, files: ChunkFile[], header: any, romData: Uint8Array }> {
+  : Promise<{ masterLookup: Record<string, AsmBlock>, files: ChunkFile[], header: any, romData: Uint8Array, moved: MovedBlock[] }> {
     var sourceFiles: ChunkFile[] = [];
 
     for(const path of inPath) sourceFiles = await this.applyFolder(root, path, sourceFiles);

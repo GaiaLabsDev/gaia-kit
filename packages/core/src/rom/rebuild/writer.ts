@@ -20,6 +20,7 @@ import { CpuMode, MemoryMapMode } from '../../types/addressing';
 import { dataRanges } from '../halves';
 import { CrossBankCheck } from './cross-bank';
 import { BuildErrors } from './errors';
+import type { MovedBlock } from './layout';
 //import { ConditionBlock } from './assembler';
 /**
  * The byte sum of the image the SNES sees: the largest power of two that fits, then the rest (itself mirrored up to a
@@ -63,6 +64,8 @@ export class RomWriter {
   private romSize? : number;
   public readonly root: DbRoot;
   public readonly crossBank: CrossBankCheck;
+  /** config.moveTest: the blocks the layout moved away from their original place */
+  public moved: MovedBlock[] = [];
 
   constructor(root: DbRoot) {
     this.root = root;
@@ -70,7 +73,7 @@ export class RomWriter {
   }
 
   public async repack(files: ChunkFile[], modules?: string[])
-  : Promise<{ masterLookup: Record<string, AsmBlock>, files: ChunkFile[], header: any, romData: Uint8Array }> {
+  : Promise<{ masterLookup: Record<string, AsmBlock>, files: ChunkFile[], header: any, romData: Uint8Array, moved: MovedBlock[] }> {
     // A pinnedOnly file type (filler) only holds space at its original location: without pinnedLayout it is left out.
     if (!this.root.config.pinnedLayout) files = files.filter(file => !file.type.pinnedOnly);
     const processor = new RebuildProcessor(this);
@@ -79,7 +82,7 @@ export class RomWriter {
     const header = this.writeHeaders(masterLookup);
 
     //await this.generatePatch();
-    return { masterLookup, files, header, romData: this.outBuffer! };
+    return { masterLookup, files, header, romData: this.outBuffer!, moved: this.moved };
   }
 
   public allocate(pages: number): void {
