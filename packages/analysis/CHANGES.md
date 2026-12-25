@@ -4,6 +4,9 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · evermore-R4 · structs
+A list that ends after a record of certain variants (a token with bit 7 set) needs no new feature: chain the records, a record that goes on has the next one as its last member (`"types": ["Byte", "expr[1]"]`), a last record has not. Core guide 07, "A list that ends after a record, not at a delimiter".
+Run: a `blocks` dry run that types one expression this way (evermore us). Expect: the byte-exact test passing.
 ## 2026-12-25 · evermore-R3 · blocks
 Where a retyped table's pointers lead into Binary data before it, the dry run no longer stops at "Unknown label '!...binary_00BBFD'" alone: it adds the `types` op that gives every such target a label, `{ "op": "types", "set": { "48125": "Binary", ... } }`. Put that op in the same spec, before the `type` op. Core guide 08, "Module member types".
 Run: the dry run of `map_tile_table` as `MapTileRefHigh` (evermore us). Expect: "97 pointer target(s) inside Binary data have no label" with the op; with it in the spec, the byte-exact test passes.

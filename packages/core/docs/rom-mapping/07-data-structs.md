@@ -112,6 +112,18 @@ Map an interpreted script as variants: one struct per opcode, the operands as me
 - An operand of variable length, such as an expression, is a nested list with its own delimiter. A `Binary` member with an end byte is wrong if that byte can occur inside: it did, in 1,422 blocks.
 - Cut the script pool where the interpreter's flow ends, and type each run.
 
+### A list that ends after a record, not at a delimiter
+
+Some lists have no end byte: an expression is a run of tokens, and the token with bit 7 set is the last. A list ends only at its delimiter, at a count (`Type[@N]`) or at the end of its part, so chain the records instead: a record that goes on ends with the next record as a member, `Type[1]` (one record), and a last record has no such member.
+
+```json
+"expr":      { "discriminator": 0, "types": ["Byte"] },
+"expr_05":   { "parent": "expr", "discriminator": 5,   "types": ["Byte", "expr[1]"] },
+"expr_85":   { "parent": "expr", "discriminator": 133, "types": ["Byte"] }
+```
+
+`expr_05` reads its operand, then the next token; `expr_85`, the same token as the last one, stops. An operand of type `expr[1]` reads the whole expression, and the rebuild writes the bytes back as they were, with no delimiter. With `&` logic one variant can stand for all last tokens when they share their operands, as terranigma eu does for its spawn tests (`spawn_test_more` goes on with `spawn_test[1]`, `spawn_test_end` stops). A script with no end at all (one that loops, or stops in a handler) is a list without a delimiter, which ends at the next label or the end of its part.
+
 ## Lists and their ends
 
 | Written | Meaning on rebuild |
