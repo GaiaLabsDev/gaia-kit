@@ -227,7 +227,7 @@ describe('command line', () => {
     }));
 
     test('every command has a help section', () => {
-        for (const name of ['audit', 'names', 'merge', 'blocks']) {
+        for (const name of ['audit', 'names', 'merge', 'blocks', 'census']) {
             const r = cli(PKG, 'help', name);
             assert.equal(r.status, 0, name);
             assert.ok(r.stdout.startsWith(`## ${name}\n`), name);

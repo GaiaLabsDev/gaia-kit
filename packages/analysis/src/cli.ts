@@ -11,6 +11,7 @@ import { mergeCheckCli, pruneNotes } from './notes/merge-check.ts';
 import { applyNames, checkNames } from './notes/names.ts';
 import { runAudit } from './audit/audit.ts';
 import { applyBlocks } from './blocks/blocks-edit.ts';
+import { runCensus } from './census/census.ts';
 
 type Values = Record<string, string | boolean | undefined>;
 interface Command {
@@ -57,10 +58,21 @@ const COMMANDS: Record<string, Command> = {
     },
     blocks: {
         usage: 'blocks <spec.json> [--dry-run]',
-        summary: 'regroup, cut, retype and rename blocks, verified by a scratch rebuild',
+        summary: 'regroup, cut, retype and rename blocks, and change types, overrides and copdef, verified by a scratch rebuild',
         options: { 'dry-run': flag },
         async run(project, args, v) {
             return args.length !== 1 ? null : (await applyBlocks(project, args[0], { dryRun: v['dry-run'] === true })).ok;
+        },
+    },
+    census: {
+        usage: 'census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--resolve [--max=N] [--no-unreached] [--log=<file.md>]]',
+        summary: 'turn a Mesen2 code/data log into a blocks spec: Code parts, M/X overrides, label types',
+        options: { out: text, gap: text, targets: text, resolve: flag, max: text, 'no-unreached': flag, log: text },
+        async run(project, args, v) {
+            const num = (s: string | boolean | undefined) => (typeof s === 'string' ? Number(s) : undefined);
+            const gap = num(v.gap), max = num(v.max);
+            if (args.length !== 1 || typeof v.out !== 'string' || [gap, max].some(n => n !== undefined && (!Number.isInteger(n) || n < 0))) return null;
+            return runCensus(project, args[0], { out: v.out, gap, max, targets: str(v.targets), resolve: v.resolve === true, unreached: v['no-unreached'] !== true, log: str(v.log) });
         },
     },
 };

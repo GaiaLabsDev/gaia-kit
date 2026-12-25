@@ -76,6 +76,9 @@
  *       after <db>/mnemonics.json (`D_name`, `F_name`), so their text changes on purpose: the check is that the byte-exact
  *       test still passes and no label appears or disappears.
  *
+ *   { "op": "types" | "overrides" | "copdef", "set": { ... } }
+ *       Change types.json, overrides.json or copdef.json, checked in the same scratch rebuild: src/blocks/database-edit.ts.
+ *
  * Validation, before anything is written (one error aborts everything):
  *   - structure: no part crosses a bank, no two parts overlap, a non-movable block lies in one bank and every block fits one
  *     bank, block and part names are unique and do not collide with each other or with files.json, identifiers are valid
@@ -99,6 +102,7 @@ import { addAliases } from '../lib/aliases.ts';
 import { bankFileName, loadJsonFile, serializeJson } from '../lib/notes-common.ts';
 import { replaceWords } from '../lib/asm-index.ts';
 import { verifyRegroup } from './blocks-verify.ts';
+import { DatabaseEdits } from './database-edit.ts';
 import type { BlocksFile, Snapshot } from './blocks-verify.ts';
 import { relPath } from '../project.ts';
 import type { Project } from '../project.ts';
@@ -125,6 +129,9 @@ const ALLOWED: Record<string, string[]> = {
     'to-file': ['op', 'part', 'with', 'type', 'group', 'scene', 'row', 'note'],
     'file-tail': ['op', 'file', 'at', 'name', 'type', 'block', 'group', 'scene', 'createGroup', 'row', 'note'],
     'set': ['op', 'block', 'blocks', 'part', 'parts', 'scene', 'group', 'order', 'movable', 'base', 'direct', 'index', 'indexY', 'createGroup', 'row', 'note'],
+    'types': ['op', 'set', 'row', 'note'],
+    'overrides': ['op', 'set', 'row', 'note'],
+    'copdef': ['op', 'set', 'row', 'note'],
 };
 
 interface Work {
@@ -146,6 +153,8 @@ interface Work {
     /** Parts a `join-parts` operation folded into the part before: their labels may disappear. */
     joined: Set<string>;
     sortedGroups: Set<string>;
+    /** types, overrides and copdef operations (src/blocks/database-edit.ts) */
+    database: DatabaseEdits;
     log: string[];
     changed: boolean;
 }
@@ -699,17 +708,8 @@ function opJoinParts(w: Work, spec: Raw, where: string, errors: string[]): void 
 
 // ---------------------------------------------------------------------------------------------------------------- command
 
-export async function applyBlocks(project: Project, specPath: string, options: BlocksOptions = {}): Promise<BlocksResult> {
-    const result: BlocksResult = { ok: false, errors: [], warnings: [], filesChanged: [] };
-    const errors = result.errors, warnings = result.warnings;
-
-    // ------------------------------------------------------------------ spec
-    const specAbs = resolve(specPath);
-    if (!existsSync(specAbs)) { errors.push(`spec file not found: ${specPath}`); return report(project, result, options); }
-    let raw: unknown;
-    try { raw = JSON.parse(readFileSync(specAbs, 'utf-8')); } catch (e) { errors.push(`spec is not valid JSON: ${e}`); return report(project, result, options); }
-    if (!Array.isArray(raw)) { errors.push('spec must be a JSON array of operations ({ "op": "merge" | "move-part" | "split-part" | "rename" | "set", ... })'); return report(project, result, options); }
-
+/** The state of the project, and the operations of a spec applied to a copy of it in memory (nothing is written). */
+export async function planBlocks(project: Project, raw: unknown[], errors: string[], warnings: string[]) {
     // ------------------------------------------------------------------ current state
     const blocksPath = join(project.dbDir, 'blocks.json');
     const blocksText = readFileSync(blocksPath, 'utf-8');
@@ -731,6 +731,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const currentFiles = JSON.parse(filesText) as Record<string, Record<string, Record<string, any>>>;
     for (const scenes of Object.values(currentFiles)) for (const scene of Object.values(scenes)) for (const name of Object.keys(scene)) fileNames.add(name);
     const fileTypes = project.fileTypes ?? JSON.parse(readFileSync(join(project.dbDir, 'fileTypes.json'), 'utf-8')) as Record<string, unknown>;
+    const db = await project.loadDb();
 
     const w: Work = {
         blocks: structuredClone(current),
@@ -745,6 +746,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         toFiles: new Set(),
         joined: new Set(),
         sortedGroups: new Set(Object.entries(current).filter(([, m]) => isSorted(m)).map(([g]) => g)),
+        database: new DatabaseEdits(project, db),
         log: [],
         changed: false,
     };
@@ -766,11 +768,14 @@ export async function applyBlocks(project: Project, specPath: string, options: B
             case 'type': opType(w, spec, where, errors); break;
             case 'to-file': opToFile(w, spec, where, errors, fileNames, fileTypes); break;
             case 'file-tail': opFileTail(w, spec, where, errors, fileNames); break;
+            case 'types': case 'overrides': case 'copdef': w.log.push(...w.database.apply(spec, where, errors)); break;
         }
     });
+    w.database.finish(errors);
+    if (w.database.size) w.changed = true;
     console.log(`Blocks: ${raw.length} operation(s)`);
     for (const l of w.log) console.log(l);
-    if (errors.length > 0) return report(project, result, options);
+    if (errors.length > 0) return null;
 
     // sorted groups stay sorted (new blocks go to their place by offset); emptied groups disappear
     for (const g of w.touched) {
@@ -778,6 +783,24 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         if (Object.keys(w.blocks[g]).length === 0) { delete w.blocks[g]; console.log(`  group ${g} is now empty and removed`); continue; }
         if (w.sortedGroups.has(g)) w.blocks[g] = Object.fromEntries(Object.entries<any>(w.blocks[g]).sort((a, b) => minStart(a[1]) - minStart(b[1])));
     }
+
+    return { blocksPath, blocksText, blocksEol, current, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w };
+}
+
+export async function applyBlocks(project: Project, specPath: string, options: BlocksOptions = {}): Promise<BlocksResult> {
+    const result: BlocksResult = { ok: false, errors: [], warnings: [], filesChanged: [] };
+    const errors = result.errors, warnings = result.warnings;
+
+    // ------------------------------------------------------------------ spec
+    const specAbs = resolve(specPath);
+    if (!existsSync(specAbs)) { errors.push(`spec file not found: ${specPath}`); return report(project, result, options); }
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(specAbs, 'utf-8')); } catch (e) { errors.push(`spec is not valid JSON: ${e}`); return report(project, result, options); }
+    if (!Array.isArray(raw)) { errors.push('spec must be a JSON array of operations ({ "op": "merge" | "move-part" | "split-part" | "rename" | "set", ... })'); return report(project, result, options); }
+
+    const plan = await planBlocks(project, raw, errors, warnings);
+    if (plan === null) return report(project, result, options);
+    const { blocksPath, blocksText, blocksEol, current, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w } = plan;
 
     if (!w.changed) { console.log('\nNothing to change.'); result.ok = true; return result; }
 
@@ -797,7 +820,8 @@ export async function applyBlocks(project: Project, specPath: string, options: B
 
     // ------------------------------------------------------------------ verification (scratch extract + rebuild, before and after)
     const snap = (blocks: BlocksFile, transforms: Record<string, any>, notes: Map<string, string>, files: Snapshot['files']): Snapshot => ({ blocks, transforms, blockNotes: Object.fromEntries(notes), files });
-    const verify = await verifyRegroup(project, await project.loadDb(), snap(current, currentTransforms, noteText, currentFiles), snap(w.blocks, w.transforms, w.notes, w.files), w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined);
+    const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef') };
+    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0);
     for (const e of verify.errors) errors.push(e);
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);
@@ -819,6 +843,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     if (JSON.stringify(w.blocks) !== JSON.stringify(current) || withEol(serializeBlocks(w.blocks), blocksEol) !== blocksText) writes.set(blocksPath, withEol(serializeBlocks(w.blocks), blocksEol));
     if (JSON.stringify(w.files) !== JSON.stringify(currentFiles)) writes.set(filesJsonPath, withEol(JSON.stringify(w.files, null, 2) + '\n', eolOf(filesText)));
     if (JSON.stringify(w.transforms) !== JSON.stringify(currentTransforms)) writes.set(transformsPath, withEol(JSON.stringify(w.transforms, null, 4) + '\n', eolOf(transformsText)));
+    for (const [p, text] of w.database.writes()) writes.set(p, text);
 
     // text that mentions a renamed block (names that are also labels are left alone)
     const textMap = new Map<string, string>();

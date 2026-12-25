@@ -65,6 +65,10 @@ export interface Snapshot {
     blockNotes: Record<string, string>;
     /** files.json; the module's own when absent. */
     files?: Record<string, Record<string, Record<string, any>>>;
+    /** types.json, overrides.json and copdef as the extractor sees them; the module's own when absent (src/blocks/database-edit.ts). */
+    types?: Record<string, string>;
+    overrides?: Record<string, Record<string, number>>;
+    copdef?: Record<string, any>;
 }
 
 export interface VerifyReport {
@@ -90,19 +94,22 @@ export function placementOf(blocks: BlocksFile, bankShift: number): Map<string, 
     return out;
 }
 
-async function quiet<T>(fn: () => Promise<T>): Promise<T> {
+export async function quiet<T>(fn: () => Promise<T>): Promise<T> {
     const saved = { log: console.log, warn: console.warn, info: console.info };
     console.log = console.warn = console.info = () => {};
     try { return await fn(); } finally { console.log = saved.log; console.warn = saved.warn; console.info = saved.info; }
 }
 
-function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
+export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
     return {
         ...db,
         blocks: structuredClone(s.blocks) as DbGameRomModule['blocks'],
         transforms: structuredClone(s.transforms) as DbGameRomModule['transforms'],
         blockNotes: { ...s.blockNotes },
         files: structuredClone(s.files ?? db.files),
+        types: structuredClone(s.types ?? db.types),
+        overrides: structuredClone(s.overrides ?? db.overrides),
+        copdef: structuredClone(s.copdef ?? db.copdef),
         config: { ...db.config, emitLineTracking: true },
     };
 }
@@ -113,7 +120,7 @@ interface Build {
     exact: { passed: boolean; differing: number } | null; exactFailure: string | null;
 }
 
-async function build(project: Project, db: DbGameRomModule, s: Snapshot, dir: string): Promise<Build> {
+export async function build(project: Project, db: DbGameRomModule, s: Snapshot, dir: string): Promise<Build> {
     const romPath = project.romPath();
     const { DbRootUtils, extractWithSweep, testByteExact } = project.core;
     const extracted = join(dir, 'extracted');
@@ -161,7 +168,7 @@ function closureGaps(tree: AsmTree): Set<string> {
  * `binarySplits` (new label -> the Binary part it was cut from): labels a `split-part` of raw data creates on purpose.
  * They may appear and their source part's hex text may shorten, but only if the byte-exact test passes.
  */
-export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set()): Promise<VerifyReport> {
+export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-blocks-'));
     try {
@@ -202,6 +209,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (!exactAfter && retyped.size) report.errors.push(`${retyped.size} retyped part(s) must keep the byte-exact test passing`);
         if (!exactAfter && joined.size) report.errors.push(`${joined.size} joined part(s) must keep the byte-exact test passing`);
         if (!exactAfter && toFiles.size) report.errors.push(`${toFiles.size} part(s) that became files must keep the byte-exact test passing`);
+        if (!exactAfter && databaseEdited) report.errors.push('changes to types, overrides or copdef must leave the byte-exact test passing');
 
         // ---------------------------------------------------------------- label sets and text
         for (const [label, files] of a.tree.duplicates) report.errors.push(`label '${label}' is defined in ${files.join(' and ')} after the change`);
@@ -217,8 +225,16 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (retyped.size) report.info.push(`retyped: ${retyped.size} part(s), their text changes and is checked by the byte-exact test`);
         if (binarySplits.size && a.failure) report.errors.push('Binary part splits need a rebuild to prove the bytes are unchanged');
         if (binarySplits.size) report.info.push(`binary splits: ${binarySplits.size} new data label(s), checked by the byte-exact test`);
-        if (lost.length) report.errors.push(`${lost.length} label(s) disappear: ${sample(lost)}`);
-        if (gained.length && labelsMayAppear && retyped.size) report.info.push(`labels: ${gained.length} new label(s) at targets of the retyped parts' pointers, checked by the byte-exact test`);
+        if (databaseEdited) {
+            // types, overrides and copdef change how the code is read: generated labels (ending in their file offset)
+            // may come and go, a label with a name of its own may not
+            const named = lost.filter(l => !/_[0-9A-F]{6}$/.test(l));
+            if (named.length) report.errors.push(`${named.length} named label(s) disappear: ${sample(named)}`);
+            report.info.push(`labels: ${lost.length} generated label(s) gone, ${gained.length} new (types, overrides or copdef changed; checked by the byte-exact test)`);
+        }
+        else if (lost.length) report.errors.push(`${lost.length} label(s) disappear: ${sample(lost)}`);
+        if (databaseEdited) { /* reported above */ }
+        else if (gained.length && labelsMayAppear && retyped.size) report.info.push(`labels: ${gained.length} new label(s) at targets of the retyped parts' pointers, checked by the byte-exact test`);
         else if (gained.length) report.errors.push(`${gained.length} label(s) appear: ${sample(gained)}`);
 
         const names = new Set<string>([...b.tree.files.keys(), ...a.tree.files.keys()]);
@@ -369,7 +385,8 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
                 }
             }
         }
-        if (different.length) report.errors.push(`the text of ${different.length} label(s) changes: ${sample(different)}; ${firstDiff}`);
+        if (different.length && databaseEdited) report.info.push(`text: ${different.length} label(s) read differently with the new types, overrides or copdef (npm run compare shows them): ${sample(different)}`);
+        else if (different.length) report.errors.push(`the text of ${different.length} label(s) changes: ${sample(different)}; ${firstDiff}`);
         report.info.push(`text: ${compared} labels compared, ${compared - different.length} identical; ${b.tree.labels.size} labels before, ${a.tree.labels.size} after`);
 
         // ---------------------------------------------------------------- includes and qualifiers

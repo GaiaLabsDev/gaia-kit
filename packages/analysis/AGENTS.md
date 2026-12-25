@@ -36,6 +36,8 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | Explain a block, a routine or a line | `merge` |
 | Find notes that no longer point at anything | `merge --check` |
 | Group routines into modules, cut or retype data, rename a block | `blocks` |
+| Change label types, M/X overrides or COP definitions | `blocks` (`types`, `overrides`, `copdef`) |
+| Turn an emulator code/data log into Code parts | `census`, then `blocks` |
 
 `--region=<name>` selects another region of the project (pass it to the `--check` commands too), `--project=<dir>` another project folder.
 
@@ -149,3 +151,27 @@ The spec is an array of operations, applied in order. The tool extracts and rebu
 | `{ "op": "set", "blocks": ["field_main"], "direct": 6144 }` or `{ "op": "set", "parts": ["p"], "index": 0, "indexY": 768 }` | gaia-core direct page names: `direct` is D at the start of each routine, `index`/`indexY` the base of the slot in X/Y. On a block or on parts (a part's value wins; parts take only these three). The text changes on purpose, so the rebuild must stay byte-identical. |
 
 Splitting data, `type`, `join-parts`, `to-file` and `file-tail` require the byte-exact test to pass. `to-file` leaves the block's other parts in the block, on both sides of the hole.
+
+Three operations change how the extractor reads the ROM instead of the blocks: never write `types.json`, `overrides.json` or `copdef.json` with a script.
+
+| Operation | Effect |
+|---|---|
+| `{ "op": "types", "set": { "1234": "Binary", "5678": null } }` | The type of the label at a file offset (`types.json`). `null` removes it. |
+| `{ "op": "overrides", "set": { "1234": { "M": 1, "X": 0 }, "5678": null } }` | The processor state at a file offset (`overrides.json`), the whole entry. |
+| `{ "op": "copdef", "set": { "Cop09": { "id": 9, "parts": ["Word", "&Code"] } } }` | One COP command (`copdef.json`), the whole entry, list parts included. A region that takes its copdef from the region it extends edits it there. |
+
+They may change the text anywhere and make generated labels (`code_0A1B2C`) come and go, so the checks are different: the normal build must assemble, the byte-exact test must pass after the change, and no label with a name of its own may disappear. They go in the same spec as the regroup they need, so a new COP layout and the parts its operands now fill are checked together, in one step.
+
+## census
+
+```
+census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--resolve [--max=N] [--no-unreached] [--log=<file.md>]]
+```
+
+Turns a Mesen2 code/data log (CDLv2, one flag byte per ROM byte) into a `blocks` spec: every run of executed code is cut out of its `Binary` part and typed `Code`, with the M/X state the log saw in an `overrides` operation (at the start of each run, at each executed jump target and routine entry, and after each executed `JSR`/`JSL`). Two runs in one 32 KB page are joined across the operands of an executed COP (sizes from copdef, lists included) or a gap of at most `--gap` (8) untouched bytes. A cut at a label that the current extract already has keeps that label. It needs a fresh tagged extract and the ROM, and writes only the spec.
+
+`--targets=<json>` adds what the log cannot show: `branchTargets` (hex offsets reached only by branches not taken), `pointerTargets` (routines that are pointed at but never ran: a Code part up to the first `RTS`, `RTL`, `RTI`, `JMP`, `JML`, `BRA` or `BRL`, with 16-bit M and X), `keepLabels` (data labels the code refers to, which must stay `binary_X`) and `keepRanges` (`{ "X": "Y" }`: data inside a Code run). Labels typed `Code` in `types.json` count as branch targets.
+
+`--resolve` then tries the spec in a scratch folder, again and again. Code discovery follows references out of executed code and may decode data; each pass types as `Binary` the start of every never-executed label that holds an instruction real code cannot have (a COP id without a definition, `WDM`, `STP`, `BRK`), then once those that executed code does not reach. When none is left it runs the byte-exact test: a branch into `Binary` types its target `Code`, an error inside never-executed code types that label `Binary`. It stops when the test passes (or after `--max`, 30, passes) and adds a `types` operation to the spec. `Binary` keeps the bytes, so a wrong decision only hides code. `--log` appends every decision with its reason to a Markdown table.
+
+Read the spec, then `blocks <spec.json> --dry-run` and `blocks <spec.json>`.

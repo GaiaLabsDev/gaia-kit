@@ -81,7 +81,7 @@ Prefer few large parts. One `Code` part for a run of routines plus names is bett
 
 1. Read the reset vector, map the boot code, and follow it to the main loop.
 2. Map the NMI and IRQ handlers, then the frame dispatch: a state variable, a table of handlers, or objects that install each other.
-3. Add the executed ranges of the [code/data log](03-emulator-and-tracing.md#codedata-log) as `Code` parts, with M/X overrides at their starts. Leave the gaps `Binary` for now.
+3. Add the executed ranges of the [code/data log](03-emulator-and-tracing.md#codedata-log) as `Code` parts, with M/X overrides at their starts. Leave the gaps `Binary` for now. `census` of @gaialabs/analysis writes this as a `blocks` spec from a Mesen2 log; with `--resolve` it also types `Binary` the never-run labels that decode as impossible code, until the byte-exact test passes.
 4. Extend by static tracing: branches not taken, jump tables, installed handlers. Brain Lord found another 38.5 KB this way.
 
 **Do not start with the vectors alone typed as `Code` and everything else `Binary`.** Discovery then runs into `Binary` parts without knowing M and X. RS1 got "Unknown COP command 95" on rebuild: data had been decoded as code.

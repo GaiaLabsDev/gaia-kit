@@ -11,3 +11,6 @@ export { runAudit } from './audit/audit.ts';
 export type { AuditOptions, BlockStats } from './audit/audit.ts';
 export { applyBlocks, serializeBlocks } from './blocks/blocks-edit.ts';
 export type { BlocksOptions, BlocksResult } from './blocks/blocks-edit.ts';
+export { buildCensus, resolveCensus, runCensus, readCdl, opcodeTable, copOperandSize, copPartSize } from './census/census.ts';
+export type { CensusOptions, CopLists } from './census/census.ts';
+export { planBlocks } from './blocks/blocks-edit.ts';

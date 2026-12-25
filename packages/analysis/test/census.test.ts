@@ -1,0 +1,118 @@
+/** The census helpers (CDL, instruction and COP operand sizes) and the database operations of `blocks`. */
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import * as core from '@gaialabs/core';
+import { copOperandSize, copPartSize, opcodeTable, readCdl } from '../src/census/census.ts';
+import type { CopLists } from '../src/census/census.ts';
+import { DatabaseEdits } from '../src/blocks/database-edit.ts';
+import { makeProject, writeJson, writeText, readText } from './helpers.ts';
+
+const lists = core as unknown as CopLists;
+
+describe('census', () => {
+    test('instruction sizes come from the addressing modes', () => {
+        const t = opcodeTable(core.snes.addressingModes as any);
+        assert.equal(t[0xA9], 'm');    // LDA #
+        assert.equal(t[0xA2], 'x');    // LDX #
+        assert.equal(t[0xC2], 1);      // REP #
+        assert.equal(t[0x22], 3);      // JSL long
+        assert.equal(t[0x60], 0);      // RTS
+        assert.equal(t[0x02], 'c');    // COP
+        assert.equal(t[0x80], 1);      // BRA
+        assert.equal(t[0x82], 2);      // BRL
+    });
+
+    test('COP operand types have their sizes', () => {
+        assert.deepEqual(['Byte', 'Word', '&Code', '@Code', 'Address', '&Code$81', '^Bank'].map(copPartSize), [1, 2, 2, 3, 3, 2, 1]);
+        assert.throws(() => copPartSize('Thing'), /unknown size/);
+    });
+
+    test('COP operands: plain parts, conditions, count and until lists', () => {
+        const copdef = {
+            Plain: { id: 1, parts: ['Word', '&Code'] },
+            Cond: { id: 2, parts: ['Byte'], conditions: [{ offset: 0, value: 0xFF, parts: ['Byte', 'Word'] }] },
+            Table: { id: 3, parts: ['Byte', 'Byte', { repeat: ['&Code'], count: '@1-@0+1' }] },
+            Until: { id: 4, parts: [{ repeat: ['Word'], until: [{ mask: 0x8000, value: 0x8000 }] }, '&Code'] },
+        };
+        // operands start at index 2 (opcode, id before them)
+        const at = (bytes: number[]) => new Uint8Array([0x02, ...bytes, 0, 0, 0, 0]);
+        assert.equal(copOperandSize(at([1, 0x34, 0x12, 0x00, 0x80]), 2, copdef, lists), 4);
+        assert.equal(copOperandSize(at([2, 0x10]), 2, copdef, lists), 1);
+        assert.equal(copOperandSize(at([2, 0xFF, 0, 0]), 2, copdef, lists), 3);
+        assert.equal(copOperandSize(at([3, 4, 6, 0, 0, 0, 0, 0, 0]), 2, copdef, lists), 2 + 3 * 2);
+        assert.equal(copOperandSize(at([3, 6, 4]), 2, copdef, lists), null);   // a count below 0
+        assert.equal(copOperandSize(at([4, 0x01, 0x00, 0x02, 0x80, 0x00, 0x90]), 2, copdef, lists), 2 * 2 + 2);
+        assert.equal(copOperandSize(at([9]), 2, copdef, lists), null);   // no such id
+    });
+
+    test('a code/data log must be Mesen2 CDLv2', () => {
+        const p = makeProject();
+        try {
+            const file = join(p.root, 'log.cdl');
+            writeFileSync(file, Buffer.from([...Buffer.from('CDLv2'), 0, 0, 0, 0, 1, 0x31, 2]));
+            assert.deepEqual([...readCdl(file)], [1, 0x31, 2]);
+            writeFileSync(file, Buffer.from('nothing'));
+            assert.throws(() => readCdl(file), /CDLv2/);
+        } finally { p.cleanup(); }
+    });
+});
+
+describe('blocks: types, overrides and copdef', () => {
+    const db = (extra: Record<string, unknown> = {}) => ({ types: { 100: 'Binary' }, overrides: { 200: { M: 1, X: 1 } }, copdef: {}, ...extra }) as any;
+
+    test('entries are set and removed, and written in the format of the file', () => {
+        const p = makeProject();
+        try {
+            writeText(p.root, 'db-us/types.json', '{\r\n    "100": "Binary"\r\n}\r\n');
+            const edits = new DatabaseEdits(p.project, db());
+            const errors: string[] = [];
+            edits.apply({ op: 'types', set: { 100: null, 50: 'Code', 300: 'Binary' } }, '#1', errors);
+            edits.apply({ op: 'overrides', set: { 200: { M: 1, X: 1 }, 10: { M: 0, X: 0 } } }, '#2', errors);
+            assert.deepEqual(errors, []);
+            assert.equal(edits.size, 4);   // the unchanged override is not counted
+            assert.deepEqual(edits.after('types'), { 50: 'Code', 300: 'Binary' });
+            const writes = edits.writes();
+            assert.equal(writes.get(join(p.project.dbDir, 'types.json')), '{\r\n    "50": "Code",\r\n    "300": "Binary"\r\n}\r\n');
+            assert.equal(writes.get(join(p.project.dbDir, 'overrides.json')), '{\n  "10": {\n    "M": 0,\n    "X": 0\n  }\n}\n');   // no file yet: the module's entries stay where they are
+        } finally { p.cleanup(); }
+    });
+
+    test('wrong entries are refused', () => {
+        const p = makeProject();
+        try {
+            const edits = new DatabaseEdits(p.project, db());
+            const errors: string[] = [];
+            edits.apply({ op: 'types', set: { 'x1': 'Binary', 5: 7 } }, '#1', errors);
+            edits.apply({ op: 'overrides', set: { 5: { M: 'a' } } }, '#2', errors);
+            edits.apply({ op: 'copdef', set: { Cop01: { parts: [] } } }, '#3', errors);
+            edits.apply({ op: 'types', set: {} }, '#4', errors);
+            assert.equal(errors.length, 5);
+            for (const re of [/decimal file offset/, /type name/, /integer/, /ID is required/, /one or more entries/]) assert.ok(errors.some(e => re.test(e)), String(re));
+        } finally { p.cleanup(); }
+    });
+
+    test('copdef: list parts are checked, ids stay unique, an inherited copdef is edited where it lives', () => {
+        const p = makeProject();
+        try {
+            writeJson(p.root, 'db-us/copdef.json', { Cop01: { id: 1, parts: [] } });
+            const edits = new DatabaseEdits(p.project, db({ copdef: { Cop01: { id: 1, parts: [] } } }));
+            const errors: string[] = [];
+            edits.apply({ op: 'copdef', set: { Cop09: { id: 9, parts: [{ repeat: ['Word'], until: [{ mask: 32768, value: 32768 }] }] } } }, '#1', errors);
+            edits.apply({ op: 'copdef', set: { Bad: { id: 2, parts: [{ repeat: ['&Code'] }] } } }, '#2', errors);
+            assert.equal(errors.length, 1);
+            assert.match(errors[0], /either "count" or "until"/);
+            edits.apply({ op: 'copdef', set: { Twin: { id: 1, parts: [] } } }, '#3', errors);
+            edits.finish(errors);
+            assert.match(errors.at(-1)!, /same id 1/);
+            assert.ok(JSON.parse(edits.writes().get(join(p.project.dbDir, 'copdef.json'))!).Cop09);
+            assert.ok(readText(p.root, 'db-us/copdef.json').includes('Cop01'));
+
+            const inherited = new DatabaseEdits({ ...p.project, dbDir: join(p.root, 'jp') }, db({ copdef: { Cop01: { id: 1, parts: [] } } }));
+            const e2: string[] = [];
+            inherited.apply({ op: 'copdef', set: { Cop02: { id: 2, parts: [] } } }, '#1', e2);
+            assert.match(e2[0], /takes the copdef of the region it extends/);
+        } finally { p.cleanup(); }
+    });
+});
