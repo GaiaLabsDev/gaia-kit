@@ -150,7 +150,7 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
         ff.refs++; ff.from.add(r.fileName); ff.labels.add(r.to);
         const key = `${r.fileName}\u0000${r.toFile}`;
         const p = pairs.get(key) ?? pairs.set(key, { refs: 0, labels: new Set(), short: 0, long: 0, bank: 0, rel: 0 }).get(key)!;
-        p.refs++; p.labels.add(r.to); p[r.form]++;
+        p.refs++; p.labels.add(r.to); if (r.form !== 'module') p[r.form]++;
     }
 
     const stats: BlockStats[] = [];
@@ -228,9 +228,11 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
     }
     if (closureGaps.size) findings.push(`${closureGaps.size} file pair(s) reference each other without an ?INCLUDE, first: ${[...closureGaps][0]}`);
 
+    // an address whose bank the same routine also takes from the label (`LDA #$&x` with `LDA #$^x` or `#$*x`) moves with it
     const unpinned = new Map<string, number>();
+    const bankAlso = new Set(tree.refs.filter(r => r.form === 'bank').map(r => `${r.fromLabel}\u0000${r.to}`));
     for (const r of tree.refs) {
-        if (r.fileName === r.toFile || (r.form !== 'short' && r.form !== 'rel')) continue;
+        if (r.fileName === r.toFile || (r.form !== 'short' && r.form !== 'rel') || bankAlso.has(`${r.fromLabel}\u0000${r.to}`)) continue;
         if (defByName.get(r.toFile)?.movable) unpinned.set(r.toFile, (unpinned.get(r.toFile) ?? 0) + 1);
     }
     if (unpinned.size) findings.push(`2-byte references from other files target movable block(s), whose bank is chosen by the packer (bank-base hazard R-2): ${[...unpinned].map(([b, n]) => `${b} (${n})`).join(', ')}`);
