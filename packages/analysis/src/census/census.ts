@@ -19,7 +19,8 @@
  * the first RTS, RTL, RTI, JMP, JML, BRA or BRL, with 16-bit M and X), `keepLabels` (hex offsets of data the code refers to
  * whose `binary_X` label must stay: a Binary part starts there) and `keepRanges` ({ "X": "Y" }: data at X..Y inside a
  * Code part), and `redecide` (hex offsets of labels whose type in types.json goes, so that `--resolve` decides them again,
- * after a census that typed them wrongly). Labels typed `Code` in types.json are taken as branch targets and leave types.json.
+ * after a census that typed them wrongly). Labels typed `Code` in types.json are taken as branch targets and leave types.json. The code from
+ * a branch target ends with its part at most.
  */
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, appendFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -78,6 +79,14 @@ export function labelsAtOffsets(known: Set<string>, namesDir: string | null, hex
 
 
 /** Bytes of one COP operand type (`Byte`, `Word`, `&Code`, `@Code`, `Address`, `^`, `*`, with or without a bank hint). */
+/**
+ * Where the code from a branch target that the log did not reach ends: at the next code, the end of the page, or the end
+ * of the part that holds it, whichever comes first. Past the part lie other parts, such as padding (blazer-R1).
+ */
+export function branchTargetEnd(x: number, pageEnd: number, parts: { start: number; end: number }[], pieces: [number, number][]): number {
+    return Math.min(pageEnd, ...parts.filter(p => p.start <= x && x < p.end).map(p => p.end), ...pieces.filter(([a]) => a > x).map(([a]) => a));
+}
+
 export function copPartSize(type: string): number {
     const t = type.replace(/\$.*$/, '');
     const bySigil: Record<string, number> = { '^': 1, '&': 2, '*': 2, '@': 3, '%': 3 };
@@ -224,7 +233,8 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const pieces: [number, number][] = [];
     for (const [a, b] of merged) for (let x = a; x < b;) { const y = Math.min(b, pageEnd(x)); pieces.push([x, y]); x = y; }
     for (const x of extra) { const q = pieces.find(([a, b]) => a < x && x < b); if (q) { pieces.push([x, q[1]]); q[1] = x; } }
-    for (const x of extra) if (!pieces.some(([a, b]) => a <= x && x < b)) pieces.push([x, Math.min(pageEnd(x), ...pieces.filter(([a]) => a > x).map(([a]) => a))]);
+    const allParts = Object.values(db.blocks).flatMap(g => Object.values(g as Record<string, any>)).flatMap(blk => Object.values<{ start: number; end: number }>(blk.parts ?? {}));
+    for (const x of extra) if (!pieces.some(([a, b]) => a <= x && x < b)) pieces.push([x, branchTargetEnd(x, pageEnd(x), allParts, pieces)]);
     const skipped: string[] = [];
     const EXIT = new Set([0x60, 0x6B, 0x40, 0x4C, 0x5C, 0x6C, 0x7C, 0xDC, 0x80, 0x82]);
     let swept = 0;

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { copOperandSize, copPartSize, findOverruns, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
+import { branchTargetEnd, copOperandSize, copPartSize, findOverruns, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { CopLists } from '../src/census/census.ts';
@@ -25,6 +25,14 @@ describe('census', () => {
         assert.equal(t[0x02], 'c');    // COP
         assert.equal(t[0x80], 1);      // BRA
         assert.equal(t[0x82], 2);      // BRL
+    });
+
+    test('a branch target typed Code ends with its part, not at the end of the page (blazer-R1)', () => {
+        // blazer jp: a Code label at 1FB26, then FF padding in its own Binary part from 1FF4E to the end of the bank
+        const parts = [{ start: 0x1FAFE, end: 0x1FBAC }, { start: 0x1FBAC, end: 0x1FF4E }, { start: 0x1FF4E, end: 0x20000 }];
+        assert.equal(branchTargetEnd(0x1FB26, 0x20000, parts, []), 0x1FBAC);
+        assert.equal(branchTargetEnd(0x1FB26, 0x20000, parts, [[0x1FB30, 0x1FB40]]), 0x1FB30);
+        assert.equal(branchTargetEnd(0x1FB26, 0x20000, [], []), 0x20000);
     });
 
     test('a cut keeps the label the extract has at its offset', () => {
