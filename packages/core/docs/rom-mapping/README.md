@@ -47,6 +47,7 @@ New project: 01, 03, 04, 05, then the topic pages as you reach them. Old reposit
 | [16 Quintet reference](16-quintet-reference.md) | The game is Soul Blazer, Illusion of Gaia or Robotrek |
 | [17 Game folders](17-game-folders.md) | The game is a folder with `game.json` in `gaia-games`, not a repository of its own |
 | [18 Agent prompts](18-agent-prompts.md) | You are a person who starts agents: project instructions, and prompts for mapping and audits |
+| [19 Code pages](19-code-pages.md) | You write or check a page in `docs/code/` |
 
 ## The database
 
@@ -103,6 +104,5 @@ ExHiROM is only partly supported: the address conversion in core still has a TOD
 
 - `node_modules/@gaialabs/analysis/AGENTS.md` (`packages/analysis` in gaia-kit): commands, rules and spec formats of the mapping tools. For the tools it wins over this guide
 - [notes-and-comments.md](../notes-and-comments.md): background and details of `merge`, `names`, `blocks` and `audit`
-- [patch-development.md](../patch-development.md): writing patches on a finished baserom
-- gaia-knowledge, `curated/gaialabs/`: `assembler-syntax.md` (read it before any assembly work), `reference-model.md`, `code-bank-documentation.md`
+- [patch-development.md](../patch-development.md): the assembler syntax, and writing patches on a finished baserom. Read it before any assembly work, with [08](08-references-and-banks.md#notation) for `&`, `@`, `^` and `*`
 - [65C816 opcodes by Bruce Clark](https://6502.org/tutorials/65c816opcodes.html)

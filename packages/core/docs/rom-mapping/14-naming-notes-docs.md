@@ -72,7 +72,7 @@ docs/
 └── walkthrough/   facts of the game, scene list, open questions
 ```
 
-Write a page when a subsystem is understood, while the evidence is fresh: purpose, flow, data formats, RAM, labels. Name labels, not addresses, where possible. The standard is gaia-knowledge `code-bank-documentation.md`.
+Write a page when a subsystem is understood, while the evidence is fresh: purpose, flow, data formats, RAM, labels. Name labels, not addresses, where possible. How to divide, write and check such pages: [19](19-code-pages.md).
 
 Every claim is confirmed, inferred, or open. Say which. Open questions have an id, the evidence so far, and what would settle them. Close them in the same place.
 
