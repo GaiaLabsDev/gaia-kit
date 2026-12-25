@@ -226,13 +226,15 @@ export class JsonEdits {
         if (Object.hasOwn(OTHER_COMMAND, name)) { errors.push(`${where}: ${name}.json is not edited here: use ${OTHER_COMMAND[name]}`); return []; }
         if (!Object.hasOwn(JSON_FILES, name)) { errors.push(`${where}: ${name}.json: this command edits only ${Object.keys(JSON_FILES).map(f => f + '.json').join(', ')}`); return []; }
         const abs = join(this.project.dbDir, `${name}.json`);
-        if (!existsSync(abs)) { errors.push(`${where}: region '${this.project.region}' has no ${name}.json of its own; it takes it from the region it extends, so edit it there`); return []; }
+        // a region that extends another takes the file from there; a main region without the file starts one from {}
+        const own = existsSync(abs);
+        if (!own && this.project.mainExtractedDir !== null) { errors.push(`${where}: region '${this.project.region}' has no ${name}.json of its own; it takes it from the region it extends, so edit it there`); return []; }
         const path = op.path;
         if (!Array.isArray(path) || path.length === 0 || path.some(k => typeof k !== 'string' && typeof k !== 'number')) { errors.push(`${where}: 'path' must be a non-empty array of keys and indexes`); return []; }
         const hasSet = Object.hasOwn(op, 'set');
         if (op.remove !== undefined && op.remove !== true) { errors.push(`${where}: 'remove' must be true`); return []; }
         if (hasSet === (op.remove === true)) { errors.push(`${where}: give either 'set' or "remove": true`); return []; }
-        const t = this.files.get(name) ?? (() => { const text = readFileSync(abs, 'utf-8'); const e = { name, path: abs, before: text, after: text }; this.files.set(name, e); return e; })();
+        const t = this.files.get(name) ?? (() => { const text = own ? readFileSync(abs, 'utf-8') : '{}\n'; const e = { name, path: abs, before: text, after: text }; this.files.set(name, e); return e; })();
         let root: any;
         try { root = JSON.parse(t.after); } catch (e) { errors.push(`${where}: ${name}.json is not valid JSON: ${e}`); return []; }
         if (name === 'stringTypes') { const bad = slotProblem(root, path, hasSet ? op.set : undefined, op.remove === true); if (bad) { errors.push(`${where}: ${show(path)}: ${bad}`); return []; } }
