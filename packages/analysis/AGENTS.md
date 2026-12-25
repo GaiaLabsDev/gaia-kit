@@ -187,7 +187,7 @@ They may change the text anywhere and make generated labels (`code_0A1B2C`) come
 
 ## json
 
-Sets or removes single values in the region's `stringTypes.json`, `structs.json`, `fileTypes.json` and `groups.json`: a character slot of a string map, a struct member, a file type field. Use it instead of a script or a hand edit.
+Sets or removes single values in the region's `stringTypes.json`, `structs.json`, `fileTypes.json` and `groups.json`: a character slot of a string map, a struct member, a file type field. Use it instead of a script or a hand edit. In a main region that has no such file yet, the first operation starts it; a region that extends another takes the file from there and is refused.
 
 ```
 npm run json -- <spec.json> --game=<id> --region=<region> [--dry-run]
