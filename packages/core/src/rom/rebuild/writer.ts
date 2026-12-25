@@ -19,6 +19,7 @@ import { Op } from '../../types/assembly';
 import { CpuMode, MemoryMapMode } from '../../types/addressing';
 import { dataRanges } from '../halves';
 import { CrossBankCheck } from './cross-bank';
+import { BuildErrors } from './errors';
 //import { ConditionBlock } from './assembler';
 /**
  * The byte sum of the image the SNES sees: the largest power of two that fits, then the rest (itself mirrored up to a
@@ -310,7 +311,7 @@ export class RomWriter {
   //   }
   // }
 
-  public async writeFile(file: ChunkFile, fileLookup: Record<string, number>, fileSizes?: Record<string, number>): Promise<number> {
+  public async writeFile(file: ChunkFile, fileLookup: Record<string, number>, fileSizes?: Record<string, number>, errors?: BuildErrors): Promise<number> {
     // a split file is put together first, then copied piece by piece
     const joined = file.split && file.rawData ? new Uint8Array(file.size) : undefined;
     const start = joined ? 0 : file.location;
@@ -364,7 +365,7 @@ export class RomWriter {
         }
         
         // Parse assembly parts
-        RomWriter.parseAssembly(this.root, file.parts, fileLookup, file.includeLookup!, this.outBuffer!, file.base, this.crossBank, fileSizes);
+        RomWriter.parseAssembly(this.root, file.parts, fileLookup, file.includeLookup!, this.outBuffer!, file.base, this.crossBank, fileSizes, errors);
       }
     }
 
@@ -381,8 +382,11 @@ export class RomWriter {
   /**
    * Parse assembly blocks and write binary data to output buffer
    * Converted from ext/GaiaLib/Rom/Rebuild/RomWriter.cs ParseAssembly method
+   *
+   * An error ends its own label only: a caller that passes `shared` throws them, otherwise this does at the end.
    */
-  public static parseAssembly(root: DbRoot, blocks: AsmBlock[], fileLookup: Record<string, number>, includeLookup: Record<string, AsmBlock>, outBuffer: Uint8Array, addrOffset?: number, crossBank?: CrossBankCheck, fileSizes?: Record<string, number>): void {
+  public static parseAssembly(root: DbRoot, blocks: AsmBlock[], fileLookup: Record<string, number>, includeLookup: Record<string, AsmBlock>, outBuffer: Uint8Array, addrOffset?: number, crossBank?: CrossBankCheck, fileSizes?: Record<string, number>, shared?: BuildErrors): void {
+    const errors = shared ?? new BuildErrors();
     if (!blocks) {
       throw new Error('Assembly has not been parsed');
     }
@@ -508,7 +512,7 @@ export class RomWriter {
               }
 
               if (isRelative && label.length > 4) {
-                throw new Error(`Invalid relative operand '${label}'`);
+                throw new Error(`Invalid relative operand '${label}' in ${block.label ?? block.file?.name}: there is no such label`);
                 //const off = parseInt(label, 16) - (block.location + opos);
                 //currentObj = parentOp?.size === 2 ? (off & 0xFF) : (off & 0xFFFF);
                 //continue; // goto Top
@@ -530,7 +534,7 @@ export class RomWriter {
                   default:
                     throw new Error(
                       `Invalid operand '${label}'` +
-                      (parentOp ? ` (${parentOp.mnem} ${parentOp.mode})` : '')
+                      (parentOp ? ` (${parentOp.mnem} ${parentOp.mode})` : '') + ` in ${block.label ?? block.file?.name}: there is no such label`
                     );
                 }
               }
@@ -652,15 +656,18 @@ export class RomWriter {
         }
       };
 
-      for (const obj of objList) {
-        oix++;
-        processObject(obj);
-      }
+      errors.try(() => {
+        for (const obj of objList) {
+          oix++;
+          processObject(obj);
+        }
+      });
 
       // Position management no longer needed since we use absolute locations
 
       bix++;
     }
+    if (!shared) errors.throwIfAny();
   }
 
   /**
