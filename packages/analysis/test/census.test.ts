@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { copOperandSize, copPartSize, opcodeTable, readCdl } from '../src/census/census.ts';
+import { copOperandSize, copPartSize, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
+import { mkdtempSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import type { CopLists } from '../src/census/census.ts';
 import { followCode, usesBrk } from '../src/census/follow.ts';
 import { DatabaseEdits } from '../src/blocks/database-edit.ts';
@@ -23,6 +25,20 @@ describe('census', () => {
         assert.equal(t[0x02], 'c');    // COP
         assert.equal(t[0x80], 1);      // BRA
         assert.equal(t[0x82], 2);      // BRL
+    });
+
+    test('a cut keeps the label the extract has at its offset', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'census-names-'));
+        const names = join(dir, 'names'); mkdirSync(names);
+        writeFileSync(join(names, 'bank00.json'), JSON.stringify({ '33714': 'CopHandlerTable', '40000': 'NotInExtract' }));
+        const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+        const name = labelsAtOffsets(new Set(['CopHandlerTable', 'code_0E8225', 'loc_0E8300', 'binary_0E8400', 'code_0E8400']), names, hex);
+        assert.equal(name('binary', 33714), 'CopHandlerTable');   // a named label
+        assert.equal(name('binary', 0x0E8225), 'code_0E8225');    // a code label inside a Binary part
+        assert.equal(name('code', 0x0E8300), 'loc_0E8300');       // a generated label of another kind
+        assert.equal(name('code', 0x0E8400), 'code_0E8400');      // the one of the cut's kind first
+        assert.equal(name('code', 40000), 'code_009C40');         // a name the extract does not have does not count
+        assert.equal(name('code', 0x0E8500), 'code_0E8500');
     });
 
     test('COP operand types have their sizes', () => {

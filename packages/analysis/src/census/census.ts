@@ -21,10 +21,10 @@
  * Code part), and `redecide` (hex offsets of labels whose type in types.json goes, so that `--resolve` decides them again,
  * after a census that typed them wrongly). Labels typed `Code` in types.json are taken as branch targets and leave types.json.
  */
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, appendFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, appendFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { loadAsmTree } from '../lib/asm-index.ts';
+import { loadAsmTree, AUTO_LABEL } from '../lib/asm-index.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
 import { planBlocks } from '../blocks/blocks-edit.ts';
 import { moduleOf, quiet } from '../blocks/blocks-verify.ts';
@@ -54,6 +54,27 @@ export function readCdl(path: string): Uint8Array {
 }
 
 /** Operand bytes after the opcode, by addressing mode; 'm' / 'x' = immediate sized by M / X, 'c' = COP. */
+/**
+ * Names a cut so that a label the current extract already has at that offset survives it: a name from the names
+ * files (keyed by file offset), else a generated label of any kind (`code_`, `loc_`, `text_`, `binary_`, ...) whose
+ * six-digit offset is the cut, else `<kind>_<offset>`. Only labels that the extract has count.
+ */
+export function labelsAtOffsets(known: Set<string>, namesDir: string | null, hex: (n: number) => string): (kind: string, at: number) => string {
+    const byOffset = new Map<number, string>();
+    const generated = new Map<number, string[]>();
+    for (const l of known) if (AUTO_LABEL.test(l)) { const o = parseInt(l.slice(-6), 16); generated.set(o, [...(generated.get(o) ?? []), l]); }
+    if (namesDir && existsSync(namesDir)) for (const f of readdirSync(namesDir).filter(x => x.endsWith('.json'))) {
+        for (const [k, v] of Object.entries<string>(JSON.parse(readFileSync(join(namesDir, f), 'utf-8')))) if (/^\d+$/.test(k) && known.has(v)) byOffset.set(+k, v);
+    }
+    return (kind, at) => {
+        const named = byOffset.get(at);
+        if (named) return named;
+        const gen = generated.get(at);
+        if (gen?.length) return gen.find(l => l.startsWith(`${kind}_`)) ?? gen.find(l => l.startsWith('binary_')) ?? gen.sort()[0];
+        return `${kind}_${hex(at)}`;
+    };
+}
+
 export function opcodeTable(addressingModes: Record<string, { size: number; instructions?: Record<string, number> }>): (number | 'm' | 'x' | 'c')[] {
     const BY_M = new Set(['ADC', 'AND', 'BIT', 'CMP', 'EOR', 'LDA', 'ORA', 'SBC']), BY_X = new Set(['CPX', 'CPY', 'LDX', 'LDY']);
     const table: (number | 'm' | 'x' | 'c')[] = new Array(256).fill(1);
@@ -247,7 +268,7 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     // name the cuts; a cut at a label the current extract already has keeps that label
     if (!existsSync(project.extractedDir)) throw new Error(`there is no extract at ${project.extracted}: run ${project.commands.extractTagged} first`);
     const known = new Set([...loadAsmTree(project.extractedDir).labels.keys()]);
-    const cutName = (kind: string, at: number) => known.has(`binary_${hex(at)}`) ? `binary_${hex(at)}` : `${kind}_${hex(at)}`;
+    const cutName = labelsAtOffsets(known, project.namesDir, hex);
     const parts: Part[] = [];
     for (const g of Object.values(db.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [name, p] of Object.entries<any>(blk.parts ?? {})) parts.push({ name, start: p.start, end: p.end, type: p.type });
     const ops: Record<string, unknown>[] = [];
