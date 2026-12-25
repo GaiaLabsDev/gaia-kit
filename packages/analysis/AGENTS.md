@@ -127,8 +127,8 @@ merge --prune <orphans.json> [--dry-run]
 }
 ```
 
-- File keys are relative to `extracted/`. Comment keys are `; {n}` offsets.
-- A text is a string or an array of lines. `null` removes the entry.
+- File keys are relative to `extracted/`. Comment keys are `; {n}` offsets. A file that is not `.asm` (graphics, palettes, data: `system/graphics/bank0c_tiles_c000.bin`) takes a `blockNote` only, stored under its name without extension.
+- A text is a string or an array of lines (strings only). `null` removes the entry.
 - `expect` is text that the instruction line must contain. Use it on every comment: it catches an offset that is off by one line.
 - To change part of a long note: `{ "edit": [ { "find": "old text", "with": "new text" } ] }`. `find` must occur exactly once. Add `"until": "..."` to replace everything from `find` up to that text.
 

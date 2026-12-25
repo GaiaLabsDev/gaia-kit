@@ -291,10 +291,16 @@ export function loadTransformPatterns(project: Project): RegExp[] {
 
 /** Resolve a merge-spec file key to an absolute path under extracted/ (null if outside or not .asm). */
 export function resolveAsmPath(project: Project, key: string): string | null {
+    const p = resolveExtractedPath(project, key);
+    return p !== null && p.endsWith('.asm') ? p : null;
+}
+
+/** A spec key of `merge` as a path inside the extract, any file (a block note of a graphics file: rs1-R7); null outside */
+export function resolveExtractedPath(project: Project, key: string): string | null {
     const extracted = project.extractedDir;
     let p = isAbsolute(key) ? key : resolve(extracted, (key.startsWith(`${project.extracted}/`) || key.startsWith(`${project.extracted}\\`) ? key.slice(project.extracted.length + 1) : key));
     p = resolve(p);
     const rel = relative(extracted, p);
-    if (rel.startsWith('..') || isAbsolute(rel) || !p.endsWith('.asm')) return null;
+    if (rel.startsWith('..') || isAbsolute(rel) || rel === '') return null;
     return p;
 }

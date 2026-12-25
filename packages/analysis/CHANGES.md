@@ -8,6 +8,10 @@ This is not the release changelog (`CHANGELOG.md`): an entry is written in the c
 `npm run rebuild <game> <region> -- --move-test` (gaia-games) builds a test ROM where every movable block (or those of `--move-test=a,b`) sits away from its original place and the old ranges hold one byte (`--fill=FF`, default 00). It writes `rebuilt/<region>/move-test.sfc` and `move-test.json` with the old ranges as SNES addresses, for a Mesen2 read watch. Core guide 08, "Move test".
 Run: `npm run rebuild brainlord us -- --move-test=blue_bat --fill=FF`. Expect: "Move test: 1 block(s) moved, 1 old range(s) filled with $FF", and move-test.json with blue_bat's old range.
 
+## 2026-12-25 · rs1-R7 · merge
+`merge` takes the block note of a file that is not `.asm`: key it by its path in the extract (`system/graphics/bank0c_tiles_c000.bin`), with `blockNote` only. A note given as an array that holds something other than lines of text (an edit list without `{ "edit": ... }`) is now refused; before, it was written as `[object Object]`.
+Run: `{ "system/graphics/bank0c_tiles_c000.bin": { "blockNote": { "edit": [ { "find": "<the old line>", "with": "" } ] } } }` with `--dry-run` (rs1 jp). Expect: "block +0 ~1" for that file and the bank file of its note to change.
+
 ## 2026-12-25 · rs1-R5 · records.json, overrides.json
 Fields of records in RAM that code reads through a pointer can have names: `records.json` holds each record's field offsets and the RAM names that point at one (`pointers`); `recordX` / `recordY` in overrides.json say what X or Y points at where the code loses track. `LDA $0004, X` after `LDX formationGrid` prints as `LDA $R_formationCell_posX, X`, with the same bytes. Core guide 06, "Records in RAM".
 Run: `{ "op": "json", "file": "records", "path": ["formationCell"], "set": { "fields": { "state": 0, "posX": 4 }, "pointers": ["formationGrid"] } }` in a `blocks` spec with `--dry-run` (rs1 jp). Expect: the byte-exact test passing and the routines that read the cells reading differently.
