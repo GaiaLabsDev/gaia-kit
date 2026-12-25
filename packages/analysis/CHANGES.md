@@ -7,12 +7,15 @@ This is not the release changelog (`CHANGELOG.md`): an entry is written in the c
 ## 2026-12-25 · evermore-R2 · stringTypes.json
 A string type may name a codec, `"compression": "<name>"` (the `compression` export of the game's code, or a built-in one): each string is expanded on extraction and written as text, and packed again on rebuild. A string the codec does not pack back to its original bytes stays raw bytes, with a warning. Core guide 09, "Packed strings".
 Run: a `json` op that sets `compression` on the packed text type, then a `blocks` dry run that types the text table with it (evermore us). Expect: the texts as strings in the extract and the byte-exact test passing; a warning names the first string the codec does not give back.
+
 ## 2026-12-25 · evermore-R4 · structs
 A list that ends after a record of certain variants (a token with bit 7 set) needs no new feature: chain the records, a record that goes on has the next one as its last member (`"types": ["Byte", "expr[1]"]`), a last record has not. Core guide 07, "A list that ends after a record, not at a delimiter".
 Run: a `blocks` dry run that types one expression this way (evermore us). Expect: the byte-exact test passing.
+
 ## 2026-12-25 · evermore-R3 · blocks
 Where a retyped table's pointers lead into Binary data before it, the dry run no longer stops at "Unknown label '!...binary_00BBFD'" alone: it adds the `types` op that gives every such target a label, `{ "op": "types", "set": { "48125": "Binary", ... } }`. Put that op in the same spec, before the `type` op. Core guide 08, "Module member types".
 Run: the dry run of `map_tile_table` as `MapTileRefHigh` (evermore us). Expect: "97 pointer target(s) inside Binary data have no label" with the op; with it in the spec, the byte-exact test passes.
+
 ## 2026-12-25 · rs1-R9 · rebuild, files.json
 A build fails where a file sets the data bank to that of a label (`LDA #$^X`, `PHA`, `PLB`) and reads with a 2-byte address a target that shared X's bank in the original ROM but not in this build: "LDA &audio_sequence_pointers is in bank $04, but audio_service sets the data bank to that of spc_driver ...". A pinned layout never fails it. Keep such a file in place with the new files.json key `"sameBank": "<block or file with a fixed bank>"`. Core guide 08, "Reads through the data bank".
 Run: `npm run rebuild rs1 jp` with `pinnedLayout` off. Expect: the three audio_service reads reported, and with `"sameBank": "audio_tables"` on spc_driver the build passes, spc_driver in bank $04.
