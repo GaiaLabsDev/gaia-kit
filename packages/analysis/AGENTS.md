@@ -146,7 +146,7 @@ If an orphan still holds a fact, move it with a `merge` spec before you prune it
 blocks <spec.json> [--dry-run]
 ```
 
-The spec is an array of operations, applied in order. The tool extracts and rebuilds the project twice in a temporary folder, before and after, and runs the byte-exact test on each. It refuses the change when a label is lost, its text changes, the normal rebuild fails, the byte-exact test passed before and fails after, or a 2-byte reference could leave its bank. It needs the ROM. A project whose test needs a `mapping` (gaia-core `testByteExact`) gives it as `byteExact` in the region of `gaia.config.ts`.
+The spec is an array of operations, applied in order. The tool extracts and rebuilds the project twice in a temporary folder, before and after, and runs the byte-exact test on each. It refuses the change when a label is lost, its text changes, the normal rebuild fails, the byte-exact test passed before and fails after, or a 2-byte reference could leave its bank. A 2-byte load whose routine also loads the bank of the same label (`#$&label` and `#$^label`, a long pointer) moves with its bank and is left out of that check; the `banks` line counts them. It needs the ROM. A project whose test needs a `mapping` (gaia-core `testByteExact`) gives it as `byteExact` in the region of `gaia.config.ts`.
 
 | Operation | Effect |
 |---|---|

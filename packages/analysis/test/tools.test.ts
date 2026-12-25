@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
-import { addressing, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
+import { addressing, bankPaired, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { bankFromDirective } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
@@ -220,6 +220,12 @@ describe('asm index and audit', () => {
         assert.deepEqual([...newClosureGaps(before, after)], []);
         const more = tree({ chunk: [], spm: [] }, [['chunk', 'kara', 'spm', 'sprites'], ['chunk', 'lily', 'spm', 'sprites'], ['chunk', 'lily', 'spm', 'other']]);
         assert.deepEqual([...newClosureGaps(before, more)], ['chunk -> spm']);
+    });
+
+    test('blocks: a 2-byte load whose routine also loads the bank of the same label needs no bank pin (brainlord-R3)', () => {
+        const ref = (form: string, fromLabel: string, to: string) => ({ form, fromLabel, to });
+        const refs = [ref('short', 'Drops', 'FlagSet'), ref('bank', 'Drops', 'FlagSet'), ref('short', 'Drops', 'FlagClear'), ref('bank', 'Other', 'FlagClear')];
+        assert.deepEqual([...bankPaired(refs)], [refs[0]]);
     });
 
     test('the command of a COP line is not a reference to the routine of that name', withProject(({ root }) => {
