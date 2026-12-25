@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · rs1-R1 · overrides.json
+A `D` key in `overrides.json` sets the direct page register at that offset, over any D that reaches it, like `M`, `X` and `B`: `{ "132319": { "D": 7936 } }`. Use it at a loop head after a `BRA` or `JMP` that only a branch back reaches, where D was set before the jump (guide 06, direct page names).
+Run: `blocks` with `{ "op": "overrides", "set": { "<offset>": { "D": <value> } } }`, then `npm run extract <game> <region>`. Expect: the operands after the offset are named after D + nn, or keep their numbers where no name is there.
+
 ## 2026-12-25 · requests
 A request in `local/<game>/plans/requests.md` has a status tag after its id: `- [ ] R3 {open} ...`. A tool agent sets the tag and writes `Kit (<date>, <status>):` lines under the entry, and nothing else of the file. When the tools you run answer one of your requests, `npm start <game>` says so.
 Run: `npm start <game>`. Expect: "Built in the tools you run now" for a request that is fixed; retest it with its Case, tick `[x]`, and unpark the plan item.
