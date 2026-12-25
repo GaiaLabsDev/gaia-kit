@@ -4,9 +4,22 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · rs1-R7 · merge
+`merge` takes the block note of a file that is not `.asm`: key it by its path in the extract (`system/graphics/bank0c_tiles_c000.bin`), with `blockNote` only. A note given as an array that holds something other than lines of text (an edit list without `{ "edit": ... }`) is now refused; before, it was written as `[object Object]`.
+Run: `{ "system/graphics/bank0c_tiles_c000.bin": { "blockNote": { "edit": [ { "find": "<the old line>", "with": "" } ] } } }` with `--dry-run` (rs1 jp). Expect: "block +0 ~1" for that file and the bank file of its note to change.
+
+## 2026-12-25 · evermore-R1 · json
+`json` writes a new key one key per line, in the file's indentation, where its object is laid out that way, and a new file with 4 spaces. Before, a new key's value was one line, so a groups.json started by `json` was a single line.
+Run: a spec that sets a whole group in a region without groups.json, with `--dry-run`. Expect: the diff shows the group over several lines. To reformat a file that is already one line, remove the groups and set them again.
+
+## 2026-12-25 · blazer-R2 · census
+census no longer removes a `Code` entry of types.json that lies inside a part the map already types `Code`: only where a part it types `Code` now starts. The labels that code outside the log calls (`code_0118F3`) stay; the summary ends with "N Code type(s) kept, where no part starts".
+Run: the census of `jp-play2.cdl` for blazer jp again. Expect: its `types` operation no longer sets 71923, 74333 and the other skeleton entries to null, and the summary names 12 kept.
+
 ## 2026-12-25 · brainlord-R3 · blocks
 The bank check of `blocks` leaves out a `#$&label` load whose routine also loads `#$^label` (or `*`) of the same label: a long pointer built from one label moves with its bank, as `audit` R-2 counts it since brainlord-R1.
 Run: `[{"op":"set","blocks":["text_engine"],"movable":true}]` with `--dry-run` (brainlord us). Expect: no "lose their bank pin" error, and a `banks:` line ending in "N left out, their routine also loads the bank of the same label".
+
 ## 2026-12-25 · iog-R3 · rebuild --move-test
 The move test is now the build of the byte-exact test with the named blocks moved: every other block keeps its original size and place, run by run, so a one-block move test no longer fails on blocks that the normal build packs elsewhere (chunk_028000, system_strings). Patches are left out, as in the byte-exact test.
 Run: `npm run rebuild iog us -- --move-test=wa78_crazy_man --fill=FF`. Expect: "Pinned layout: 1790 files at their original location, 1 to place" and "Move test: 1 block(s) moved". A block that has `?BANK` in its region (wa78_crazy_man in jp) still moves only inside its bank: the error's hint says so.
@@ -14,16 +27,6 @@ Run: `npm run rebuild iog us -- --move-test=wa78_crazy_man --fill=FF`. Expect: "
 ## 2026-12-25 · brainlord-R2 · rebuild --move-test
 `npm run rebuild <game> <region> -- --move-test` (gaia-games) builds a test ROM where every movable block (or those of `--move-test=a,b`) sits away from its original place and the old ranges hold one byte (`--fill=FF`, default 00). It writes `rebuilt/<region>/move-test.sfc` and `move-test.json` with the old ranges as SNES addresses, for a Mesen2 read watch. Core guide 08, "Move test".
 Run: `npm run rebuild brainlord us -- --move-test=blue_bat --fill=FF`. Expect: "Move test: 1 block(s) moved, 1 old range(s) filled with $FF", and move-test.json with blue_bat's old range.
-
-## 2026-12-25 · rs1-R7 · merge
-`merge` takes the block note of a file that is not `.asm`: key it by its path in the extract (`system/graphics/bank0c_tiles_c000.bin`), with `blockNote` only. A note given as an array that holds something other than lines of text (an edit list without `{ "edit": ... }`) is now refused; before, it was written as `[object Object]`.
-Run: `{ "system/graphics/bank0c_tiles_c000.bin": { "blockNote": { "edit": [ { "find": "<the old line>", "with": "" } ] } } }` with `--dry-run` (rs1 jp). Expect: "block +0 ~1" for that file and the bank file of its note to change.
-## 2026-12-25 · evermore-R1 · json
-`json` writes a new key one key per line, in the file's indentation, where its object is laid out that way, and a new file with 4 spaces. Before, a new key's value was one line, so a groups.json started by `json` was a single line.
-Run: a spec that sets a whole group in a region without groups.json, with `--dry-run`. Expect: the diff shows the group over several lines. To reformat a file that is already one line, remove the groups and set them again.
-## 2026-12-25 · blazer-R2 · census
-census no longer removes a `Code` entry of types.json that lies inside a part the map already types `Code`: only where a part it types `Code` now starts. The labels that code outside the log calls (`code_0118F3`) stay; the summary ends with "N Code type(s) kept, where no part starts".
-Run: the census of `jp-play2.cdl` for blazer jp again. Expect: its `types` operation no longer sets 71923, 74333 and the other skeleton entries to null, and the summary names 12 kept.
 
 ## 2026-12-25 · rs1-R5 · records.json, overrides.json
 Fields of records in RAM that code reads through a pointer can have names: `records.json` holds each record's field offsets and the RAM names that point at one (`pointers`); `recordX` / `recordY` in overrides.json say what X or Y points at where the code loses track. `LDA $0004, X` after `LDX formationGrid` prints as `LDA $R_formationCell_posX, X`, with the same bytes. Core guide 06, "Records in RAM".
@@ -40,12 +43,15 @@ Run: `npm run rebuild <game> <region>` without `pinnedLayout`. Expect: "Packed b
 ## 2026-12-25 · terranigma-R5 · blocks
 `split-part` warns when its `name` ends in six hex digits that are not `at`, such as `code_0ECCD5` for 970005 (0x0ECD15). Such a name was another label of the part, so the dry run failed with a duplicate label and a label that disappears. A cut at a code label inside a Binary part works when `name` is that label.
 Run: `{"op":"split-part","part":"binary_0ECCA5","at":970005,"name":"code_0ECD15"}` with `--dry-run`. Expect: text identical and the byte-exact test passing.
+
 ## 2026-12-25 · iog-R2 · blocks
 The ?INCLUDE closure check of `blocks` compares references, not file pairs: a reference without an ?INCLUDE before, that a cut moves into a new file, is not new. Only a reference that had an ?INCLUDE, or did not exist, fails the spec.
 Run: the dry run of the Case again. Expect: a warning "49 file pair(s) ... (48 before, none from a new reference)" and no refusal.
+
 ## 2026-12-25 · brainlord-R1 · audit
 The bank-base hazard R-2 leaves out a 2-byte reference whose bank the same routine also takes from that label (`LDA #$&x` with `LDA #$^x` or `#$*x`). A command in a string (`[TypingSoundStop]`) is no longer a reference to the routine of that name, so it gives no R-2 entry and no "file pair without an ?INCLUDE". `*label` counts as a bank reference, `!label` as a module member.
 Run: `npm run audit -- --game=<game> --region=<region>`. Expect: R-2 lists only references with no bank of their own (none in brainlord us), and no ?INCLUDE gaps from string commands.
+
 ## 2026-12-25 · blazer-R1 · census
 The code from a branch target, or from a label typed `Code` in types.json, now ends at the end of its part at most. Before, it ran on to the end of the page and typed the next Binary part `Code`, such as FF padding nothing refers to.
 Run: the census of the Case again. Expect: no `type` op for `binary_01FF4E`; every other operation as before.
@@ -53,9 +59,11 @@ Run: the census of the Case again. Expect: no `type` op for `binary_01FF4E`; eve
 ## 2026-12-25 · rs1-R3 · blocks.json origin, chains
 A block of 2-byte offsets can name the file or block they count from: `"origin": "map_stream_16_8000"`, set with `{ "op": "set", "blocks": [...], "base": null, "origin": "<name>" }`. Unlike `base`, it stays right when the build moves the block or its targets. An offset that does not fit in 2 bytes now fails the build instead of being written wrong. The files of a chain are placed in the order of their original place, so files.json may group them by scene.
 Run: the `set` above with `--dry-run`. Expect: "text: N labels compared, N identical" and the byte-exact test passing. In a free layout, a target too far from its origin fails with "Offset out of range"; a chain keeps such files together.
+
 ## 2026-12-25 · rs1-R1 · overrides.json
 A `D` key in `overrides.json` sets the direct page register at that offset, over any D that reaches it, like `M`, `X` and `B`: `{ "132319": { "D": 7936 } }`. Use it at a loop head after a `BRA` or `JMP` that only a branch back reaches, where D was set before the jump (guide 06, direct page names).
 Run: `blocks` with `{ "op": "overrides", "set": { "<offset>": { "D": <value> } } }`, then `npm run extract <game> <region>`. Expect: the operands after the offset are named after D + nn, or keep their numbers where no name is there.
+
 ## 2026-12-25 · iog-R1 · blocks
 A `split-part` of a data part at a label that already had a name keeps that name: the dry run no longer reports the references to it as changed (`'@sFA_diary_menu' became '@actor_def_0B8000+5A3F'`).
 Run: the parked `split-part` dry run again. Expect: "text: N labels compared, N identical", no "text of 1 label(s) changes".
