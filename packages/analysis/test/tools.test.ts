@@ -208,6 +208,13 @@ describe('RAM names', () => {
 });
 
 describe('asm index and audit', () => {
+    test('the command of a COP line is not a reference to the routine of that name', withProject(({ root }) => {
+        writeText(root, 'tree/g/a.asm', '---------------------------------------------\nUser {\n    COP [AnimOnce]\n    COP [AnimOnce] ( &AnimOnce )\n    RTL\n}\n');
+        writeText(root, 'tree/g/b.asm', '---------------------------------------------\nAnimOnce {\n    RTL\n}\n');
+        const refs = loadAsmTree(join(root, 'tree')).refs.filter(r => r.to === 'AnimOnce');
+        assert.equal(refs.length, 1, 'only the operand');
+    }));
+
     test('a string line continued with `\\` does not open a label', withProject(({ root }) => {
         writeText(root, 'tree/g/s.asm', '---------------------------------------------\ntext_a `one\\\nlooks_like [a label\\\nend`\n---------------------------------------------\ntext_b `two`\n');
         assert.deepEqual([...loadAsmTree(join(root, 'tree')).labels.keys()], ['text_a', 'text_b']);
