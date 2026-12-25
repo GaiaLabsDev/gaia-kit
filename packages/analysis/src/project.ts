@@ -88,6 +88,8 @@ export interface Project {
     docsDirs: string[];
     /** Whether the main region has a label too, when this region extends it: `docs/` then means that one. Null for a main region. */
     mainHas: ((label: string) => boolean) | null;
+    /** The extract of the main region, when this region extends it. Null for a main region. */
+    mainExtractedDir: string | null;
     relatedDirs: string[];
     commands: Commands;
     /** What a command of this package needs after `--` to act on this region: empty for the default region. */
@@ -143,6 +145,7 @@ export function resolveProject(root: string, config: ProjectConfig, regionName?:
         textDirs: [...new Set([...(config.textDirs ?? [baserom, 'docs']), r.db].map(abs))],
         docsDirs: [abs('docs')],
         mainHas: null,
+        mainExtractedDir: null,
         relatedDirs: (config.relatedDirs ?? []).map(abs),
         commands: {
             extract: `npm run extract${suffix}`,
@@ -256,6 +259,7 @@ export async function loadGameProject(folder: string, options: GameProjectOption
         textDirs: [dbDir, baseromDir, join(folder, 'docs')],
         docsDirs: [join(folder, 'docs')],
         mainHas: manifest.regions[region]?.extends ? mainLabels(join(folder, 'regions', manifest.regions[region].extends!)) : null,
+        mainExtractedDir: manifest.regions[region]?.extends ? core.gameWorkspace(folder, manifest.regions[region].extends!).extractedDir : null,
         relatedDirs: [],
         commands: { extract: `npm run extract ${target}`, extractTagged: `npm run extract ${target}`, rebuild: `npm run rebuild ${target}` },
         regionFlag: ` --game=${manifest.id} --region=${region}`,

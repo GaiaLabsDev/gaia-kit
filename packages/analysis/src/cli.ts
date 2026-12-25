@@ -28,13 +28,13 @@ const str = (v: string | boolean | undefined) => (typeof v === 'string' ? v : un
 
 const COMMANDS: Record<string, Command> = {
     audit: {
-        usage: 'audit [--blocks] [--group=<name>] [--block=<name>] [--matrix] [--top=N] [--json=<path>]',
+        usage: 'audit [--blocks] [--group=<name>] [--block=<name>] [--matrix] [--suspects] [--top=N] [--json=<path>]',
         summary: 'report coverage, fan-in and cross-file references (read-only)',
-        options: { blocks: flag, group: text, block: text, matrix: flag, top: text, json: text },
+        options: { blocks: flag, group: text, block: text, matrix: flag, suspects: flag, top: text, json: text },
         run(project, args, v) {
             const top = v.top === undefined ? undefined : Number(v.top);
             if (args.length > 0 || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
-            const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, top, json: str(v.json) });
+            const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, suspects: v.suspects === true, top, json: str(v.json) });
             return ok;
         },
     },

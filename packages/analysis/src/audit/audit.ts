@@ -14,6 +14,7 @@
  *   npm run audit -- --blocks              one row per block (add --group=<name> to filter)
  *   npm run audit -- --block=<name>        one block in detail (labels with note / auto-name state, include and reference counts)
  *   npm run audit -- --matrix              file -> file reference pairs (sorted by count; --top=N, default 40)
+ *   npm run audit -- --suspects            every place that is likely wrong although the bytes are right (see suspects.ts)
  *   npm run audit -- --top=N               rows in the fan-in and matrix tables (default 25)
  *   npm run audit -- --json=<path>         also write the full report as JSON
  *
@@ -27,12 +28,16 @@ import { AUTO_LABEL, loadAsmTree, listAssetNames } from '../lib/asm-index.ts';
 import type { AsmFile, AsmTree } from '../lib/asm-index.ts';
 import { loadJsonFile } from '../lib/notes-common.ts';
 import type { Project } from '../project.ts';
+import { dataAsCode, unlikeTwins } from './suspects.ts';
+import type { Suspect } from './suspects.ts';
 
 export interface AuditOptions {
     group?: string;
     block?: string;
     blocks?: boolean;
     matrix?: boolean;
+    /** List every suspect (suspects.ts) instead of counting them in the findings */
+    suspects?: boolean;
     top?: number;
     json?: string;
 }
@@ -104,9 +109,9 @@ function readBlockDefs(project: Project): BlockDef[] {
     return defs;
 }
 
-function loadNotes(project: Project, kind: string): Record<string, string> {
+function loadNotes(project: Project, kind: string, shared = true): Record<string, string> {
     const dir = join(project.notesDir, kind);
-    const merged: Record<string, string> = { ...(kind === 'blockNotes' || kind === 'partNotes' ? project.sharedNotes?.[kind] : undefined) };
+    const merged: Record<string, string> = { ...(shared && (kind === 'blockNotes' || kind === 'partNotes') ? project.sharedNotes?.[kind] : undefined) };
     if (!existsSync(dir)) return merged;
     for (const f of readdirSync(dir)) if (/^bank[0-9A-Fa-f]{2}\.json$/.test(f)) Object.assign(merged, loadJsonFile(join(dir, f)));
     return merged;
@@ -230,6 +235,17 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
     }
     if (unpinned.size) findings.push(`2-byte references from other files target movable block(s), whose bank is chosen by the packer (bank-base hazard R-2): ${[...unpinned].map(([b, n]) => `${b} (${n})`).join(', ')}`);
 
+    // ------------------------------------------------------------------ suspects
+    const suspects: Array<[string, Suspect[]]> = [['that look like data, or are read with the wrong M or X', dataAsCode(tree)]];
+    if (project.mainExtractedDir) {
+        const main = existsSync(project.mainExtractedDir) ? loadAsmTree(project.mainExtractedDir) : null;
+        if (main?.files.size) suspects.push(['named like a routine of the main region, but with other instructions (rename it, or say in a part note of this region what differs)', unlikeTwins(tree, main, loadNotes(project, 'partNotes', false))]);
+        else findings.push('the main region is not extracted, so routines of the same name are not compared: extract it too');
+    }
+    if (!options.suspects) for (const [what, list] of suspects) {
+        if (list.length) findings.push(`${list.length} routine(s) ${what}: ${list.slice(0, 5).map(s => s.label).join(', ')}${list.length > 5 ? ', ... (all: audit --suspects)' : ''}`);
+    }
+
     // ------------------------------------------------------------------ fan-in and matrices
     const top = options.top ?? 25;
     const fanLabels: FanInLabel[] = [...labelFan.entries()]
@@ -303,6 +319,12 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
         out.push(...formatTable([['block', 'group', 'mov', 'bank', 'lines', 'instr', 'top', 'sub', 'auto', 'bnote', 'pnote', 'comm', 'out', 'in'],
             ...list.map(s => [s.name, s.group, s.movable ? 'y' : '', s.bank >= 0 ? s.bank.toString(16).toUpperCase().padStart(2, '0') : '?', String(s.lines), String(s.instructions),
                 String(s.topLabels), String(s.subLabels), String(s.autoTop + s.autoSub), s.blockNote ? 'y' : '', `${s.partNotesTop + s.partNotesSub}`, String(s.commented), String(s.refsOut), String(s.refsIn)])], [0, 1]));
+        out.push('');
+    }
+
+    if (options.suspects) for (const [what, list] of suspects) {
+        out.push(`${list.length} routine(s) ${what}`);
+        for (const s of list) out.push(`  ${s.label} (${s.file}): ${s.reason}`);
         out.push('');
     }
 

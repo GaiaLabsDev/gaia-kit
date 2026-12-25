@@ -69,8 +69,11 @@ audit                    summary: coverage per group, most referenced labels, gr
 audit --blocks           one row per block (add --group=<name>)
 audit --block=<name>     one block: its labels, notes, includes and references
 audit --matrix           file-to-file references, sorted by count (--top=N)
+audit --suspects         every place that is likely wrong although the bytes are right
 audit --json=<path>      the full report as JSON
 ```
+
+The byte-exact test cannot see a wrong name or note, or data that is typed `Code` and still comes out the same. `--suspects` lists where that is likely: code with a `BRK`, `WDM` or `STP`, and routines named like one of the main region whose instructions differ (extract both regions first). Read each. Rename what is another routine; for one that does the same in another way, write a part note in this region that says what differs, and it leaves the list.
 
 Prefer `--json` when you want to process the result. That file is the only thing audit ever writes.
 
