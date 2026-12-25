@@ -152,12 +152,22 @@ export function editText(text: string, path: Key[], op: { set?: unknown; remove?
         }
         const value = JSON.stringify(op.set);
         if (at >= 0) { const n = members[at].node; return text.slice(0, n.start) + value + text.slice(n.end); }
-        const entry = `${JSON.stringify(last)}: ${value}`;
-        if (members.length === 0) return text.slice(0, node.start + 1) + entry + text.slice(node.end - 1);
+        // a new key in a file laid out one key per line is written the same way, in the file's indentation (evermore-R1)
+        const eol = text.includes('\r\n') ? '\r\n' : '\n';
+        const unit = /\n([ \t]+)"/.exec(text)?.[1] ?? '    ';
+        const pretty = (indent: string) => JSON.stringify(op.set, null, unit).replace(/\n/g, eol + indent);
+        if (members.length === 0) {
+            const isRoot = node.start === text.length - text.trimStart().length;
+            if (!isRoot && !text.trim().includes('\n')) return text.slice(0, node.start + 1) + `${JSON.stringify(last)}: ${value}` + text.slice(node.end - 1);
+            const outer = isRoot ? '' : lineIndent(node.start), inner = outer + unit;
+            return text.slice(0, node.start + 1) + eol + inner + `${JSON.stringify(last)}: ${pretty(inner)}` + eol + outer + text.slice(node.end - 1);
+        }
         const lastMember = members[members.length - 1];
         const sameLine = !text.slice(members[0].start, lastMember.start).includes('\n') && members.length > 1
             || !text.slice(node.start, lastMember.start).includes('\n');
-        const sep = sameLine ? ', ' : `,${text.includes('\r\n') ? '\r\n' : '\n'}${lineIndent(lastMember.start)}`;
+        const indent = lineIndent(lastMember.start);
+        const entry = `${JSON.stringify(last)}: ${sameLine ? value : pretty(indent)}`;
+        const sep = sameLine ? ', ' : `,${eol}${indent}`;
         return text.slice(0, lastMember.node.end) + sep + entry + text.slice(lastMember.node.end);
     }
     if (node.kind === 'array') {

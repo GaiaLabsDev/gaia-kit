@@ -207,7 +207,7 @@ The spec is an array of operations, applied in order:
 
 - `file`: the name without `.json` or folder. It must be the region's own file; a region that takes the file from the region it extends edits it there.
 - `path`: object keys, and array indexes as numbers, decimal strings or `$hex` strings (`"$69"` is 105).
-- `set`: the new value; it replaces the old text where it stands, and the rest of the file keeps its layout. A new key goes at the end of its object, a new array element only at the end of the array. `remove: true` removes an object key; array elements cannot be removed (their index is their meaning), set them to `null`.
+- `set`: the new value; it replaces the old text where it stands, and the rest of the file keeps its layout. A new key goes at the end of its object, a new array element only at the end of the array. In an object laid out one key per line (and in a new file) a new key's value is written the same way, in the file's indentation (4 spaces in a new file); in an object on one line it stays on that line. `remove: true` removes an object key; array elements cannot be removed (their index is their meaning), set them to `null`.
 - `note`: printed with the change.
 
 Only these five files. Every other file of a region has a command that checks what its values mean, and an edit by path would skip those checks, so `json` refuses it and names the command: `blocks` for blocks, files, transforms, types, overrides, copdef, rewrites and labels; `names` for names and aliases; `merge` for notes and comments. `config.json` is edited by hand.
