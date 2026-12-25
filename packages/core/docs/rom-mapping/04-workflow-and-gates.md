@@ -74,7 +74,7 @@ Watch each command and read its whole output, also when it exits with 0. These a
 - a dry run and the real run that differ, or two runs of the same command that do;
 - behavior that differs from the guide or from `help`.
 
-`npm run gate` in gaia-games prints only the result of a step that passes. To see its warnings, run that step alone (`npm test <game> <region>`, `npm run rebuild <game> <region>`).
+`npm run gate` in gaia-games shows the warnings of every step, also when it passes, and then ends with "Gate: passed, with warnings". For the full output of a step, run it alone (`npm test <game> <region>`, `npm run rebuild <game> <region>`).
 
 Note the command, the spec, what you expected and what happened. **Then stop and report it to User. Continue when it is resolved**, not with a workaround. If it turns out that the tool was right, correct the expectation in the plan.
 
