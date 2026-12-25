@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { copOperandSize, copPartSize, opcodeTable, readCdl } from '../src/census/census.ts';
 import type { CopLists } from '../src/census/census.ts';
+import { followCode, usesBrk } from '../src/census/follow.ts';
 import { DatabaseEdits } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson, writeText, readText } from './helpers.ts';
 
@@ -114,5 +115,50 @@ describe('blocks: types, overrides and copdef', () => {
             inherited.apply({ op: 'copdef', set: { Cop02: { id: 2, parts: [] } } }, '#1', e2);
             assert.match(e2[0], /takes the copdef of the region it extends/);
         } finally { p.cleanup(); }
+    });
+});
+
+describe('census: code that executed code leads to', () => {
+    const M = 0x20, RAN = 0x01 | M;
+    /** A LoROM of one bank with `code` at 0; `ran` = instruction starts the log saw, with M = 1 and X = 0 */
+    const follow = (code: number[], ran: Record<number, number>, change: (rom: Uint8Array, flags: Uint8Array) => void = () => {}) => {
+        const rom = new Uint8Array(0x8000), flags = new Uint8Array(0x8000), table = opcodeTable(core.snes.addressingModes as any);
+        rom.set(code);
+        for (const [at, size] of Object.entries(ran)) flags.fill(RAN, +at, +at + size);
+        change(rom, flags);
+        const size = (at: number, m: boolean, x: boolean) => { const k = table[rom[at]]; return k === 'm' ? (m ? 2 : 3) : k === 'x' ? (x ? 2 : 3) : k === 'c' ? (rom[at + 1] === 1 ? 2 : null) : 1 + k; };
+        return followCode({ rom, flags, starts: new Set(Object.keys(ran).map(Number)), loRom: true, size, halts: () => false });
+    };
+
+    test('both sides of a branch and the routines called there, with their M and X', () => {
+        // 0 BNE 8 (always taken); 2 REP #$20; 4 JSR $8010; 7 RTS; 8 RTS; 10 LDA #$1234; 13 RTS
+        const r = follow([0xD0, 0x06, 0xC2, 0x20, 0x20, 0x10, 0x80, 0x60, 0x60, 0, 0, 0, 0, 0, 0, 0, 0xA9, 0x34, 0x12, 0x60], { 0: 2, 8: 1 });
+        assert.deepEqual([...r.starts].sort((a, b) => a - b), [0, 2, 4, 7, 8, 0x10, 0x13], 'LDA is read as 16-bit, as REP left it');
+        assert.equal(r.flags[2] & M, M);
+        assert.equal(r.flags[0x10] & M, 0);
+        assert.deepEqual(r.left, []);
+    });
+
+    test('a path that cannot be code is left out as a whole', () => {
+        const at2 = (code: number[], change?: (rom: Uint8Array, flags: Uint8Array) => void) => {
+            const r = follow([0xD0, 0x0E, ...code], { 0: 2, 16: 1 }, (rom, flags) => { rom[16] = 0x60; change?.(rom, flags); });
+            assert.equal(r.count, 0);
+            assert.equal(r.left.length, 1);
+            return r.left[0].why;
+        };
+        assert.match(at2([0xEA, 0x00]), /decodes BRK/);
+        assert.match(at2([0xEA, 0x02, 0x09]), /unknown COP/);
+        assert.match(at2([0xEA, 0xEA, 0x60], (_, flags) => { flags[3] = 0x02; }), /runs into data/);
+        assert.match(at2([0xEA, 0x80, 0xFC]), /goes into an instruction of known code/);   // BRA to 1, inside the BNE
+    });
+
+    test('BRK counts as an instruction only in a game whose handler does something', () => {
+        const rom = new Uint8Array(0x8000);
+        rom[0x7FE6] = 0x00; rom[0x7FE7] = 0x90;   // handler at $9000
+        rom[0x1000] = 0x40;                        // RTI
+        assert.equal(usesBrk(rom, new Set([0]), true), false);
+        rom[0x1000] = 0xC2;
+        assert.equal(usesBrk(rom, new Set([0]), true), true);
+        assert.equal(usesBrk(rom.fill(0xEA, 0, 1), new Set([0]), true), false, 'none ran');
     });
 });

@@ -37,7 +37,7 @@ const OTHER_COMMAND: Record<string, string> = {
     overrides: 'npm run blocks (op "overrides")', copdef: 'npm run blocks (op "copdef")', rewrites: 'npm run blocks (op "rewrites")',
     labels: 'npm run blocks (op "labels")', names: 'npm run names', aliases: 'npm run names', comments: 'npm run merge',
     blockNotes: 'npm run merge', partNotes: 'npm run merge', notes: 'npm run merge', byteExact: 'a hand edit, with a reason',
-    config: 'a hand edit', mnemonics: 'a hand edit',
+    config: 'a hand edit', mnemonics: 'npm run names (RAM names)',
 };
 export const JSON_OP_KEYS = ['file', 'path', 'set', 'remove', 'note', 'row'];
 

@@ -12,6 +12,8 @@
  * COP owns its operands. The M/X state goes to the start of every run, every executed jump target and routine entry
  * (flags 0x04, 0x08) and the instruction after every executed JSR/JSL.
  *
+ * Code that executed code leads to counts as executed too (follow.ts).
+ *
  * `--targets=<json>` adds what the log cannot show: `branchTargets` (hex offsets of code reached only by branches not
  * taken: a Code part up to the next part), `pointerTargets` (routines the code points at but never ran: a Code part up to
  * the first RTS, RTL, RTI, JMP, JML, BRA or BRL, with 16-bit M and X), `keepLabels` (hex offsets of data the code refers to
@@ -27,6 +29,7 @@ import { listAsmFiles } from '../lib/notes-common.ts';
 import { planBlocks } from '../blocks/blocks-edit.ts';
 import { moduleOf, quiet } from '../blocks/blocks-verify.ts';
 import type { Project } from '../project.ts';
+import { followCode } from './follow.ts';
 
 export interface CensusOptions {
     out: string;
@@ -126,7 +129,8 @@ interface Part { name: string; start: number; end: number; type: string }
 
 /** Builds the spec. Returns it with a summary. */
 export async function buildCensus(project: Project, cdlPath: string, options: { gap?: number; targets?: string } = {}) {
-    const f = readCdl(cdlPath);
+    const log = readCdl(cdlPath);
+    let f = log;
     const rom = new Uint8Array(readFileSync(project.romPath()));
     if (f.length !== rom.length) throw new Error(`the log has ${f.length} bytes, the ROM ${rom.length}: it is the log of another ROM`);
     const db = await project.loadDb();
@@ -140,13 +144,16 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const headerAt = project.memoryMode === 'Lo' ? 0x7FB0 : 0xFFB0;
     const inHeader = (i: number) => i >= headerAt && i < headerAt + 0x50;
 
-    const runs: [number, number][] = [];
-    for (let i = 0, s = -1; i <= f.length; i++) {
-        const c = i < f.length && (f[i] & CODE) !== 0 && !inHeader(i);
-        if (c && s < 0) s = i;
-        if (!c && s >= 0) { runs.push([s, i]); s = -1; }
-    }
-    const starts = new Set<number>();
+    const runsOf = (flags: Uint8Array): [number, number][] => {
+        const found: [number, number][] = [];
+        for (let i = 0, s = -1; i <= flags.length; i++) {
+            const c = i < flags.length && (flags[i] & CODE) !== 0 && !inHeader(i);
+            if (c && s < 0) s = i;
+            if (!c && s >= 0) { found.push([s, i]); s = -1; }
+        }
+        return found;
+    };
+    let starts = new Set<number>();
     const copOperands = (end: number): number | null => {   // operands of a COP whose opcode and id are at end-2, end-1
         if (rom[end - 2] !== 0x02 || !starts.has(end - 2)) return null;
         return copOperandSize(rom, end, copdef, lists);
@@ -158,7 +165,16 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
         if (k === 'c') return 2 + (copOperandSize(rom, at + 2, copdef, lists) ?? 0);
         return 1 + k;
     };
-    for (const [a0, b0] of runs) for (let a = a0; a < b0;) { starts.add(a); a += instrLen(a, (f[a] & M8) !== 0, (f[a] & X8) !== 0); }
+    for (const [a0, b0] of runsOf(log)) for (let a = a0; a < b0;) { starts.add(a); a += instrLen(a, (f[a] & M8) !== 0, (f[a] & X8) !== 0); }
+    // from here on, the code that executed code leads to counts as if it had run
+    const followed = followCode({
+        rom, flags: log, starts, loRom: project.memoryMode === 'Lo',
+        size: (at, m, x) => OPL[rom[at]] === 'c' && copOperandSize(rom, at + 2, copdef, lists) === null ? null : instrLen(at, m, x),
+        halts: id => Object.values(copdef).some(d => d.id === id && d.halt === true),
+    });
+    f = followed.flags;
+    starts = followed.starts;
+    const runs = runsOf(f);
     const merged: [number, number][] = [];
     for (const r of runs) {
         const last = merged.at(-1);
@@ -282,13 +298,14 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const summary = `${redecided ? `${redecided} label type(s) to decide again; ` : ''}${runs.length} runs, ${merged.length} after joining, ${typed} Code parts (${extra.length} branch targets, ${swept} pointer targets, ${kept} kept data labels), ${bytes} bytes; ${Object.keys(overrideSet).length} M/X entries (${entries} at jump targets, entries and returns)`;
     // coverage of the log against the map: how much of what the map types Code the log saw run
     let mapCode = 0, mapCodeRun = 0, logCode = 0;
-    for (const p of parts) if (/^&?Code$/.test(p.type)) for (let i = p.start; i < p.end && i < f.length; i++) { mapCode++; if (f[i] & CODE) mapCodeRun++; }
-    for (let i = 0; i < f.length; i++) if (f[i] & CODE) logCode++;
+    for (const p of parts) if (/^&?Code$/.test(p.type)) for (let i = p.start; i < p.end && i < f.length; i++) { mapCode++; if (log[i] & CODE) mapCodeRun++; }
+    for (let i = 0; i < log.length; i++) if (log[i] & CODE) logCode++;
     const coverage = mapCode ? mapCodeRun / mapCode : 1;
     const hints: string[] = [`log: ${logCode} bytes ran; the map types ${mapCode} bytes Code, ${mapCodeRun} of them ran (${(100 * coverage).toFixed(1)} %)`];
+    hints.push(`followed: ${followed.count} more instructions that the code which ran leads to (branches not taken, calls and jumps in them)${followed.left.length ? `; ${followed.left.length} path(s) left out: ${followed.left.slice(0, 5).map(p => `${hex(p.at)} ${p.why}`).join('; ')}${followed.left.length > 5 ? '; ...' : ''}` : ''}`);
     if (inCode > bytes) hints.push(`${inCode} bytes of the runs lie in parts the map already types Code, which census does not cut: if those parts are a skeleton (whole ranges typed Code), retype them Binary first with a blocks spec (\`type\` or \`part\`; also in a region that does not build yet)`);
     if (coverage < 0.5) hints.push('the log covers less than half of the code the map has: --resolve skips the "not reached" pass when it would type more than --unreached-max (25 %) of the labels; prefer --no-unreached until the log is broader');
-    return { ops, summary, skipped, flags: f, typeSet, hints };
+    return { ops, summary, skipped, flags: log, typeSet, hints, brk: followed.brk };
 }
 
 const LABEL = /^(\w+) \{/, OP = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/;
@@ -302,7 +319,7 @@ const COPREF = /[&@](?:[a-z]+)_([0-9A-F]{6})\b(?!\+)/g;
  * a branch into Binary types its target Code, an error inside never-executed code types that label Binary. Repeats until
  * the test passes or `max` passes. Returns the types to add and the decisions.
  */
-export async function resolveCensus(project: Project, ops: Record<string, unknown>[], flags: Uint8Array, options: { max?: number; unreached?: boolean; unreachedMax?: number } = {}) {
+export async function resolveCensus(project: Project, ops: Record<string, unknown>[], flags: Uint8Array, options: { max?: number; unreached?: boolean; unreachedMax?: number; brk?: boolean } = {}) {
     const errors: string[] = [], warnings: string[] = [];
     const plan = await quiet(() => planBlocks(project, ops, errors, warnings));
     if (!plan) throw new Error(`the census spec does not apply: ${errors.join('; ')}`);
@@ -340,7 +357,7 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                         edges.push({ src: at, dst });
                         if (label && first !== null && !(flags[first] & CODE) && !(flags[at] & CODE)) copRefs.set(dst, [...(copRefs.get(dst) ?? []), { first, label }]);
                     }
-                    const bad = (o[1] === 'COP' && /^\s*#/.test(o[2])) || ['WDM', 'STP', 'BRK'].includes(o[1]);
+                    const bad = (o[1] === 'COP' && /^\s*#/.test(o[2])) || ['WDM', 'STP'].includes(o[1]) || (o[1] === 'BRK' && !options.brk);
                     if (bad && !(flags[at] & CODE) && label && !(flags[first] & CODE) && !codeTyped.has(first) && !found.has(first)) found.set(first, `${o[1]}${o[2].trim() ? ' ' + o[2].trim() : ''} at ${hex(at)} in ${label}, never executed`);
                 }
             }
@@ -375,49 +392,57 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                 if (r.passed) { console.log(`pass ${pass}: the byte-exact test passes`); return { added, decisions, passed: true }; }
                 message = `${r.differing} bytes differ`;
             } catch (e) { message = e instanceof Error ? e.message : String(e); }
-            const rel = /Invalid (?:relative )?operand '(?:\w+\.)?(?:loc|code|binary)_([0-9A-F]{6})'/.exec(message);
-            if (rel) {
-                const at = parseInt(rel[1], 16);
-                // a COP operand of never-executed code that points at a label nobody defines: that code is data
-                const fromCop = /\(COP /.test(message) ? (copRefs.get(at) ?? []).filter(r => types[r.first] !== 'Code') : [];
-                if (fromCop.length) {
-                    for (const r of fromCop) { added[r.first] = 'Binary'; decisions.push(`| ${hex(r.first)} | Binary | test: a COP operand in ${r.label} points at ${rel[1]}, which has no label; never executed |`); }
-                    console.log(`pass ${pass}: ${fromCop.length} label(s) with a COP operand to ${rel[1]} typed Binary`);
-                    continue;
+            // a failed build lists every error; each one that can be settled is, and the next pass shows what is left
+            const errors = /^\d+ errors:/.test(message) ? message.split(/\r?\n/).slice(1).map(l => l.trim()).filter(l => l && !l.startsWith('... and')) : [message];
+            const settled = new Map<number, string>();
+            const open: string[] = [];
+            for (const error of errors) {
+                const why = settle(error);
+                if (typeof why === 'string') open.push(why);
+                else for (const [at, type, reason] of why) if (!settled.has(at)) {
+                    settled.set(at, type);
+                    added[at] = type;
+                    decisions.push(`| ${hex(at)} | ${type} | ${reason} |`);
                 }
-                if (codeTyped.has(at)) { decisions.push(`| ${rel[1]} | | a branch lands here, typed Code and still without a label: settle by hand |`); return { added, decisions, passed: false, message }; }
-                added[at] = 'Code'; decisions.push(`| ${rel[1]} | Code | a branch lands here |`);
-                console.log(`pass ${pass}: branch target ${rel[1]} typed Code`);
-                continue;
             }
-            // a block that grew: code decoded past the end of its part (a COP list read into the next one); the
-            // never-executed label that holds the last instruction of the block is typed Binary
-            const room = /No bank has room for (\w+) \((\d+) bytes\)/.exec(message);
-            if (room) {
-                const own = labels.filter(r => r.file.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`) && !(flags[r.first] & CODE) && types[r.first] !== 'Code');
-                const last = own.sort((x, y) => y.last - x.last)[0];
-                if (!last) return { added, decisions, passed: false, message: `${message} (no never-executed label in it: settle by hand)` };
-                added[last.first] = 'Binary'; decisions.push(`| ${hex(last.first)} | Binary | test: ${room[1]} grew to ${room[2]} bytes; ${last.label} holds its last instruction, never executed |`);
-                console.log(`pass ${pass}: ${room[1]} grew; ${last.label} typed Binary`);
-                continue;
+            if (!settled.size) return { added, decisions, passed: false, message: open.join('\n  ') };
+            console.log(`pass ${pass}: ${errors.length} error(s) of the test, ${settled.size} label(s) typed${open.length ? `, ${open.length} error(s) open` : ''}`);
+
+            /** The label types that settle one error, or the error with what is known about it, for a person */
+            function settle(error: string): [at: number, type: string, reason: string][] | string {
+                const rel = /Invalid (?:relative )?operand '(?:\w+\.)?(?:loc|code|binary)_([0-9A-F]{6})'/.exec(error);
+                if (rel) {
+                    const at = parseInt(rel[1], 16);
+                    // a COP operand of never-executed code that points at a label nobody defines: that code is data
+                    const fromCop = /\(COP /.test(error) ? (copRefs.get(at) ?? []).filter(r => types[r.first] !== 'Code') : [];
+                    if (fromCop.length) return fromCop.map(r => [r.first, 'Binary', `test: a COP operand in ${r.label} points at ${rel[1]}, which has no label; never executed`]);
+                    if (codeTyped.has(at)) return `${error}: typed Code and still without a label, settle by hand`;
+                    return [[at, 'Code', 'a branch lands here']];
+                }
+                // a block that grew: code decoded past the end of its part (a COP list read into the next one); the
+                // never-executed label that holds the last instruction of the block is typed Binary
+                const room = /No bank has room for (\w+) \((\d+) bytes\)/.exec(error);
+                if (room) {
+                    const last = labels.filter(r => r.file.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`) && !(flags[r.first] & CODE) && types[r.first] !== 'Code').sort((x, y) => y.last - x.last)[0];
+                    return last ? [[last.first, 'Binary', `test: ${room[1]} grew to ${room[2]} bytes; ${last.label} holds its last instruction, never executed`]] : `${error} (no never-executed label in it: settle by hand)`;
+                }
+                const dup = /Duplicate label in (\S+): (\S+)/.exec(error);
+                if (dup) {
+                    // two definitions of one label: name both places, the decision needs a person (which of the two is real code)
+                    const file = listAsmFiles(extracted).find(p => p.replace(/\\/g, '/').endsWith(`/${dup[1]}.asm`));
+                    const at = file ? readFileSync(file, 'utf-8').split(/\r?\n/).flatMap((l, i) => new RegExp(`^\\s*${dup[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(l) ? [`line ${i + 1}`] : []) : [];
+                    return `${error}${at.length ? ` (${at.join(', ')} of ${dup[1]}.asm)` : ''}: settle by hand`;
+                }
+                const m = /Error processing (\S+) at line (\d+): (.*)/.exec(error);
+                const file = m && listAsmFiles(extracted).find(p => p.replace(/\\/g, '/').endsWith(`/${m[1]}.asm`));
+                if (!m || !file) return error;
+                const lines = readFileSync(file, 'utf-8').split(/\r?\n/);
+                let k = +m[2] - 1; while (k >= 0 && !LABEL.test(lines[k])) k--;
+                const label = k >= 0 ? LABEL.exec(lines[k])![1] : null;
+                const first = lines.slice(k + 1).map(l => OP.exec(l)).find(Boolean);
+                if (!label || !first || (flags[+first[3]] & CODE)) return `${error} (inside executed code ${label}: settle by hand)`;
+                return [[+first[3], 'Binary', `test: ${m[3]} in ${label}, never executed`]];
             }
-            const dup = /Duplicate label in (\S+): (\S+)/.exec(message);
-            if (dup) {
-                // two definitions of one label: name both places, the decision needs a person (which of the two is real code)
-                const file = listAsmFiles(extracted).find(p => p.replace(/\\/g, '/').endsWith(`/${dup[1]}.asm`));
-                const at = file ? readFileSync(file, 'utf-8').split(/\r?\n/).flatMap((l, i) => new RegExp(`^\\s*${dup[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(l) ? [`line ${i + 1}`] : []) : [];
-                return { added, decisions, passed: false, message: `${message}${at.length ? ` (${at.join(', ')} of ${dup[1]}.asm)` : ''}: settle by hand` };
-            }
-            const m = /Error processing (\S+) at line (\d+): (.*)/.exec(message);
-            const file = m && listAsmFiles(extracted).find(p => p.replace(/\\/g, '/').endsWith(`/${m[1]}.asm`));
-            if (!m || !file) return { added, decisions, passed: false, message };
-            const lines = readFileSync(file, 'utf-8').split(/\r?\n/);
-            let k = +m[2] - 1; while (k >= 0 && !LABEL.test(lines[k])) k--;
-            const label = k >= 0 ? LABEL.exec(lines[k])![1] : null;
-            const first = lines.slice(k + 1).map(l => OP.exec(l)).find(Boolean);
-            if (!label || !first || (flags[+first[3]] & CODE)) return { added, decisions, passed: false, message: `${message} (inside executed code ${label}: settle by hand)` };
-            added[+first[3]] = 'Binary'; decisions.push(`| ${hex(+first[3])} | Binary | test: ${m[3]} in ${label}, never executed |`);
-            console.log(`pass ${pass}: the test stops in ${label}; typed Binary`);
         }
         return { added, decisions, passed: false, message: `stopped after ${options.max ?? 30} passes` };
     } finally {
@@ -426,13 +451,13 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
 }
 
 export async function runCensus(project: Project, cdlPath: string, options: CensusOptions): Promise<boolean> {
-    const { ops, summary, skipped, flags, typeSet, hints } = await buildCensus(project, cdlPath, options);
+    const { ops, summary, skipped, flags, typeSet, hints, brk } = await buildCensus(project, cdlPath, options);
     console.log(`Census: ${summary}`);
     for (const h of hints) console.log(`  ${h}`);
     if (skipped.length) console.log(`  skipped: ${skipped.slice(0, 20).join('; ')}${skipped.length > 20 ? `; ... (+${skipped.length - 20})` : ''}`);
     let ok = true;
     if (options.resolve) {
-        const r = await resolveCensus(project, ops, flags, options);
+        const r = await resolveCensus(project, ops, flags, { ...options, brk });
         if (Object.keys(r.added).length) {
             const set = { ...typeSet, ...r.added };
             const i = ops.findIndex(o => o.op === 'types');
