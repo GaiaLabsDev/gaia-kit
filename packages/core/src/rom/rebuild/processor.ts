@@ -133,7 +133,8 @@ export class RomProcessor {
 
     // Calculate ASM sizes
     for (const file of allFiles) ChunkFileUtils.calculateSize(file);
-    if (this.writer.root.config.pinnedLayout) RomProcessor.splitRuns(allFiles, asmFiles, this.writer.root.config.memoryMode === MemoryMapMode.Lo);
+    // a move test keeps the blocks it does not move where a pinned layout puts them: run by run (iog-R3)
+    if (this.writer.root.config.pinnedLayout || this.writer.root.config.moveTest) RomProcessor.splitRuns(allFiles, asmFiles, this.writer.root.config.memoryMode === MemoryMapMode.Lo);
 
     // Assign locations
     const layout = new RomLayout(allFiles, this.writer.root);

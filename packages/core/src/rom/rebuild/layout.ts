@@ -119,14 +119,15 @@ export class RomLayout {
       const only = moveTest.only ? new Set(moveTest.only) : undefined;
       for (const f of files) {
         if (!f.type.isBlock || f.type.isPatch || f.originalLocation === undefined || !f.originalSize) continue;
-        if (only ? !only.has(f.name) : f.bank !== undefined) continue;
+        // a block placed run by run (splitRuns) has pieces named `<block>@<location>`: `only` names the block
+        if (only ? !only.has(f.name.replace(/@[0-9A-F]{6}$/, '')) : f.bank !== undefined) continue;
         this.movedFiles.add(f);
         const from = f.originalRuns?.map(r => [r.start, r.end] as [number, number]) ?? [[f.originalLocation, f.originalLocation + f.originalSize]];
         this.moved.push({ name: f.name, from, to: -1, size: f.size });
       }
       if (only) {
         const known = new Set(this.moved.map(m => m.name));
-        const missing = [...only].filter(n => !known.has(n));
+        const missing = [...only].filter(n => !known.has(n) && ![...known].some(k => k.startsWith(`${n}@`)));
         if (missing.length) throw new Error(`move test: not a block of the ROM: ${missing.join(', ')}`);
       }
     }
