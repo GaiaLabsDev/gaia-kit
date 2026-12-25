@@ -29,6 +29,7 @@ All text types are defined in `stringTypes.json`. None is built in. Each key bec
 | `commands` | Control codes |
 | `dictionaries`, `dictionaryOrder`, `dictionaryWordStart` | Word compression |
 | `modifiers` | Bytes that change the character before them (accents, dakuten) |
+| `compression` | A codec that packs each string on its own, see [Packed strings](#packed-strings) |
 
 ## Layers
 
@@ -48,6 +49,17 @@ A `null` slot is a gap in the map, not a character. When a text uses it, the byt
 The reverse is dangerous: **a character that is in no map disappears on rebuild without a message.** Check the size of edited text.
 
 If two bytes show the same character, the rebuild can produce only one of them. Give the second byte another character, or leave it `null`.
+
+## Packed strings
+
+Some games pack each text on its own, with codes the character map cannot express: a byte for two characters, a word through a table of offsets, a run of literal bytes. Give the string type a codec, `"compression": "<name>"`, from the `compression` export of the game's code (as for files, [11](11-compression.md)) or a built-in one. The codec works on one string:
+
+- `expand(rom, position)`: the plain bytes of the string that starts there, its end byte included, as the type's map, commands and `terminator` read them.
+- `compact(plain)`: the packed bytes of those plain bytes.
+
+Extraction expands each string and writes it as text, if `compact` gives back exactly the bytes the ROM has; the size of the packed string is the length of what `compact` returns. A string it does not give back (the game's packer chose other codes), or one whose commands point somewhere, stays raw bytes up to the next label, with one warning per type: then make `compact` choose as the game's packer did. The rebuild packs every string of the type again, so an edited text gets a valid packed form, and a string of a packed type can hold no pointer or marker.
+
+Where a pointer's flag says whether its text is packed, use two string types that share the map, one with the codec, and two module member types with those targets: the variants of a struct pick one by the flag ([07](07-data-structs.md#variants), `discriminatorLogic: "&"`).
 
 ## Commands
 

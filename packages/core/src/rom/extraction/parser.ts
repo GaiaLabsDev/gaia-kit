@@ -22,6 +22,7 @@ import {
 } from '../../types';
 import type { DbMemberType, DbStringType } from '../../database';
 import type { BlockReader } from './blocks';
+import { resolveCompression } from '../../compression';
 
 /**
  * Handles parsing of different data types from ROM
@@ -78,7 +79,8 @@ export class TypeParser {
 
     const stringType = this._stringTypes[fixedTypeName];
     
-    if (stringType) return this._stringReader.parseString(stringType, fixedSize, isRaw);
+    if (stringType) return stringType.compression ? this.parsePackedString(stringType, isRaw)
+      : this._stringReader.parseString(stringType, fixedSize, isRaw);
 
     const memberType = this._blockReader._root.memberTypes[fixedTypeName];
     if (memberType) return this.parseModuleMember(memberType, isSoft);
@@ -375,6 +377,56 @@ export class TypeParser {
     }
 
     return new LocationWrapper(loc, addrType, snes);
+  }
+
+  /** String types whose codec did not give back the original bytes of a string, warned once each */
+  private static readonly _packedMismatch = new Set<string>();
+
+  /**
+   * A string of a type with `compression`: the codec expands it from where it starts, and the plain bytes are read as a
+   * string of the same type. It is a string only if the codec packs it back to exactly the bytes it has in the ROM;
+   * otherwise, and for a string whose commands point somewhere, it stays raw bytes up to the next label.
+   */
+  private parsePackedString(stringType: DbStringType, isRaw: boolean): unknown {
+    const br = this._blockReader;
+    const rom = this._romDataReader.romData;
+    const start = this._romDataReader.position;
+    const codec = resolveCompression(stringType.compression, undefined, br._root.codecs)!;
+    let plain: Uint8Array | undefined, packed: Uint8Array | undefined;
+    try {
+      plain = codec.expand(rom, start);
+      packed = codec.compact(plain);
+    } catch { /* not a string this codec reads: raw bytes */ }
+    const same = !!plain && !!packed && packed.length > 0 && start + packed.length <= br._partEnd
+      && packed.every((b, i) => rom[start + i] === b);
+
+    let string: ReturnType<StringReader['parseString']> | undefined;
+    if (same) {
+      const saved = { reader: br._romDataReader, references: br._referenceManager, end: br._partEnd };
+      br._romDataReader = new RomDataReader(plain!);
+      br._referenceManager = new ReferenceManager(br._root, '');
+      br._partEnd = plain!.length;
+      try {
+        string = new StringReader(br).parseString(stringType, 0, isRaw);
+        // bytes the codec gave after the string's end would be lost on rebuild
+        if (br._romDataReader.position !== plain!.length) string = undefined;
+      } finally {
+        br._romDataReader = saved.reader;
+        br._referenceManager = saved.references;
+        br._partEnd = saved.end;
+      }
+      if (string && /[~^][0-9A-F]{6}/.test(string.string)) string = undefined;
+    }
+    if (!string) {
+      if (!TypeParser._packedMismatch.has(stringType.name)) {
+        TypeParser._packedMismatch.add(stringType.name);
+        console.warn(`Warning: ${stringType.name} at ${start.toString(16).toUpperCase().padStart(6, '0')}: its codec ${stringType.compression} does not pack the string back to its bytes (or it points somewhere); kept as raw bytes. Further ones of this type are not reported`);
+      }
+      return this.parseBinary(0);
+    }
+    this._romDataReader.position = start + packed!.length;
+    string.location = start;
+    return string;
   }
 
   /**
