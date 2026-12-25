@@ -217,6 +217,13 @@ describe('asm index and audit', () => {
         assert.equal(refs.length, 1, 'only the operand');
     }));
 
+    test('the command of a string is not a reference, `*` reads a bank and `!` a module member (brainlord-R1)', withProject(({ root }) => {
+        writeText(root, 'tree/g/a.asm', '---------------------------------------------\ntext_a `Hello[TypingSoundStop]\\\n[TypingSoundStop][JMP:&TypingSoundStop]`\n---------------------------------------------\ntbl [\n  t < !TypingSoundStop >\n]\n---------------------------------------------\nUser {\n    LDA #$&TypingSoundStop\n    LDA #$*TypingSoundStop\n    RTL\n}\n');
+        writeText(root, 'tree/g/b.asm', '---------------------------------------------\nTypingSoundStop {\n    RTL\n}\n');
+        const refs = loadAsmTree(join(root, 'tree')).refs.filter(r => r.to === 'TypingSoundStop');
+        assert.deepEqual(refs.map(r => `${r.fromLabel} ${r.form}`), ['text_a short', 'tbl module', 'User short', 'User bank']);
+    }));
+
     test('a string line continued with `\\` does not open a label', withProject(({ root }) => {
         writeText(root, 'tree/g/s.asm', '---------------------------------------------\ntext_a `one\\\nlooks_like [a label\\\nend`\n---------------------------------------------\ntext_b `two`\n');
         assert.deepEqual([...loadAsmTree(join(root, 'tree')).labels.keys()], ['text_a', 'text_b']);

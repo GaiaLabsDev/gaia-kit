@@ -77,6 +77,8 @@ audit --json=<path>      the full report as JSON
 
 The byte-exact test cannot see a wrong name or note, or data that is typed `Code` and still comes out the same. `--suspects` lists where that is likely: code with a `BRK`, `WDM` or `STP`, and routines named like one of the main region whose instructions differ (extract both regions first). Read each. Rename what is another routine; for one that does the same in another way, write a part note in this region that says what differs, and it leaves the list.
 
+The findings name the 2-byte references from other files to movable blocks (bank-base hazard R-2): the packer chooses the bank of such a block, so code that assumes the bank of its own may break. A reference whose bank the same routine also takes from that label (`LDA #$&x` with `LDA #$^x` or `#$*x`) moves with it and is not listed. A command of a string (`[TypingSoundStop]`) is never a reference, even where a routine has that name, and neither is a `!label` member of a module type for R-2.
+
 Prefer `--json` when you want to process the result. That file is the only thing audit ever writes.
 
 ## names
