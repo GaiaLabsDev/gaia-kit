@@ -21,6 +21,40 @@ Research comes early on purpose. Brain Lord added it late and then had to rename
 
 Keep an action plan in `plans/mapping/mapping-action-plan.md`: check boxes, evidence, SHA-1 per phase, a progress log with dates, and open questions with ids.
 
+## Before each iteration: check the tools
+
+An iteration is one pass of [One step](#one-step). Do this before each one, and when you resume after a break. gaia-games runs the tools from the `dist` folders of the local gaia-kit, so a commit or a build there changes them under your hands, also in the middle of your work.
+
+Get the current state (run in gaia-games, with gaia-kit next to it):
+
+```powershell
+git -C ../gaia-kit rev-parse --short HEAD
+```
+```powershell
+git -C ../gaia-kit status --short packages
+```
+```powershell
+git hash-object ../gaia-kit/packages/core/dist/index.mjs ../gaia-kit/packages/analysis/dist/cli.mjs
+```
+
+Compare it with the state recorded in your plan. If all of it is equal, go on. Otherwise:
+
+1. See what changed since the recorded commit. The second command includes uncommitted changes, but not new files: `status` lists those.
+
+   ```powershell
+   git -C ../gaia-kit log --oneline <recorded commit>..HEAD -- packages
+   ```
+   ```powershell
+   git -C ../gaia-kit diff <recorded commit> -- packages
+   ```
+
+2. Read the changed parts of the guides, and decide what they mean for your work: a new command that replaces a script of yours, another spec format, a stricter check, other text in the extract.
+3. If the source changed but the hashes did not, the build may be old. Do not build it yourself: it changes the tools for every agent. Tell User.
+4. Update the plan, or tell User what has to be adjusted. Continue only after that.
+5. Record the new state in the plan, one line: `Tools: 4c7a9c1, no uncommitted changes, core dist 1a2b3c4, analysis dist 5d6e7f8 (2026-12-24)`. If there is no recorded state yet, start with this step.
+
+If the core build changed, run the gate once **before** your next change. Differences then come from the tools and not from your work.
+
 ## One step
 
 1. Write the change: a spec for `blocks`, `names` or `merge`, or an edit of another database file that no command covers. Never change the database with a script of your own (see rule 1 of `@gaialabs/analysis` AGENTS.md). If no command fits, request the feature instead.
@@ -30,6 +64,19 @@ Keep an action plan in `plans/mapping/mapping-action-plan.md`: check boxes, evid
 5. Record result and SHA-1 in the plan.
 
 Make one kind of change per step. When the SHA-1 changes, you then know why.
+
+## While the tools run
+
+Watch each command and read its whole output, also when it exits with 0. These are issues:
+
+- an error, a crash, or a warning you cannot explain;
+- a result that does not fit the spec: another number of entries, a file you did not mean to change, a label that is gone;
+- a dry run and the real run that differ, or two runs of the same command that do;
+- behavior that differs from the guide or from `help`.
+
+`npm run gate` in gaia-games prints only the result of a step that passes. To see its warnings, run that step alone (`npm test <game> <region>`, `npm run rebuild <game> <region>`).
+
+Note the command, the spec, what you expected and what happened. **Then stop and report it to User. Continue when it is resolved**, not with a workaround. If it turns out that the tool was right, correct the expectation in the plan.
 
 ## Standard gate
 

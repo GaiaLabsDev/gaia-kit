@@ -16,6 +16,8 @@ The guide was checked against the core source at version 1.0.14 (2026-12-22). Wh
 8. **No `Binary` left in blocks at the end.** Every range becomes a file, code, an array or a struct, or is listed with a reason. See [07](07-data-structs.md).
 9. **Do not ask User to play the game or send saves.** Use the emulator tools and a warp. See [03](03-emulator-and-tracing.md).
 10. **Every ROM has a test mode** that rebuilds it byte-exact, for automated tests only. See [04](04-workflow-and-gates.md#byte-exact-test).
+11. **Check gaia-kit before each iteration.** Find out what changed in the tools since the last one, and update the plan or tell User before you continue. See [04](04-workflow-and-gates.md#before-each-iteration-check-the-tools).
+12. **Watch the tools while they run.** Report every error or unexpected behavior to User, and continue when it is resolved. See [04](04-workflow-and-gates.md#while-the-tools-run).
 
 ## Reading order
 

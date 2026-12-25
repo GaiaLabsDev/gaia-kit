@@ -13,6 +13,8 @@ A baserom project describes a ROM in a database folder (`us/`, `jp/`, ...). `@ga
 4. Make one kind of change per step, then run the gate. When something changes, you then know why.
 5. Do not guess. State in a note what you verified and how (code read, trace, value seen in RAM), and mark what is still open.
 6. The exit code is 0 on success and 1 on any error.
+7. Before each iteration, find out whether the tools changed since the last one: new commits, uncommitted changes and a new build when they are linked from a local gaia-kit, otherwise the installed versions. Read what changed, then update your plan or tell the user what has to be adjusted, before you continue. The mapping guide of `@gaialabs/core` has the commands (`docs/rom-mapping/04-workflow-and-gates.md`).
+8. Watch each command as it runs and read its whole output, also when it exits with 0. A warning you cannot explain, a count or a changed file you did not expect, or behavior that differs from this guide is an issue: note the command, the spec, what you expected and what happened, and report it to the user. Do not work around it. Continue when it is resolved.
 
 The gate after each step:
 
