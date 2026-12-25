@@ -258,6 +258,15 @@ function closureGaps(tree: AsmTree): Set<string> {
  * The references without an ?INCLUDE that a change adds, as file pairs: a reference from the same label to the same label
  * that had no ?INCLUDE before is not new, also when a cut puts it in another file (iog-R2).
  */
+/**
+ * The 2-byte references (`short`) whose label also gives its bank to the same routine or table (`#$&label` with
+ * `#$^label`): a long pointer built from one label, which moves with its bank (brainlord-R3, as audit R-2).
+ */
+export function bankPaired<R extends { form: string; fromLabel: string; to: string }>(refs: R[]): Set<R> {
+    const bank = new Set(refs.filter(r => r.form === 'bank').map(r => `${r.fromLabel}\u0000${r.to}`));
+    return new Set(refs.filter(r => r.form === 'short' && bank.has(`${r.fromLabel}\u0000${r.to}`)));
+}
+
 export function newClosureGaps(before: AsmTree, after: AsmTree): Set<string> {
     const key = (r: AsmTree['refs'][number]) => `${r.fromLabel}\u0000${r.to}`;
     const open = (tree: AsmTree) => tree.refs.filter(r => r.fileName !== r.toFile && !tree.files.get(r.fileName)!.includes.includes(r.toFile));
@@ -566,8 +575,13 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         const broken = new Map<string, string>();
         const pinLost = new Map<string, string>();
         let checked = 0;
+        // a 2-byte reference whose label also gives its bank to the same routine (`#$&label` with `#$^label`, a long
+        // pointer built from one label) moves with its bank: no pin needed, as in audit R-2 (brainlord-R3)
+        const withBank = bankPaired(b.tree.refs);
+        let paired = 0;
         for (const r of b.tree.refs) {
             if (r.form !== 'short' && r.form !== 'rel') continue;
+            if (withBank.has(r)) { paired++; continue; }
             const sf = a.tree.labels.get(r.fromLabel)?.file, tf = a.tree.labels.get(r.to)?.file;
             if (sf === undefined || tf === undefined) continue;
             const s0 = fixed(pinBefore, r.fileName), t0 = fixed(pinBefore, r.toFile);
@@ -583,7 +597,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         }
         if (broken.size) report.errors.push(`${broken.size} 2-byte reference(s) were guaranteed to stay in one bank (same file, or both blocks pinned to the same bank) and no longer are: ${sample([...broken.values()], 4)}`);
         if (pinLost.size) report.errors.push(`${pinLost.size} label(s) that other files reach with a 2-byte reference lose their bank pin: ${sample([...pinLost.values()], 4)}`);
-        report.info.push(`banks: ${checked} 2-byte references with a bank guarantee checked, ${broken.size + pinLost.size} broken`);
+        report.info.push(`banks: ${checked} 2-byte references with a bank guarantee checked, ${broken.size + pinLost.size} broken${paired ? `; ${paired} left out, their routine also loads the bank of the same label` : ''}`);
     } finally {
         // GAIA_BLOCKS_KEEP=1 keeps the scratch extracts, ROMs and the tools' logs (extract.log, rebuild.log, byte-exact.log), to look at what failed
         if (process.env.GAIA_BLOCKS_KEEP) console.log(`  scratch kept: ${scratch}`);

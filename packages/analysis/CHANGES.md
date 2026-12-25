@@ -4,6 +4,9 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · brainlord-R3 · blocks
+The bank check of `blocks` leaves out a `#$&label` load whose routine also loads `#$^label` (or `*`) of the same label: a long pointer built from one label moves with its bank, as `audit` R-2 counts it since brainlord-R1.
+Run: `[{"op":"set","blocks":["text_engine"],"movable":true}]` with `--dry-run` (brainlord us). Expect: no "lose their bank pin" error, and a `banks:` line ending in "N left out, their routine also loads the bank of the same label".
 ## 2026-12-25 · iog-R3 · rebuild --move-test
 The move test is now the build of the byte-exact test with the named blocks moved: every other block keeps its original size and place, run by run, so a one-block move test no longer fails on blocks that the normal build packs elsewhere (chunk_028000, system_strings). Patches are left out, as in the byte-exact test.
 Run: `npm run rebuild iog us -- --move-test=wa78_crazy_man --fill=FF`. Expect: "Pinned layout: 1790 files at their original location, 1 to place" and "Move test: 1 block(s) moved". A block that has `?BANK` in its region (wa78_crazy_man in jp) still moves only inside its bank: the error's hint says so.
