@@ -25,7 +25,7 @@
  *             first part, so this also catches a part moved into a block of another bank.
  */
 
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -69,6 +69,8 @@ export interface Snapshot {
     types?: Record<string, string>;
     overrides?: Record<string, Record<string, number>>;
     copdef?: Record<string, any>;
+    rewrites?: Record<string, number>;
+    labels?: Record<string, string>;
 }
 
 export interface VerifyReport {
@@ -80,6 +82,12 @@ export interface VerifyReport {
 }
 
 const SHOW = 8;
+
+/** An error message on one line: its first line, and up to SHOW more (the files the layout could not place, ...). */
+function firstLines(message: string): string {
+    const lines = message.split(/\r?\n/).filter(l => l.trim() !== '');
+    return lines.length === 1 ? lines[0] : `${lines[0]}: ${lines.slice(1, SHOW + 1).join(', ')}${lines.length > SHOW + 1 ? ', ...' : ''}`;
+}
 
 /** Placement of every block: `bank` is the bank a non-movable block is pinned to, null for a movable block. */
 export function placementOf(blocks: BlocksFile, bankShift: number): Map<string, { movable: boolean; bank: number | null }> {
@@ -94,10 +102,15 @@ export function placementOf(blocks: BlocksFile, bankShift: number): Map<string, 
     return out;
 }
 
-export async function quiet<T>(fn: () => Promise<T>): Promise<T> {
+/** Runs `fn` with console output off; with `logFile`, the output goes to that file instead (GAIA_BLOCKS_KEEP). */
+export async function quiet<T>(fn: () => Promise<T>, logFile?: string): Promise<T> {
     const saved = { log: console.log, warn: console.warn, info: console.info };
-    console.log = console.warn = console.info = () => {};
-    try { return await fn(); } finally { console.log = saved.log; console.warn = saved.warn; console.info = saved.info; }
+    const lines: string[] = [];
+    console.log = console.warn = console.info = logFile ? (...args: unknown[]) => { lines.push(args.map(String).join(' ')); } : () => {};
+    try { return await fn(); } finally {
+        console.log = saved.log; console.warn = saved.warn; console.info = saved.info;
+        if (logFile) writeFileSync(logFile, lines.join('\n') + '\n');
+    }
 }
 
 export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
@@ -110,6 +123,8 @@ export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
         types: structuredClone(s.types ?? db.types),
         overrides: structuredClone(s.overrides ?? db.overrides),
         copdef: structuredClone(s.copdef ?? db.copdef),
+        ...(s.rewrites ? { rewrites: structuredClone(s.rewrites) } : {}),
+        ...(s.labels ? { labels: structuredClone(s.labels) } : {}),
         config: { ...db.config, emitLineTracking: true },
     };
 }
@@ -125,7 +140,8 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     const { DbRootUtils, extractWithSweep, testByteExact } = project.core;
     const extracted = join(dir, 'extracted');
     // with the state marker that the byte-exact test asks for
-    await quiet(async () => extractWithSweep(extracted, 'tagged', () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), romPath, extracted)));
+    const keep = (step: string) => process.env.GAIA_BLOCKS_KEEP ? join(dir, `${step}.log`) : undefined;
+    await quiet(async () => extractWithSweep(extracted, 'tagged', () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), romPath, extracted)), keep('extract'));
     const tree = loadAsmTree(extracted);
     const assets = listAssetNames(extracted);
     let rom: Build['rom'] = null;
@@ -133,7 +149,7 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     try {
         const baserom = project.baseromDir;
         const inputs = existsSync(baserom) ? [extracted, baserom] : [extracted];
-        const out = await quiet(async () => DbRootUtils.rebuildAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), inputs, join(dir, 'rebuilt.smc')));
+        const out = await quiet(async () => DbRootUtils.rebuildAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), inputs, join(dir, 'rebuilt.smc')), keep('rebuild'));
         rom = { sha1: createHash('sha1').update(out.romData).digest('hex'), size: out.romData.length };
     } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
@@ -141,7 +157,7 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     let exact: Build['exact'] = null;
     let exactFailure: string | null = null;
     try {
-        const result = await quiet(async () => testByteExact(moduleOf(db, s), { romPath, extractedPath: extracted, outPath: join(dir, 'pinned-test.smc'), mapping: project.byteExact }));
+        const result = await quiet(async () => testByteExact(moduleOf(db, s), { romPath, extractedPath: extracted, outPath: join(dir, 'pinned-test.smc'), mapping: project.byteExact }), keep('byte-exact'));
         exact = { passed: result.passed, differing: result.differing };
     } catch (error) {
         exactFailure = error instanceof Error ? error.message : String(error);
@@ -165,7 +181,7 @@ async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapsho
     }
     if (a.failure) { report.errors.push(`the new state does not rebuild yet: ${a.failure.split(/\r?\n/).slice(0, 4).join(' / ')}`); return; }
     report.info.push(`rebuild: OK, ${a.rom!.size} bytes, SHA-1 ${a.rom!.sha1.slice(0, 12)}...`);
-    if (a.exactFailure) { report.errors.push(`the byte-exact test does not run with the new state: ${a.exactFailure.split(/\r?\n/)[0]}`); return; }
+    if (a.exactFailure) { report.errors.push(`the byte-exact test does not run with the new state: ${firstLines(a.exactFailure)}`); return; }
     if (!a.exact?.passed) { report.errors.push(`the byte-exact test fails with the new state: ${a.exact?.differing} bytes differ from the original ROM`); return; }
     report.info.push('byte-exact test: passes with the new state');
     for (const [label, files] of a.tree.duplicates) report.errors.push(`label '${label}' is defined in ${files.join(' and ')}`);
@@ -207,7 +223,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             beforeFailure = `the current blocks do not extract (${error instanceof Error ? error.message : error})`;
         }
         if (beforeFailure !== null) {
-            if (!bootstrapOk) { report.errors.push(`${beforeFailure}; fix the project before regrouping (a spec of only types, overrides, copdef, file, add-block, file-tail and type operations may fix it)`); return report; }
+            if (!bootstrapOk) { report.errors.push(`${beforeFailure}; fix the project before regrouping (a spec of only types, overrides, copdef, rewrites, labels, file, add-block, part, file-tail, type, split-part and move-part operations may fix it)`); return report; }
             await verifyAlone(project, db, after, join(scratch, 'after'), beforeFailure, report);
             return report;
         }
@@ -230,7 +246,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
 
         // ---------------------------------------------------------------- byte-exact test
         const exactAfter = a.exact?.passed === true;
-        if (a.exactFailure) report.errors.push(`the byte-exact test does not run with the new blocks: ${a.exactFailure.split(/\r?\n/)[0]}`);
+        if (a.exactFailure) report.errors.push(`the byte-exact test does not run with the new blocks: ${firstLines(a.exactFailure)}`);
         else if (b.exactFailure) report.warnings.push(`the byte-exact test does not run with the current blocks (${b.exactFailure.split(/\r?\n/)[0]}); not compared`);
         else if (b.exact && a.exact) {
             if (b.exact.passed && !a.exact.passed) report.errors.push(`the byte-exact test fails with the new blocks: ${a.exact.differing} bytes differ from the original ROM`);
@@ -473,7 +489,9 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (pinLost.size) report.errors.push(`${pinLost.size} label(s) that other files reach with a 2-byte reference lose their bank pin: ${sample([...pinLost.values()], 4)}`);
         report.info.push(`banks: ${checked} 2-byte references with a bank guarantee checked, ${broken.size + pinLost.size} broken`);
     } finally {
-        try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp dir cleanup is best effort */ }
+        // GAIA_BLOCKS_KEEP=1 keeps the scratch extracts, ROMs and the tools' logs (extract.log, rebuild.log, byte-exact.log), to look at what failed
+        if (process.env.GAIA_BLOCKS_KEEP) console.log(`  scratch kept: ${scratch}`);
+        else try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp dir cleanup is best effort */ }
     }
     return report;
 }

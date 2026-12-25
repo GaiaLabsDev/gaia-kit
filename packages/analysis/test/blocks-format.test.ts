@@ -1,7 +1,7 @@
 // The formats `blocks` reads and writes: one-part blocks, files.json layouts, type names with a bank suffix.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles } from '../src/blocks/blocks-edit.ts';
+import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, BOOTSTRAP_OPS } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson } from './helpers.ts';
 
@@ -66,7 +66,7 @@ describe('files.json layout', () => {
 });
 
 describe('type names', () => {
-    for (const ok of ['Code', '&Code', '&Code$2', '&anim_def$C3', '&Code$$', '~Code', 'DialogString!', 'boss-reward-range', '@Binary']) {
+    for (const ok of ['Code', '&Code', '&Code$2', '&anim_def$C3', '&Code$$', '&unk21$*B', '~Code', 'DialogString!', 'boss-reward-range', '@Binary']) {
         test(`accepts ${ok}`, () => assert.match(ok, TYPE_NAME));
     }
     for (const bad of ['', '$2', '&', 'Code$G', 'a b']) {
@@ -122,5 +122,140 @@ describe('blocks: file and add-block', () => {
     test('a spec with other operations does not bootstrap', async () => {
         const r = await plan([{ op: 'set', block: 'alpha_block', movable: true }]);
         try { assert.equal(r.plan?.bootstrapOk ?? false, false); } finally { r.cleanup(); }
+    });
+});
+
+describe('split files', () => {
+    // IoG sfx13: a sound file that holds only the halves of banks with bit 15 of its start; the parts of bank $058000 lie in the gap
+    const files = { sfx: { '': { sfx13: { start: 357364, end: 395201, type: 'Sound', split: true } } } };
+    const gap = { chunk_058000: { parts: { actor_def_058000: { start: 360448, end: 393144, type: 'actor-def' } } } };
+
+    test('cover only their own half-banks', () => {
+        assert.deepEqual(fileRanges(files.sfx[''].sfx13), [[357364, 360448], [393216, 395201]]);
+        assert.deepEqual(fileRanges({ start: 1, end: 5 }), [[1, 5]]);
+    });
+
+    test('do not overlap the parts in their gaps', () => {
+        assert.deepEqual(fileOverlaps({ g: gap } as any, files), []);
+    });
+
+    test('still overlap a part in their own range', () => {
+        const inside = { b: { parts: { p: { start: 393200, end: 393220, type: 'Byte' } } } };
+        assert.equal(fileOverlaps({ g: inside } as any, files).length, 1);
+    });
+});
+
+describe('blocks: part', () => {
+    const plan = async (ops: unknown[]) => {
+        const p = makeProject();
+        const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try { return { plan: await planBlocks(project, ops, errors, warnings), errors, warnings, cleanup: p.cleanup }; }
+        finally { console.log = log; }
+    };
+
+    test('changes a range and a type in place', async () => {
+        const r = await plan([{ op: 'part', part: 'diary_like', start: 40010, end: 40050, type: 'actor-def' }]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.blocks.engine.diary_like.parts.diary_like, { start: 40010, end: 40050, type: 'actor-def' });
+            assert.equal(r.plan!.bootstrapOk, true);
+            assert.ok(r.plan!.w.partsEdited.has('diary_like'));
+        } finally { r.cleanup(); }
+    });
+
+    test('is re-appliable', async () => {
+        const r = await plan([{ op: 'part', part: 'alpha_block', end: 33010 }]);
+        try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.changed, false); } finally { r.cleanup(); }
+    });
+
+    test('moves a part to another block', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' },
+            { op: 'part', part: 'diary_tail', end: 40060, to: 'alpha_block' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.alpha_block.parts), ['alpha_block', 'diary_tail']);
+            assert.deepEqual(r.plan!.w.blocks.engine.alpha_block.parts.diary_tail, { start: 40050, end: 40060, type: 'thinker-def' });
+            assert.equal(r.plan!.bootstrapOk, true);
+        } finally { r.cleanup(); }
+    });
+
+    test('removes a part, and the block it empties', async () => {
+        const r = await plan([{ op: 'part', part: 'rename_like', remove: true }]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.equal(r.plan!.w.blocks.engine.rename_like, undefined);
+        } finally { r.cleanup(); }
+    });
+
+    test('refuses a bad range, a bad type and an unknown part', async () => {
+        for (const op of [
+            { op: 'part', part: 'alpha_block', start: 33010 },
+            { op: 'part', part: 'alpha_block', type: 'a b' },
+            { op: 'part', part: 'nope', end: 5 },
+            { op: 'part', part: 'alpha_block', remove: true, end: 3 },
+        ]) {
+            const r = await plan([op]);
+            try { assert.equal(r.errors.length, 1, JSON.stringify(op)); } finally { r.cleanup(); }
+        }
+    });
+
+    test('split-part and move-part may bootstrap', () => {
+        for (const op of ['part', 'split-part', 'move-part', 'file', 'add-block', 'rewrites', 'labels']) assert.ok(BOOTSTRAP_OPS.has(op));
+        for (const op of ['merge', 'rename', 'set', 'join-parts', 'to-file']) assert.ok(!BOOTSTRAP_OPS.has(op));
+    });
+});
+
+describe('blocks: rewrites and labels', () => {
+    const plan = async (ops: unknown[], db: Record<string, unknown> = {}) => {
+        const p = makeProject();
+        const project = { ...p.project, fileTypes: {}, loadDb: async () => ({ types: {}, overrides: {}, copdef: {}, rewrites: {}, labels: {}, ...db }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try { return { plan: await planBlocks(project, ops, errors, warnings), errors, cleanup: p.cleanup }; }
+        finally { console.log = log; }
+    };
+
+    test('set, change and remove entries, and may bootstrap', async () => {
+        const r = await plan([
+            { op: 'rewrites', set: { '575459': 575426, '100': null } },
+            { op: 'labels', set: { '34587': '$3', '33888': '' } },
+        ], { rewrites: { '100': 90 } });
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.equal(r.plan!.bootstrapOk, true);
+            assert.deepEqual(r.plan!.w.database.after('rewrites'), { '575459': 575426 });
+            assert.deepEqual(r.plan!.w.database.after('labels'), { '34587': '$3', '33888': '' });
+        } finally { r.cleanup(); }
+    });
+
+    test('are re-appliable', async () => {
+        const r = await plan([{ op: 'rewrites', set: { '10': 8 } }], { rewrites: { '10': 8 } });
+        try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.database.size, 0); } finally { r.cleanup(); }
+    });
+
+    test('refuse bad keys and values', async () => {
+        for (const op of [
+            { op: 'rewrites', set: { '10': '8' } },
+            { op: 'rewrites', set: { '10': 10 } },
+            { op: 'rewrites', set: { 'x': 8 } },
+            { op: 'labels', set: { '10': 3 } },
+        ]) {
+            const r = await plan([op]);
+            try { assert.equal(r.errors.length, 1, JSON.stringify(op)); } finally { r.cleanup(); }
+        }
+    });
+
+    test('are written sorted, in the file\'s indent, and create a missing file', async () => {
+        const r = await plan([{ op: 'rewrites', set: { '20': 10, '5': 1 } }]);
+        try {
+            const writes = [...r.plan!.w.database.writes()];
+            assert.equal(writes.length, 1);
+            assert.match(writes[0][0], /rewrites\.json$/);
+            assert.equal(writes[0][1], '{\n  "5": 1,\n  "20": 10\n}\n');
+        } finally { r.cleanup(); }
     });
 });

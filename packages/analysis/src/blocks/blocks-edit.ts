@@ -93,9 +93,18 @@
  *       A new block over bytes that no part and no file covers (`scene`, `movable`, `order` optional; an unknown group needs
  *       `"createGroup": true`). Its labels are new; the byte-exact test must pass after the change. Re-appliable.
  *
+ *   { "op": "part", "part": "h_ec11_voice", "end": 326007 }
+ *   { "op": "part", "part": "parallax_thinker", "start": 47867, "end": 48638, "type": "thinker-def" }
+ *   { "op": "part", "part": "code_04F977", "to": "ec11_voice" }
+ *   { "op": "part", "part": "code_0BE8C5", "remove": true }
+ *       Edits a part in place: its range (`start`, `end`), its `type`, the block it belongs to (`to`, with `create` as in
+ *       move-part for a new block), or drops it (`remove`, alone; an emptied block is removed too). No new overlap with
+ *       another part or a file. Generated labels may come and go; the byte-exact test must pass after the change.
+ *       Re-appliable.
+ *
  * A project whose current blocks do not extract or rebuild (a region being mapped) can still take `types`, `overrides`,
- * `copdef`, `file`, `add-block`, `file-tail` and `type` operations: then only the new state is checked, and it must
- * extract, rebuild and pass the byte-exact test. A dry run reports the first error the new state still has, so a spec
+ * `copdef`, `rewrites`, `labels`, `file`, `add-block`, `part`, `file-tail`, `type`, `split-part` and `move-part` operations: then only the new
+ * state is checked, and it must extract, rebuild and pass the byte-exact test. A dry run reports the first error the new state still has, so a spec
  * can be grown until it passes, and applied once.
  *
  * Validation, before anything is written (one error aborts everything):
@@ -151,12 +160,15 @@ const ALLOWED: Record<string, string[]> = {
     'types': ['op', 'set', 'row', 'note'],
     'overrides': ['op', 'set', 'row', 'note'],
     'copdef': ['op', 'set', 'row', 'note'],
+    'rewrites': ['op', 'set', 'row', 'note'],
+    'labels': ['op', 'set', 'row', 'note'],
     'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'remove', 'row', 'note'],
     'add-block': ['op', 'block', 'group', 'scene', 'movable', 'order', 'parts', 'createGroup', 'row', 'note'],
+    'part': ['op', 'part', 'start', 'end', 'type', 'to', 'create', 'remove', 'row', 'note'],
 };
 
 /** Operations that a project whose current blocks do not extract or rebuild may take (only the new state is checked). */
-const BOOTSTRAP_OPS = new Set(['types', 'overrides', 'copdef', 'file', 'add-block', 'file-tail', 'type']);
+export const BOOTSTRAP_OPS = new Set(['types', 'overrides', 'copdef', 'rewrites', 'labels', 'file', 'add-block', 'part', 'file-tail', 'type', 'split-part', 'move-part']);
 
 interface Work {
     blocks: BlocksFile;
@@ -183,6 +195,8 @@ interface Work {
     filesEdited: Set<string>;
     /** Parts that an `add-block` operation created. */
     addedParts: Set<string>;
+    /** Parts whose range or type a `part` operation changed, or that it removed. */
+    partsEdited: Set<string>;
     log: string[];
     changed: boolean;
 }
@@ -884,10 +898,66 @@ function opAddBlock(w: Work, spec: Raw, where: string, errors: string[], fileNam
     w.log.push(`  add-block ${group}/${block}: ${Object.entries(out).map(([n, p]) => `${n} (${p.start}..${p.end} ${p.type})`).join(', ')}`);
 }
 
+function opPart(w: Work, spec: Raw, where: string, errors: string[], warnings: string[], fileNames: ReadonlySet<string>): void {
+    const part = spec.part;
+    if (typeof part !== 'string') { errors.push(`${where}: 'part' must be a part name`); return; }
+    for (const k of ['start', 'end']) if (k in spec && (!Number.isInteger(spec[k]) || (spec[k] as number) < 0)) { errors.push(`${where}: '${k}' must be a non-negative integer file offset`); return; }
+    if ('type' in spec && (typeof spec.type !== 'string' || !TYPE_NAME.test(spec.type))) { errors.push(`${where}: 'type' must be a type name`); return; }
+    if (spec.create !== undefined && spec.to === undefined) { errors.push(`${where}: 'create' needs 'to'`); return; }
+    const owner = partOwner(w).get(part);
+    if (spec.remove !== undefined) {
+        if (spec.remove !== true || Object.keys(spec).some(k => !['op', 'part', 'remove', 'row', 'note'].includes(k))) { errors.push(`${where}: 'remove' must be true and comes alone`); return; }
+        if (owner === undefined) { w.log.push(`  =part     ${part} (already absent)`); return; }
+        const g = groupOf(w, owner)!;
+        const block = w.blocks[g][owner];
+        const p = block.parts[part];
+        delete block.parts[part];
+        if (Object.keys(block.parts).length === 0) {
+            delete w.blocks[g][owner];
+            if (w.notes.has(owner)) warnings.push(`${where}: block '${owner}' is removed with its last part; its block note stays`);
+            w.log.push(`  block    ${owner} is now empty and removed`);
+        }
+        w.partsEdited.add(part);
+        w.touched.add(g);
+        w.changed = true;
+        w.log.push(`  part     ${part} removed (${p.start}..${p.end} ${p.type ?? ''}) from ${owner}`);
+        return;
+    }
+    if (owner === undefined) { errors.push(`${where}: part '${part}' does not exist`); return; }
+    if (!('start' in spec || 'end' in spec || 'type' in spec || 'to' in spec)) { errors.push(`${where}: give 'start', 'end', 'type', 'to' or 'remove'`); return; }
+    const g = groupOf(w, owner)!;
+    const p = w.blocks[g][owner].parts[part];
+    const next = { start: (spec.start ?? p.start) as number, end: (spec.end ?? p.end) as number, type: (spec.type ?? p.type) as string | undefined };
+    if (next.start >= next.end) { errors.push(`${where}: 'start' must be below 'end' (${next.start}..${next.end})`); return; }
+    if (next.start !== p.start || next.end !== p.end || next.type !== p.type) {
+        w.log.push(`  part     ${part} ${p.start}..${p.end} ${p.type ?? ''} -> ${next.start}..${next.end} ${next.type ?? ''}`);
+        p.start = next.start; p.end = next.end;
+        if (next.type !== undefined) p.type = next.type;
+        const block = w.blocks[g][owner];
+        block.parts = Object.fromEntries(Object.entries<any>(block.parts).sort((a, b) => (a[1].order ?? a[1].start) - (b[1].order ?? b[1].start)));
+        w.partsEdited.add(part);
+        w.touched.add(g);
+        w.changed = true;
+    } else if (spec.to === undefined) w.log.push(`  =part     ${part} (already so)`);
+    if (spec.to !== undefined) opMovePart(w, { op: 'move-part', part, to: spec.to, ...(spec.create !== undefined ? { create: spec.create } : {}) }, where, errors, warnings, fileNames);
+}
+
+/** The ranges a file covers: a split file (`"split": true`) holds only the 32 KiB halves whose bit 15 is that of its start. */
+export function fileRanges(e: { start: number; end: number; split?: boolean }): Array<[number, number]> {
+    if (!e.split) return [[e.start, e.end]];
+    const out: Array<[number, number]> = [];
+    for (let s = e.start; s < e.end;) {
+        const halfEnd = Math.min(e.end, (s | 0x7FFF) + 1);
+        if (((s ^ e.start) & 0x8000) === 0) out.push([s, halfEnd]);
+        s = halfEnd;
+    }
+    return out;
+}
+
 /** Overlaps of files with files and of files with parts (validateStructure checks parts against parts). */
-function fileOverlaps(blocks: BlocksFile, files: Work['files']): string[] {
+export function fileOverlaps(blocks: BlocksFile, files: Work['files']): string[] {
     const spans: Array<{ start: number; end: number; what: string }> = [];
-    for (const [n, [, , e]] of fileEntries(files)) if (Number.isInteger(e.start) && Number.isInteger(e.end)) spans.push({ start: e.start, end: e.end, what: `file '${n}'` });
+    for (const [n, [, , e]] of fileEntries(files)) if (Number.isInteger(e.start) && Number.isInteger(e.end)) for (const [s, t] of fileRanges(e as any)) spans.push({ start: s, end: t, what: `file '${n}'` });
     for (const members of Object.values(blocks)) for (const [bn, b] of Object.entries<any>(members)) for (const [pn, p] of Object.entries<any>(b.parts ?? {})) spans.push({ start: p.start, end: p.end, what: `part '${pn}' (${bn})` });
     spans.sort((a, b) => a.start - b.start || a.end - b.end);
     const errors: string[] = [];
@@ -995,6 +1065,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         database: new DatabaseEdits(project, db),
         filesEdited: new Set(),
         addedParts: new Set(),
+        partsEdited: new Set(),
         log: [],
         changed: false,
     };
@@ -1016,9 +1087,10 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
             case 'type': opType(w, spec, where, errors); break;
             case 'to-file': opToFile(w, spec, where, errors, fileNames, fileTypes); break;
             case 'file-tail': opFileTail(w, spec, where, errors, fileNames); break;
-            case 'types': case 'overrides': case 'copdef': w.log.push(...w.database.apply(spec, where, errors)); break;
+            case 'types': case 'overrides': case 'copdef': case 'rewrites': case 'labels': w.log.push(...w.database.apply(spec, where, errors)); break;
             case 'file': opFile(w, spec, where, errors, fileNames, fileTypes); break;
             case 'add-block': opAddBlock(w, spec, where, errors, fileNames); break;
+            case 'part': opPart(w, spec, where, errors, warnings, fileNames); break;
         }
     });
     w.database.finish(errors);
@@ -1073,8 +1145,8 @@ export async function applyBlocks(project: Project, specPath: string, options: B
 
     // ------------------------------------------------------------------ verification (scratch extract + rebuild, before and after)
     const snap = (blocks: BlocksFile, transforms: Record<string, any>, notes: Map<string, string>, files: Snapshot['files']): Snapshot => ({ blocks, transforms, blockNotes: Object.fromEntries(notes), files });
-    const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef') };
-    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0, bootstrapOk);
+    const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels') };
+    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, bootstrapOk);
     for (const e of verify.errors) errors.push(e);
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);

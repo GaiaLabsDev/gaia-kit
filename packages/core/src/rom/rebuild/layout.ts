@@ -5,6 +5,63 @@ import type { DbConfig } from '../../database/config';
 import type { DbRoot } from '../../database/root';
 import { dataRanges } from '../halves';
 
+/** A file or block that the layout could not place, with what it needed and the room there was. */
+export interface UnplacedItem {
+  name: string;
+  kind: 'file' | 'block';
+  group?: string;
+  scene?: string;
+  /** Its size as rebuilt. */
+  size: number;
+  /** Where it was in the original ROM and how large it was there, when known. */
+  originalLocation?: number;
+  originalSize?: number;
+  /** The bank it is bound to (assembly reached with 16-bit addresses), else the bank of its original location. */
+  expectedBank?: number;
+  /** True when it must go into `expectedBank` (a block pinned to its bank); false when any bank will do. */
+  bankBound: boolean;
+  /** The half of a HiROM bank it keeps to: true upper ($8000-$FFFF), false lower; undefined when either will do, or in LoROM. */
+  upper?: boolean;
+  /** Free bytes in the expected bank's half (or page), and the largest free run there. */
+  expectedFree?: number;
+  expectedLargestGap?: number;
+  /** The largest free run in any page it may use, the bank of that run, and how many bytes it is short of the item. */
+  largestGap: number;
+  largestGapBank?: number;
+  shortBy: number;
+  /** Placement rules that apply: bank-bound, upper/lower half, crossPage, split, pinned layout. */
+  constraints: string[];
+  /** Files placed over its original location. */
+  takenBy: string[];
+  /** A likely cause, when the data shows one. */
+  hint?: string;
+}
+
+/** The error organize() throws when files are left over; `unplaced` has the details, one item per file or block. */
+export class LayoutError extends Error {
+  constructor(public readonly unplaced: UnplacedItem[]) {
+    super(`Unable to match ${unplaced.length} files\r\n${unplaced.map(formatUnplaced).join('\r\n')}`);
+    this.name = 'LayoutError';
+  }
+}
+
+const hex6 = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+const hexBank = (n: number) => '$' + n.toString(16).toUpperCase().padStart(2, '0');
+
+/** One line per item, the name first (a caller that lists names takes the text up to the first colon). */
+export function formatUnplaced(u: UnplacedItem): string {
+  const where = [u.group, u.scene].filter(Boolean).join('/');
+  const half = u.upper === undefined ? '' : u.upper ? ' upper' : ' lower';
+  const out: string[] = [`${u.name}: ${u.kind}${where ? ' ' + where : ''}, ${u.size} bytes`];
+  if (u.originalLocation !== undefined) out.push(`was ${hex6(u.originalLocation)}..${hex6(u.originalLocation + (u.originalSize ?? u.size))}${u.originalSize !== undefined && u.originalSize !== u.size ? ` (${u.originalSize} bytes)` : ''}`);
+  if (u.expectedBank !== undefined) out.push(`${u.bankBound ? 'bound to' : 'expected in'} bank ${hexBank(u.expectedBank)}${half}: ${u.expectedFree ?? 0} free, largest gap ${u.expectedLargestGap ?? 0}`);
+  out.push(u.largestGap > 0 ? `largest usable gap ${u.largestGap}${u.largestGapBank !== undefined ? ` in bank ${hexBank(u.largestGapBank)}` : ''}, short by ${u.shortBy}` : 'no usable gap');
+  if (u.constraints.length) out.push(`rules: ${u.constraints.join(', ')}`);
+  if (u.takenBy.length) out.push(`its place is taken by ${u.takenBy.slice(0, 4).join(', ')}${u.takenBy.length > 4 ? ', ...' : ''}`);
+  if (u.hint) out.push(`hint: ${u.hint}`);
+  return out.join('; ');
+}
+
 /**
  * ROM layout planner
  * Converted from ext/GaiaLib/Rom/Rebuild/RomLayout.cs
@@ -13,6 +70,8 @@ export class RomLayout {
   private static readonly MIN_ACCEPTED_REMAINING = 0x20;
 
   public readonly unmatchedFiles: ChunkFile[];
+  /** Every file given to the layout, placed or not: the room left is worked out from them when files are left over. */
+  private readonly allFiles: ChunkFile[];
   private readonly bestResult: number[] = new Array(0x200).fill(0);
   private readonly bestSample: number[] = new Array(0x200).fill(0);
 
@@ -29,6 +88,7 @@ export class RomLayout {
   constructor(files: ChunkFile[], root: DbRoot) {
     this.root = root;
     this.config = root.config;
+    this.allFiles = files;
     const order = new Map(root.files.map((f, i) => [f.name, i]));
     // A file that files.json does not list (added by a project) joins the chain whose files.json entries share its
     // folder (`<group>/<scene>`), so a new record goes on the end of the list the loader walks.
@@ -114,10 +174,7 @@ export class RomLayout {
       this.commitPage();
     }
 
-    if (this.unmatchedFiles.length > 0) {
-      const names = this.unmatchedFiles.map(x => x.name).join('\r\n');
-      throw new Error(`Unable to match ${this.unmatchedFiles.length} files\r\n${names}`);
-    }
+    if (this.unmatchedFiles.length > 0) throw new LayoutError(this.describeUnplaced(maxPages));
 
     return Math.max(page, Math.ceil(chainEnd / PAGE));
   }
@@ -335,12 +392,86 @@ export class RomLayout {
       }
     }
 
-    if (this.unmatchedFiles.length > 0) {
-      const names = this.unmatchedFiles.map(x => x.name).join('\r\n');
-      throw new Error(`Unable to match ${this.unmatchedFiles.length} files\r\n${names}`);
-    }
+    if (this.unmatchedFiles.length > 0) throw new LayoutError(this.describeUnplaced(maxPages));
 
     return Math.max(page, Math.ceil(maxEnd / PAGE));
+  }
+
+  /**
+   * What each file left over needed, and the room there was: the ranges every placed file takes (and the internal
+   * header) are taken, the rest of each page is free. Sorted by the bank expected, then name.
+   */
+  public describeUnplaced(maxPages: number): UnplacedItem[] {
+    const PAGE = RomProcessingConstants.PAGE_SIZE;
+    const hi = this.config.memoryMode !== MemoryMapMode.Lo;
+    const left = new Set(this.unmatchedFiles);
+    const taken: { range: [number, number]; name: string }[] = [];
+    const header = this.config.memoryMode === MemoryMapMode.Lo ? PAGE : this.config.memoryMode === MemoryMapMode.Hi ? 2 * PAGE : 0;
+    if (header) taken.push({ range: [header - RomProcessingConstants.SNES_HEADER_SIZE, header], name: 'internal header' });
+    for (const f of this.allFiles) {
+      if (left.has(f) || !(f.size > 0)) continue;
+      for (const range of dataRanges(f.location, f.size, f.split ?? false)) taken.push({ range, name: f.name });
+    }
+    taken.sort((a, b) => a.range[0] - b.range[0]);
+    const pageRoom = (page: number) => {
+      const start = page * PAGE, end = start + PAGE;
+      let pos = start, free = 0, largest = 0;
+      for (const { range: [a, b] } of taken) {
+        if (b <= pos || a >= end) continue;
+        if (a > pos) { free += a - pos; largest = Math.max(largest, a - pos); }
+        pos = Math.max(pos, b);
+      }
+      if (pos < end) { free += end - pos; largest = Math.max(largest, end - pos); }
+      return { free, largest };
+    };
+    const bankOf = (page: number) => hi ? page >> 1 : page;
+    const items = this.unmatchedFiles.map((f): UnplacedItem => {
+      const kind = f.type.isBlock || f.parts ? 'block' : 'file';
+      const bankBound = !!f.parts && f.bank !== undefined;
+      const upper = !hi ? undefined : f.upper ?? (f.type.isPatch || f.type.isBlock ? true : undefined);
+      const originalPage = f.originalLocation !== undefined ? Math.floor(f.originalLocation / PAGE) : undefined;
+      const expectedBank = bankBound ? f.bank : originalPage !== undefined ? bankOf(originalPage) : undefined;
+      // the page of the expected bank it would go into: its half, else the half it was in
+      let expectedPage: number | undefined;
+      if (expectedBank !== undefined) {
+        if (!hi) expectedPage = expectedBank;
+        else if (upper !== undefined) expectedPage = expectedBank * 2 + (upper ? 1 : 0);
+        else expectedPage = originalPage !== undefined && bankOf(originalPage) === expectedBank ? originalPage : expectedBank * 2 + 1;
+      }
+      let largestGap = 0, largestGapBank: number | undefined;
+      for (let page = 0; page < maxPages; page++) {
+        if (hi && upper !== undefined && ((page & 1) === 1) !== upper) continue;
+        if (bankBound && bankOf(page) !== f.bank) continue;
+        const { largest } = pageRoom(page);
+        if (largest > largestGap) { largestGap = largest; largestGapBank = bankOf(page); }
+      }
+      const room = expectedPage !== undefined && expectedPage < maxPages ? pageRoom(expectedPage) : undefined;
+      const constraints: string[] = [];
+      if (bankBound) constraints.push(`bank-bound (16-bit references), bank ${hexBank(f.bank!)}`);
+      if (upper !== undefined) constraints.push(upper ? 'upper half' : 'lower half');
+      if (f.crossPage) constraints.push('crossPage');
+      if (f.split) constraints.push('split');
+      if (this.config.pinnedLayout) constraints.push('pinned layout');
+      if (f.size > PAGE && !f.split) constraints.push(`larger than a page (${PAGE})`);
+      const takenBy = f.originalLocation === undefined ? [] : [...new Set(taken
+        .filter(({ range: [a, b] }) => a < f.originalLocation! + (f.originalSize ?? f.size) && b > f.originalLocation!)
+        .map((t) => t.name))];
+      let hint: string | undefined;
+      if (f.originalSize !== undefined && f.originalSize !== f.size) {
+        const d = f.size - f.originalSize;
+        hint = `rebuilt size differs from its ROM range by ${d > 0 ? '+' : ''}${d} bytes, so it cannot keep its place: a wrong end, or data read as something that rebuilds to another size (an overlapping list, a misread instruction, a string written back another way), usually causes this`;
+      } else if (takenBy.length) hint = 'another file now covers its original place: check the ends of the files named';
+      else if (bankBound && largestGap < f.size) hint = `its bank has no run of ${f.size} free bytes: something else in bank ${hexBank(f.bank!)} grew or moved in`;
+      return {
+        name: f.name, kind, group: f.group, scene: f.scene, size: f.size,
+        originalLocation: f.originalLocation, originalSize: f.originalSize,
+        expectedBank, bankBound, upper,
+        expectedFree: room?.free, expectedLargestGap: room?.largest,
+        largestGap, largestGapBank, shortBy: Math.max(0, f.size - largestGap),
+        constraints, takenBy, hint,
+      };
+    });
+    return items.sort((a, b) => (a.expectedBank ?? Infinity) - (b.expectedBank ?? Infinity) || a.name.localeCompare(b.name));
   }
 
   private testDepth(startIndex: number, depth: number, remain: number, asmMode: boolean): boolean {

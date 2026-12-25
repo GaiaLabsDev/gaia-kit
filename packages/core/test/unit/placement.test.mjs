@@ -2,7 +2,7 @@
 // usage: npm run build && node --test "test/unit/*.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AsmBlock, ChunkFile, DbFile, DbFileType, RomLayout, RomProcessor, dataRanges, splitSize } from '../../dist/index.mjs';
+import { AsmBlock, ChunkFile, DbFile, DbFileType, LayoutError, RomLayout, RomProcessor, dataRanges, splitSize } from '../../dist/index.mjs';
 
 const type = new DbFileType({ name: 'Bin', extension: 'bin', type: 'Binary' });
 const config = { memoryMode: 'Hi', cpuMode: 'Fast', pinnedLayout: true, entryPoints: [] };
@@ -130,4 +130,26 @@ test('pinned layout: a block from several places in the ROM is placed run by run
   RomProcessor.splitRuns(all2, [whole], true);
   assert.equal(all2.length, 1);
   assert.equal(whole.parts.length, 2);
+});
+
+test('a block that cannot be placed is reported with its bank, the room there and a hint', () => {
+  const blockType = new DbFileType({ name: 'Assembly', extension: 'asm', type: 'Assembly', isBlock: true });
+  // bank $01, upper half: a file keeps 0x1C000..0x20000, the block grew from 0x6000 to 0x7000 bytes at 0x18000
+  const blk = new ChunkFile(blockType, 'chunk_018000', 0x7000);
+  blk.parts = [new AsmBlock(blk, 0, 0x7000, 'chunk_018000')];
+  Object.assign(blk, { bank: 1, originalLocation: 0x18000, originalSize: 0x6000, group: 'system' });
+  const rom = new Uint8Array(0x20000).fill(0xEE);
+  const other = load({ name: 'gfx', start: 0x1C000, end: 0x20000 }, rom);
+  const layoutRoot = { ...root, files: [new DbFile({ type: 'Bin', name: 'gfx', start: 0x1C000, end: 0x20000 })] };
+  let caught;
+  try { new RomLayout([blk, other], layoutRoot).organize(); } catch (e) { caught = e; }
+  assert.ok(caught instanceof LayoutError);
+  const [u] = caught.unplaced;
+  assert.equal(caught.unplaced.length, 1);
+  assert.deepEqual(
+    [u.name, u.kind, u.group, u.size, u.originalSize, u.expectedBank, u.bankBound, u.upper, u.expectedFree, u.expectedLargestGap, u.largestGap, u.largestGapBank, u.shortBy],
+    ['chunk_018000', 'block', 'system', 0x7000, 0x6000, 1, true, true, 0x4000, 0x4000, 0x4000, 1, 0x3000]);
+  assert.match(u.hint, /differs from its ROM range by \+4096 bytes/);
+  assert.deepEqual(u.takenBy, ['gfx']);
+  assert.match(caught.message, /^Unable to match 1 files\r\nchunk_018000: block system, 28672 bytes; was 018000\.\.01E000 \(24576 bytes\); bound to bank \$01 upper: 16384 free, largest gap 16384; largest usable gap 16384 in bank \$01, short by 12288; rules: bank-bound/);
 });

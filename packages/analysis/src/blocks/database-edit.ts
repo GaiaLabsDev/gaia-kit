@@ -10,6 +10,12 @@
  *   { "op": "copdef", "set": { "Cop09": { "id": 9, "parts": ["Word", "&Code"] }, "Cop7F": null } }
  *       `<db>/copdef.json`: one COP command by name, the whole entry, checked by gaia-core's CopDef. `null` removes it.
  *       A region that takes its copdef from the region it extends edits it there.
+ *   { "op": "rewrites", "set": { "575459": 575426, "5678": null } }
+ *       `<db>/rewrites.json`: a reference to the first offset is written as the label at the second plus the distance
+ *       (`&loc_08C7C2+21`), for a pointer into the middle of an instruction, a table or a file. The second offset must
+ *       have a label.
+ *   { "op": "labels", "set": { "34587": "$3", "33888": "" } }
+ *       `<db>/labels.json`: the operand text written for the instruction at a file offset (a bank number, `^label`, ...).
  *
  * Every entry is re-appliable. The text of the code may change anywhere these settings reach, so the checks are: the
  * normal build assembles, the byte-exact test passes after the change, and no label with a name of its own (one that
@@ -20,14 +26,15 @@ import { join } from 'node:path';
 import type { DbGameRomModule } from '@gaialabs/core';
 import type { Project } from '../project.ts';
 
-export const DATABASE_OPS = ['types', 'overrides', 'copdef'] as const;
+export const DATABASE_OPS = ['types', 'overrides', 'copdef', 'rewrites', 'labels'] as const;
 export type DatabaseFile = (typeof DATABASE_OPS)[number];
 
 type Raw = Record<string, unknown>;
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const OFFSET = /^(0|[1-9][0-9]*)$/;
-/** A type: pointer or soft marker, name, a size in parentheses, a bank suffix (`&Code$2`, `&Code$$`), `!` for raw. */
-export const TYPE_NAME = /^[&@~]?[A-Za-z_][\w<>-]*(\([0-9A-Fa-f]+\))?(\$[0-9A-Fa-f$]*)?!?$/;
+/** A type: pointer or soft marker, name, a size in parentheses, a bank suffix (`&Code$2`, `&Code$$`, `&unk21$*B`: gaia-core
+ *  drops the `*`), `!` for raw. */
+export const TYPE_NAME = /^[&@~]?[A-Za-z_][\w<>-]*(\([0-9A-Fa-f]+\))?(\$[0-9A-Fa-f$*]*)?!?$/;
 
 interface FileEdit {
     path: string;
@@ -90,13 +97,16 @@ export class DatabaseEdits {
         if (!OFFSET.test(key)) return 'the key must be a decimal file offset';
         if (value === null) return null;
         if (name === 'types') return typeof value === 'string' && TYPE_NAME.test(value) ? null : 'must be a type name or null';
+        if (name === 'rewrites') return Number.isInteger(value) && (value as number) >= 0 ? (value === Number(key) ? 'must name another offset' : null) : 'must be the decimal file offset of a label, or null';
+        if (name === 'labels') return typeof value === 'string' ? null : 'must be the operand text (a string) or null';
         if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) return 'must be an object such as { "M": 1, "X": 1 } or null';
         return Object.values(value as Raw).every(v => Number.isInteger(v)) ? null : 'every value must be an integer';
     }
 
     /** The values the extractor uses now: the module's (for copdef with those of the region it extends). */
     private current(name: DatabaseFile): Record<string, any> {
-        return ((name === 'types' ? this.db.types : name === 'overrides' ? this.db.overrides : this.db.copdef) ?? {}) as Record<string, any>;
+        const db = this.db;
+        return ((name === 'types' ? db.types : name === 'overrides' ? db.overrides : name === 'rewrites' ? db.rewrites : name === 'labels' ? db.labels : db.copdef) ?? {}) as Record<string, any>;
     }
 
     /** Checks that need every operation: COP ids stay unique. */
