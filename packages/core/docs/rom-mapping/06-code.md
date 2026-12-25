@@ -4,7 +4,7 @@
 
 Core starts from the parts in `blocks.json` and the names, types and overrides, then follows branches, calls and typed pointers. It tracks M, X, the data bank and the stack on the way. It gives labels to whatever it reaches inside your blocks, so you declare ranges and types, not every routine.
 
-A place that a branch or jump inside the part reaches is read as a label of the routine around it. When a call, a pointer or a handler address read later shows that it is a routine of its own, core reads the part again and starts a routine there. A name does not change this: a named place is read like an unnamed one (before 2026-12-25 a named branch target could keep the part from being read again, so its later routines stayed labels of one routine).
+A place that a branch or jump inside the part reaches is read as a label of the routine around it. When a call, a pointer or a handler address read later shows that it is a routine of its own, core reads the part again and starts a routine there. A name does not change this: a named place is read like an unnamed one.
 
 Every range you want extracted must be inside a block or file. What is in neither is not in the rebuild.
 
@@ -106,13 +106,12 @@ The size of an immediate operand depends on M and X. Core follows `REP`, `SEP`, 
 |---|---|
 | `M`, `X` | `1` = 8-bit, `0` = 16-bit |
 | `B` | Data bank, decimal: `129` is `$81` |
-| `returnM`, `returnX` | At a routine's entry: the size it returns with, set after every `JSR`/`JSL` to it |
 
 An override changes only the flags it names: `{ "M": 0 }` makes A 16-bit and keeps X as it arrives. It wins over any state that reaches the offset.
 
 The state falls through: inside a part it runs on from instruction to instruction, past an `RTS` into the next routine, and only a new part starts from the reset state. A routine reached by a call or a branch is read with the state of the first reference that reaches it. When another reference reaches it with another M or X, the extraction warns once: `Warning: 0108BB is read with M=1 X=1, but the reference near 003150 reaches it with M=0 X=1`. Most such warnings point at a misread, in the caller or in the routine.
 
-**After a call.** The reader assumes the routine called gives back the state it got. A routine that ends with another size (`SEP #$20` or `REP #$20` before its `RTS`, without a `PLP`) leaves every caller misread after the call: `AND #$FF` followed by `BRK` where the code is 16-bit. Describe it once with `returnM` at the routine's entry rather than an `M` override after each call; keep an `M` override after a call for a single caller that differs. `audit --returns=<spec>` of @gaialabs/analysis proposes `returnM` for the routines whose every exit has the M they set, and lists those whose exits differ. Read each before you apply the spec.
+**After a call.** The reader assumes the routine called gives back the state it got. A routine that ends with another size (`SEP #$20` or `REP #$20` before its `RTS`, without a `PLP`) leaves every caller misread after the call: `AND #$FF` followed by `BRK` where the code is 16-bit. Place an `M` override at the instruction after the call, in each caller that is misread.
 
 Signs of a wrong state: an immediate too long or short, then nonsense instructions, a `BRK` or `COP` in ordinary code, a branch into the middle of an instruction. Go **back** to where the state was last certain and place one override there; it carries forward. An override on every bad line hides the cause.
 

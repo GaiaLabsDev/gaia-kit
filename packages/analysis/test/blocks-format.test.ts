@@ -1,10 +1,10 @@
 // The formats `blocks` reads and writes: one-part blocks, files.json layouts, type names with a bank suffix.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors, BOOTSTRAP_OPS, notBootstrap } from '../src/blocks/blocks-edit.ts';
+import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson } from './helpers.ts';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const known = (b: any) => new Set(Object.values<any>(b).flatMap(m => Object.keys(m)));
@@ -97,7 +97,6 @@ describe('blocks: file and add-block', () => {
             assert.deepEqual(r.errors, []);
             assert.deepEqual(r.plan!.w.files.gfx[''].a, { start: 1000, end: 1500, type: 'Bitmap' });
             assert.deepEqual(r.plan!.w.files.unused[''].filler, { start: 1500, end: 1504, type: 'Bitmap' });
-            assert.equal(r.plan!.bootstrapOk, true);
         } finally { r.cleanup(); }
         const gone = await plan([{ op: 'file', name: 'a', remove: true }], files);
         try { assert.deepEqual(gone.errors, []); assert.equal(gone.plan!.w.files.gfx, undefined); } finally { gone.cleanup(); }
@@ -142,11 +141,6 @@ describe('blocks: file and add-block', () => {
         const r = await plan([{ op: 'add-block', block: 'alpha_block', group: 'engine', parts: { x: { start: 80000, end: 80010 } } }]);
         try { assert.equal(r.errors.length, 1); } finally { r.cleanup(); }
     });
-
-    test('a spec with other operations does not bootstrap', async () => {
-        const r = await plan([{ op: 'set', block: 'alpha_block', group: 'engine' }]);
-        try { assert.equal(r.plan?.bootstrapOk ?? false, false); } finally { r.cleanup(); }
-    });
 });
 
 describe('chains', () => {
@@ -175,7 +169,6 @@ describe('chains', () => {
         try {
             assert.deepEqual(r.errors, []);
             assert.deepEqual(r.plan!.w.files.sfx[''].sfx13, { start: 357364, end: 395201, type: 'Sound', split: true, upper: false, chain: 'sfx' });
-            assert.equal(r.plan!.bootstrapOk, true);
             assert.deepEqual(chainErrors(r.plan!.w.files, 16), []);
         } finally { r.cleanup(); }
         const off = await plan([{ op: 'file', name: 'sfx13', chain: null, upper: null }], sfx({ chain: 'sfx', upper: false }));
@@ -244,7 +237,6 @@ describe('blocks: part', () => {
         try {
             assert.deepEqual(r.errors, []);
             assert.deepEqual(r.plan!.w.blocks.engine.diary_like.parts.diary_like, { start: 40010, end: 40050, type: 'actor-def' });
-            assert.equal(r.plan!.bootstrapOk, true);
             assert.ok(r.plan!.w.partsEdited.has('diary_like'));
         } finally { r.cleanup(); }
     });
@@ -263,7 +255,6 @@ describe('blocks: part', () => {
             assert.deepEqual(r.errors, []);
             assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.alpha_block.parts), ['alpha_block', 'diary_tail']);
             assert.deepEqual(r.plan!.w.blocks.engine.alpha_block.parts.diary_tail, { start: 40050, end: 40060, type: 'thinker-def' });
-            assert.equal(r.plan!.bootstrapOk, true);
         } finally { r.cleanup(); }
     });
 
@@ -285,11 +276,6 @@ describe('blocks: part', () => {
             const r = await plan([op]);
             try { assert.equal(r.errors.length, 1, JSON.stringify(op)); } finally { r.cleanup(); }
         }
-    });
-
-    test('split-part and move-part may bootstrap', () => {
-        for (const op of ['part', 'split-part', 'move-part', 'file', 'add-block', 'rewrites', 'labels', 'json']) assert.ok(BOOTSTRAP_OPS.has(op));
-        for (const op of ['merge', 'rename', 'set', 'join-parts', 'to-file']) assert.ok(!BOOTSTRAP_OPS.has(op));
     });
 });
 
@@ -353,36 +339,8 @@ describe('blocks: a block named like its only part', () => {
     });
 });
 
-describe('blocks: set in a bootstrap spec (R9)', () => {
-    test('of movable, scene and order only', () => {
-        assert.equal(notBootstrap({ op: 'set', blocks: ['a', 'b'], movable: false, note: 'n' }, 'op 1'), null);
-        assert.equal(notBootstrap({ op: 'set', block: 'a', scene: 's', order: 2, row: 1 }, 'op 1'), null);
-        assert.match(notBootstrap({ op: 'set', blocks: ['a'], group: 'g' }, 'op 1')!, /op 1: a 'set' in a bootstrap spec may change only movable, scene and order of blocks, not group/);
-        assert.match(notBootstrap({ op: 'set', parts: ['p'], direct: 0 }, 'op 2')!, /not parts, direct/);
-        assert.match(notBootstrap({ op: 'merge', blocks: ['a'] }, 'op 3')!, /'merge' is not a bootstrap operation/);
-        assert.equal(notBootstrap({ op: 'types', set: {} }, 'op 4'), null);
-    });
-
-    test('keeps the plan in bootstrap mode, and says which operation does not', async () => {
-        const p = makeProject();
-        const project = { ...p.project, fileTypes: {}, loadDb: async () => ({ types: {}, overrides: {}, copdef: {}, rewrites: {}, labels: {} }) as any };
-        const errors: string[] = [], warnings: string[] = [];
-        const log = console.log; console.log = () => {};
-        try {
-            const blocks = JSON.parse(readFileSync(join(p.project.dbDir, 'blocks.json'), 'utf-8'));
-            const name = Object.keys(Object.values<any>(blocks)[0])[0];
-            const ok = await planBlocks(project, [{ op: 'set', blocks: [name], movable: false, note: 'bank-bound' }], errors, warnings);
-            assert.deepEqual(errors, []);
-            assert.equal(ok!.bootstrapOk, true);
-            const no = await planBlocks(project, [{ op: 'set', blocks: [name], movable: false, base: 0 }], errors, warnings);
-            assert.equal(no!.bootstrapOk, false);
-            assert.match(no!.bootstrapBlockers.join('\n'), /not base/);
-        } finally { console.log = log; p.cleanup(); }
-    });
-});
-
 describe('blocks: json operations', () => {
-    test('are bootstrap operations, checked like the json command', async () => {
+    test('are checked like the json command', async () => {
         const p = makeProject();
         writeFileSync(join(p.project.dbDir, 'stringTypes.json'), '{\n  "S": { "layers": [ { "map": ["a", "b"] } ] }\n}\n');
         const project = { ...p.project, fileTypes: {}, loadDb: async () => ({ types: {}, overrides: {}, copdef: {}, rewrites: {}, labels: {}, strings: {} }) as any };
@@ -391,7 +349,6 @@ describe('blocks: json operations', () => {
         try {
             const ok = await planBlocks(project, [{ op: 'json', file: 'stringTypes', path: ['S', 'layers', 0, 'map', 1], set: 'c' }], errors, warnings);
             assert.deepEqual(errors, []);
-            assert.equal(ok!.bootstrapOk, true);
             assert.equal(ok!.w.json.size, 1);
             assert.deepEqual((ok!.w.json.module({} as any) as any).strings.S.layers[0].map, ['a', 'c']);
             const dup = await planBlocks(project, [{ op: 'json', file: 'stringTypes', path: ['S', 'layers', 0, 'map', 1], set: 'a' }], errors, warnings);
@@ -414,14 +371,13 @@ describe('blocks: rewrites and labels', () => {
         finally { console.log = log; }
     };
 
-    test('set, change and remove entries, and may bootstrap', async () => {
+    test('set, change and remove entries', async () => {
         const r = await plan([
             { op: 'rewrites', set: { '575459': 575426, '100': null } },
             { op: 'labels', set: { '34587': '$3', '33888': '' } },
         ], { rewrites: { '100': 90 } });
         try {
             assert.deepEqual(r.errors, []);
-            assert.equal(r.plan!.bootstrapOk, true);
             assert.deepEqual(r.plan!.w.database.after('rewrites'), { '575459': 575426 });
             assert.deepEqual(r.plan!.w.database.after('labels'), { '34587': '$3', '33888': '' });
         } finally { r.cleanup(); }

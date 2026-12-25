@@ -286,7 +286,7 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     for (let i = 0; i < f.length; i++) if (f[i] & CODE) logCode++;
     const coverage = mapCode ? mapCodeRun / mapCode : 1;
     const hints: string[] = [`log: ${logCode} bytes ran; the map types ${mapCode} bytes Code, ${mapCodeRun} of them ran (${(100 * coverage).toFixed(1)} %)`];
-    if (inCode > bytes) hints.push(`${inCode} bytes of the runs lie in parts the map already types Code, which census does not cut: if those parts are a skeleton (whole ranges typed Code), retype them Binary first with a blocks spec (\`type\` or \`part\`; a region that does not build yet takes it as a bootstrap spec)`);
+    if (inCode > bytes) hints.push(`${inCode} bytes of the runs lie in parts the map already types Code, which census does not cut: if those parts are a skeleton (whole ranges typed Code), retype them Binary first with a blocks spec (\`type\` or \`part\`; also in a region that does not build yet)`);
     if (coverage < 0.5) hints.push('the log covers less than half of the code the map has: --resolve skips the "not reached" pass when it would type more than --unreached-max (25 %) of the labels; prefer --no-unreached until the log is broader');
     return { ops, summary, skipped, flags: f, typeSet, hints };
 }

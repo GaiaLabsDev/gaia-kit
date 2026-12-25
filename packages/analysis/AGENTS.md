@@ -70,12 +70,9 @@ audit --blocks           one row per block (add --group=<name>)
 audit --block=<name>     one block: its labels, notes, includes and references
 audit --matrix           file-to-file references, sorted by count (--top=N)
 audit --json=<path>      the full report as JSON
-audit --returns=<spec>   routines that return with another accumulator size, as a blocks spec of returnM overrides
 ```
 
-Prefer `--json` when you want to process the result. Audit writes only these two files, never the database.
-
-`--returns` reads each routine of the extract in order (branches are not followed). A routine whose every `RTS`/`RTL` comes after the `SEP`/`REP #$20` it starts with, and no `PLP` restores the state, is proposed as `returnM`. One that switches and switches back is left out. One whose exits differ is listed as "varies": its callers need an `M` override after the call. Read each routine, then apply the spec with `blocks` (`--dry-run` first). Signs that a routine returns with another size: right after a call to it, `AND #$FF` or `CMP #$xx` followed by `BRK` or `COP`, or the extraction's warning that a label is reached with another M than it is read with.
+Prefer `--json` when you want to process the result. That file is the only thing audit ever writes.
 
 ## names
 
@@ -98,7 +95,7 @@ names --check
 
 RAM names (`<db>/mnemonics.json`) take `ram` instead of `address`: `{ "ram": "$1207", "old": null, "new": "random_min" }`. `ram` is the address as the code reads it (`$1207`, `$7F9E00`, or decimal); `old` is the name the file has there now, or `null`. In parts with direct page names the extraction prints the name as `D_name` or `F_name`/`FL_name`; a rename rewrites those forms too. A RAM name can be a hex offset of another RAM name, as core reads it (`"new": "storyFlags+2"` needs `storyFlags` two bytes lower); renaming the base carries its offset names along. `names --check` also checks mnemonics.json, including the bases of offset names.
 
-The rename also reaches note keys, note text, the database, `baserom/` and `docs/`, and the folders in `relatedDirs` unless you pass `--local-only`. `docs/` describes the region that the others extend: for a rename that holds for another region only (a JP routine that is not the US one of the same name), pass `--keep-docs`. It leaves `docs/` alone and lists the mentions left there (`kept`), which still name the label of the main region. Applying a spec twice is safe. Sentences that called the old name wrong now read oddly: correct them with `merge`.
+The rename also reaches note keys, note text, the database, `baserom/` and `docs/`, and the folders in `relatedDirs` unless you pass `--local-only`. `docs/` describes the region that the others extend. So when you rename a label of another region that the main region has too (a JP routine that is not the US one of the same name), `docs/` stays as it is, and the mentions are listed as `kept`: change by hand those that mean your region. Applying a spec twice is safe. Sentences that called the old name wrong now read oddly: correct them with `merge`.
 
 ## merge
 
@@ -162,7 +159,7 @@ The spec is an array of operations, applied in order. The tool extracts and rebu
 
 Splitting data, `type`, `join-parts`, `to-file` and `file-tail` require the byte-exact test to pass.
 
-Bootstrap: when the region does not extract, rebuild or pass the byte-exact test yet (a region still being mapped), a spec of only `types`, `overrides`, `copdef`, `rewrites`, `labels`, `json`, `file`, `add-block`, `part`, `file-tail`, `type`, `split-part` and `move-part`, and `set` of only `movable`, `scene` and `order` (to keep two blocks that call each other with 2-byte addresses in their bank, say), is checked on the state after it alone: it must extract, rebuild and pass the byte-exact test, without duplicate labels or dangling includes. Until it does nothing is written, and `--dry-run` prints the first error left, so the spec can grow one fix at a time. Any other operation still needs a passing state before.
+When the region does not extract or rebuild yet (a region still being mapped) there is nothing to compare with, so any spec is checked on the state after it alone: it must extract, rebuild and pass the byte-exact test, without duplicate labels or dangling includes. Until it does nothing is written, and `--dry-run` lists the errors of the step that fails: one per file while assembling, one per label while writing, then the places where the bytes differ. Fix all of them in the spec before the next run.
 
 To see why a verified state fails, run `blocks` with `GAIA_BLOCKS_KEEP=1`: it keeps the scratch folder (it prints the path), with the extracts, the ROMs and the logs of the tools (`extract.log`, `rebuild.log`, `byte-exact.log`: which files the pinned layout could not keep in place).
 
@@ -173,7 +170,7 @@ Five operations change how the extractor reads the ROM instead of the blocks: ne
 | Operation | Effect |
 |---|---|
 | `{ "op": "types", "set": { "1234": "Binary", "5678": null } }` | The type of the label at a file offset (`types.json`). `null` removes it. |
-| `{ "op": "overrides", "set": { "1234": { "M": 1, "X": 0 }, "5678": null } }` | The processor state at a file offset (`overrides.json`), the whole entry. `M` and `X` change only the flag named; `returnM`/`returnX` at a routine's entry set the state after every call to it. |
+| `{ "op": "overrides", "set": { "1234": { "M": 1, "X": 0 }, "5678": null } }` | The processor state at a file offset (`overrides.json`), the whole entry. `M` and `X` change only the flag named. |
 | `{ "op": "copdef", "set": { "Cop09": { "id": 9, "parts": ["Word", "&Code"] } } }` | One COP command (`copdef.json`), the whole entry, list parts included. A region that takes its copdef from the region it extends edits it there. |
 | `{ "op": "rewrites", "set": { "575459": 575426 } }` | `rewrites.json`: every reference to the first offset is written as the label at the second plus the distance (`&loc_08C7C2+21`): a pointer or jump into the middle of an instruction, a table or a file. The second offset must have a label. `null` removes an entry. |
 | `{ "op": "labels", "set": { "34587": "$3" } }` | `labels.json`: the operand text written for the instruction at an offset (a bank number, `^label`, `""`), in the form the region's labels.json uses. `null` removes an entry. |
@@ -213,7 +210,7 @@ Checks, before anything is written:
 - No string may be mapped to two slots of one string type: the extractor reads both, and the rebuild writes one back as the other, so the byte-exact test fails. A duplicate that was there before is a warning.
 - Then the region is extracted and rebuilt in a scratch folder before and after, as in `blocks`: the new state must rebuild and pass the byte-exact test.
 
-While the region does not pass its byte-exact test yet, `json` writes nothing: put the operations into the `blocks` spec that fixes the region, as `{ "op": "json", "file": ..., "path": ..., "set": ... }`. There they are bootstrap operations, checked together with the rest of the spec. A file type that a `json` operation adds or changes counts for the `to-file` and `file` operations after it in the same spec, so a new type and the files that use it can go in one step. `--dry-run` prints the changed lines.
+While the region does not pass its byte-exact test yet, `json` writes nothing: put the operations into the `blocks` spec that fixes the region, as `{ "op": "json", "file": ..., "path": ..., "set": ... }`. There they are checked together with the rest of the spec. A file type that a `json` operation adds or changes counts for the `to-file` and `file` operations after it in the same spec, so a new type and the files that use it can go in one step. `--dry-run` prints the changed lines.
 
 ## census
 
@@ -223,7 +220,7 @@ census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--resolve [--m
 
 Turns a Mesen2 code/data log (CDLv2, one flag byte per ROM byte) into a `blocks` spec: every run of executed code is cut out of its `Binary` part and typed `Code`, with the M/X state the log saw in an `overrides` operation (at the start of each run, at each executed jump target and routine entry, and after each executed `JSR`/`JSL`). Two runs in one 32 KB page are joined across the operands of an executed COP (sizes from copdef, lists included) or a gap of at most `--gap` (8) untouched bytes. A cut at a label that the current extract already has keeps that label. It needs a fresh tagged extract and the ROM, and writes only the spec.
 
-It cuts only `Binary` parts: a run inside a part already typed `Code` is left as it is (only its M/X entries go into the spec). A region whose map types whole ranges `Code` without evidence (a skeleton from an older tool) gets nothing from a census: retype those parts `Binary` first with a `blocks` spec (`type` or `part`), which a region that does not build yet takes as a bootstrap spec. The summary prints the coverage of the log: the bytes that ran, and how much of what the map types `Code` ran. A log from a short run (the title and a few rooms) covers a small part of the game.
+It cuts only `Binary` parts: a run inside a part already typed `Code` is left as it is (only its M/X entries go into the spec). A region whose map types whole ranges `Code` without evidence (a skeleton from an older tool) gets nothing from a census: retype those parts `Binary` first with a `blocks` spec (`type` or `part`), also in a region that does not build yet. The summary prints the coverage of the log: the bytes that ran, and how much of what the map types `Code` ran. A log from a short run (the title and a few rooms) covers a small part of the game.
 
 `--targets=<json>` adds what the log cannot show: `branchTargets` (hex offsets reached only by branches not taken), `pointerTargets` (routines that are pointed at but never ran: a Code part up to the first `RTS`, `RTL`, `RTI`, `JMP`, `JML`, `BRA` or `BRL`, with 16-bit M and X), `keepLabels` (data labels the code refers to, which must stay `binary_X`) `keepRanges` (`{ "X": "Y" }`: data inside a Code run) and `redecide` (labels whose type in `types.json` goes, so that `--resolve` decides them again: after a census that typed them wrongly). Labels typed `Code` in `types.json` count as branch targets.
 

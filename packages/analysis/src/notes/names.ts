@@ -43,7 +43,7 @@
  *   - notes/{blockNotes,partNotes,comments}: part-note / block-note keys and note text are rewritten (keys stay in their bank)
  *   - <db>/*.json (blocks, files, transforms, overrides...), the `textDirs` of the project config (baserom/ and docs/)
  *     and, unless --local-only, its `relatedDirs`: whole-word replacement
- *     (--keep-docs leaves docs/ alone and lists the mentions left there: for a rename in one region only)
+ *     (docs/ describes the main region: a label that the main region has too stays there, and the mentions are listed)
  *   - NOT touched: extracted/ (regenerate it), plans/, rebuilt/, the database of the other regions
  *
  * Workflow:
@@ -65,9 +65,6 @@ export interface NamesOptions {
     dryRun?: boolean;
     /** Leave the folders outside the project (`relatedDirs` in the project config) alone. */
     localOnly?: boolean;
-    /** Leave `docs/` alone (`Project.docsDirs`), for a rename that holds for one region only: the docs describe the
-     *  region the others extend. The mentions left there are listed. */
-    keepDocs?: boolean;
 }
 
 export interface NamesResult {
@@ -474,15 +471,19 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         const files: string[] = [];
         const accept = (p: string) => TEXT_EXT.test(p);
         const skipNames = (p: string) => resolve(p) === resolve(namesDir);
-        const docs = options.keepDocs ? (project.docsDirs ?? []).map(d => resolve(d)) : [];
+        // docs/ describes the main region: a label it has too is not the one renamed here
+        const kept = project.mainHas ? [...byOld.keys()].filter(project.mainHas) : [], docs = kept.length ? project.docsDirs.map(d => resolve(d)) : [];
         const inDocs = (p: string) => docs.some(d => resolve(p) === d || resolve(p).startsWith(d + sep));
         for (const d of project.textDirs) if (!inDocs(d)) walk(d, accept, files, p => skipNames(p) || inDocs(p));
+        const only = (labels: string[]) => new RegExp(`(?<![A-Za-z0-9_])(${[...labels].sort((a, b) => b.length - a.length).map(escapeRe).join('|')})(?![A-Za-z0-9_])`, 'g');
         if (docs.length) {
-            const kept: string[] = [];
-            for (const d of docs) walk(d, accept, kept, () => false);
-            for (const f of kept) {
-                const n = rewrite(readFileSync(f, 'utf-8'), reText)[1];
-                if (n > 0) docsKept.push([relPath(project, f), n]);
+            const mine = [...byOld.keys()].filter(l => !kept.includes(l)), found: string[] = [];
+            for (const d of docs) walk(d, accept, found, () => false);
+            for (const f of found) {
+                const text = readFileSync(f, 'utf-8'), left = rewrite(text, only(kept))[1];
+                if (left > 0) docsKept.push([relPath(project, f), left]);
+                const [after, n] = mine.length ? rewrite(text, only(mine)) : [text, 0];
+                if (n > 0) { writes.set(f, after); perFile.push([relPath(project, f), n]); }
             }
         }
         if (!options.localOnly) for (const d of project.relatedDirs) walk(d, accept, files, () => false);
@@ -512,7 +513,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         console.log(`  ${o.kind.padEnd(6)} ${bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old ?? '(new)'} -> ${o.name}`);
     }
     for (const [f, n] of perFile.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} ref  ${f}`);
-    for (const [f, n] of docsKept.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} kept ${f} (--keep-docs: the docs still name the old label)`);
+    for (const [f, n] of docsKept.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} kept ${f} (the main region has this label too, and the docs mean that one: change by hand what means this region)`);
     if (newBanks.length > 0) console.log(`  new bank file(s): ${newBanks.map(bankFileName).join(', ')}${project.namesIndex === null ? '' : ` (imported in ${project.namesIndex})`}`);
 
     if (result.errors.length > 0) return report(project, result, options);

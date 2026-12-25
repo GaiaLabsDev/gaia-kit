@@ -16,8 +16,6 @@
  *   npm run audit -- --matrix              file -> file reference pairs (sorted by count; --top=N, default 40)
  *   npm run audit -- --top=N               rows in the fan-in and matrix tables (default 25)
  *   npm run audit -- --json=<path>         also write the full report as JSON
- *   npm run audit -- --returns=<spec>      list routines that return with another M (SEP/REP #$20 before RTS/RTL without
- *                                          PLP) and write them as a blocks spec of `returnM` overrides, to check and apply
  *
  * It never changes notes, names, blocks or the extracted tree. Run `npm run extract:lt` (or `extract`) first: the
  * report is only as fresh as the tree.

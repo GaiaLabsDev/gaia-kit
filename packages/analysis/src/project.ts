@@ -6,7 +6,7 @@
  *
  * A game folder (`game.json`, gaia-core `loadGameFolder`) needs no config: `loadGameProject` makes its `Project`.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ByteExactOptions, DbGameRomModule } from '@gaialabs/core';
@@ -84,8 +84,10 @@ export interface Project {
     /** Notes of the region with those it takes over from another one. Null: `notesDir` has them all. */
     sharedNotes: { blockNotes: Record<string, string>; partNotes: Record<string, string> } | null;
     textDirs: string[];
-    /** The folders of `textDirs` that describe the whole game, for every region (`docs/`): `names --keep-docs` leaves them alone. */
-    docsDirs?: string[];
+    /** The folders of `textDirs` that describe the main region, the one others extend (`docs/`). */
+    docsDirs: string[];
+    /** Whether the main region has a label too, when this region extends it: `docs/` then means that one. Null for a main region. */
+    mainHas: ((label: string) => boolean) | null;
     relatedDirs: string[];
     commands: Commands;
     /** What a command of this package needs after `--` to act on this region: empty for the default region. */
@@ -140,6 +142,7 @@ export function resolveProject(root: string, config: ProjectConfig, regionName?:
         sharedNotes: null,
         textDirs: [...new Set([...(config.textDirs ?? [baserom, 'docs']), r.db].map(abs))],
         docsDirs: [abs('docs')],
+        mainHas: null,
         relatedDirs: (config.relatedDirs ?? []).map(abs),
         commands: {
             extract: `npm run extract${suffix}`,
@@ -194,6 +197,28 @@ export function findGameFolder(from: string, id?: string): string | null {
     }
 }
 
+/** Whether a region's map has a label: a name, a block, a part or a file. Read when first asked. */
+function mainLabels(dbDir: string): (label: string) => boolean {
+    let labels: Set<string> | undefined;
+    const read = (file: string): any => existsSync(join(dbDir, file)) ? JSON.parse(readFileSync(join(dbDir, file), 'utf-8')) : {};
+    return label => {
+        // a name made from an address belongs to one ROM, and the docs mean the main one
+        if (/_[0-9A-F]{6}$/.test(label)) return true;
+        if (!labels) {
+            labels = new Set();
+            const names = join(dbDir, 'names');
+            if (existsSync(names)) for (const file of readdirSync(names)) for (const name of Object.values<string>(read(join('names', file)))) labels.add(name);
+            for (const name of Object.values<string>(read('mnemonics.json'))) labels.add(name);
+            for (const members of Object.values<any>(read('blocks.json'))) for (const [block, b] of Object.entries<any>(members)) {
+                labels.add(block);
+                if (b?.parts && !Array.isArray(b.parts)) for (const part of Object.keys(b.parts)) labels.add(part);
+            }
+            for (const scenes of Object.values<any>(read('files.json'))) for (const files of Object.values<any>(scenes)) for (const file of Object.keys(files)) labels.add(file);
+        }
+        return labels.has(label);
+    };
+}
+
 /**
  * One region of a game folder. Runs the code its game.json declares, as `loadProject` runs gaia.config.ts. Extracts and builds are in `local/` of the repository (gaia-core `gameWorkspace`).
  */
@@ -230,6 +255,7 @@ export async function loadGameProject(folder: string, options: GameProjectOption
         sharedNotes: { blockNotes: module.blockNotes ?? {}, partNotes: module.partNotes ?? {} },
         textDirs: [dbDir, baseromDir, join(folder, 'docs')],
         docsDirs: [join(folder, 'docs')],
+        mainHas: manifest.regions[region]?.extends ? mainLabels(join(folder, 'regions', manifest.regions[region].extends!)) : null,
         relatedDirs: [],
         commands: { extract: `npm run extract ${target}`, extractTagged: `npm run extract ${target}`, rebuild: `npm run rebuild ${target}` },
         regionFlag: ` --game=${manifest.id} --region=${region}`,

@@ -2,8 +2,8 @@
  * `json`: sets and removes single values in the region's plain JSON database files that no other command owns
  * (`stringTypes.json`, `structs.json`, `fileTypes.json`, `groups.json`), keeping the file's own layout, and checks the
  * result with the scratch extract, rebuild and byte-exact test of `blocks`. The same operations go into a `blocks`
- * spec as `{ "op": "json", ... }`, which is the way while a region does not pass its byte-exact test yet: there they
- * are bootstrap operations, checked together with the rest of the spec.
+ * spec as `{ "op": "json", ... }`, which is the way while a region does not build yet: there they
+ * are checked together with the rest of the spec.
  *
  *   { "file": "stringTypes", "path": ["DialogString", "dictionaries", "kanji1", "entries", "$69"], "set": "一",
  *     "note": "glyph 一 in kanji_font_1; text reads 一人, 一度" }
@@ -12,7 +12,7 @@
  * Why an allowlist: every other file of a region has a command that checks what it means (`blocks` checks blocks,
  * files, types, overrides, copdef, rewrites, labels and transforms against the code, `names` checks names and aliases
  * everywhere they are mentioned, `merge` notes and comments). An edit there by path would skip those checks, so this
- * command refuses them and names the right one. `config.json` is edited by hand (never `pinnedLayout`).
+ * command refuses them and names the right one. `config.json` is edited by hand.
  *
  * Checks before the rebuild: the file is one of the allowlist and the region's own; a path only reaches values that
  * exist (or appends one key or array element); the root and the kind (object, array, value) of each top-level entry
@@ -341,11 +341,12 @@ export async function applyJson(project: Project, specPath: string, options: Jso
     // the scratch check of blocks; while the region does not pass yet, the change goes into a blocks spec instead
     const db = await project.loadDb();
     const snap = snapshotOf(db);
-    const verify = await verifyRegroup(project, db, snap, { ...snap, module: edits.module(db) }, new Map(), new Set(), false, new Set(), new Set(), true, false);
+    const verify = await verifyRegroup(project, db, snap, { ...snap, module: edits.module(db) }, new Map(), new Set(), false, new Set(), new Set(), true);
     for (const l of verify.info) console.log(`  verify   ${l}`);
     for (const x of verify.warnings) warnings.push(x);
     if (verify.errors.length) {
-        errors.push(...verify.errors.map(e => e.replace(/; fix the project before regrouping.*$/, '; while the region does not pass its byte-exact test, put these operations into the blocks spec that fixes it, as { "op": "json", "file", "path", "set" } (a bootstrap operation): blocks then checks them together')));
+        errors.push(...verify.errors);
+        if (verify.alone) errors.push('this change alone does not repair the region: put it into the blocks spec that does, as { "op": "json", "file", "path", "set" }, and blocks checks them together');
         return done();
     }
 

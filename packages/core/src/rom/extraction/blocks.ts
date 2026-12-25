@@ -111,12 +111,6 @@ export class BlockReader {
           case 'X':
             this._stateManager.overrideFlag(parseInt(location), StatusFlags.IndexMode, value === 1);
             break;
-          case 'returnM':
-            this._stateManager.returnFlag(parseInt(location), StatusFlags.AccumulatorMode, value === 1);
-            break;
-          case 'returnX':
-            this._stateManager.returnFlag(parseInt(location), StatusFlags.IndexMode, value === 1);
-            break;
           case 'B':
             this._stateManager.get('dataBank').set(parseInt(location), value);
             break;
@@ -257,7 +251,7 @@ export class BlockReader {
   /**
    * A routine or label is reached with another M or X than the one it is read with (the first way in decides). Warns
    * once per location, unless an override there settles it or the routine sets the size itself first. Mostly a sign of a misread: a caller or the routine is read
-   * with the wrong state, or a callee before it returns in another state (`returnM`).
+   * with the wrong state, or a callee before it returns in another state (an override after the call settles that).
    */
   private reportEntryDisagreement(loc: number, stored: number, other: number): void {
     const mask = StatusFlags.AccumulatorMode | StatusFlags.IndexMode;

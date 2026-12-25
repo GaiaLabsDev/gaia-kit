@@ -108,11 +108,18 @@ export interface VerifyReport {
     info: string[];
     /** Labels of the "before" tree (used by the caller for collision checks and text rewrites). */
     beforeLabels: Set<string>;
+    /** The state before does not extract or rebuild, so the new state was checked alone. */
+    alone?: boolean;
 }
 
 const SHOW = 8;
 
 /** An error message on one line: its first line, and up to SHOW more (the files the layout could not place, ...). */
+/** Where the byte-exact test found differences, for the end of its error */
+function whereDiffer(differences: string[] = []): string {
+    return differences.length ? `:\n${differences.slice(0, 20).map(l => `      ${l}`).join('\n')}${differences.length > 20 ? `\n      ... and ${differences.length - 20} more` : ''}` : '';
+}
+
 function firstLines(message: string): string {
     const lines = message.split(/\r?\n/).filter(l => l.trim() !== '');
     return lines.length === 1 ? lines[0] : `${lines[0]}: ${lines.slice(1, SHOW + 1).join(', ')}${lines.length > SHOW + 1 ? ', ...' : ''}`;
@@ -162,7 +169,7 @@ export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
 interface Build {
     tree: AsmTree; assets: Set<string>; rom: { sha1: string; size: number } | null; failure: string | null;
     /** The byte-exact test of the tree; null with `exactFailure` when it could not run */
-    exact: { passed: boolean; differing: number } | null; exactFailure: string | null;
+    exact: { passed: boolean; differing: number; differences: string[] } | null; exactFailure: string | null;
 }
 
 export async function build(project: Project, db: DbGameRomModule, s: Snapshot, dir: string): Promise<Build> {
@@ -188,7 +195,7 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     let exactFailure: string | null = null;
     try {
         const result = await quiet(async () => testByteExact(moduleOf(db, s), { romPath, extractedPath: extracted, outPath: join(dir, 'pinned-test.smc'), mapping: project.byteExact }), keep('byte-exact'));
-        exact = { passed: result.passed, differing: result.differing };
+        exact = { passed: result.passed, differing: result.differing, differences: result.differences };
     } catch (error) {
         exactFailure = error instanceof Error ? error.message : String(error);
     }
@@ -201,7 +208,8 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
  * left to fix.
  */
 async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapshot, dir: string, beforeFailure: string, report: VerifyReport): Promise<void> {
-    report.info.push(`bootstrap: ${beforeFailure}; the new state is checked alone`);
+    report.alone = true;
+    report.info.push(`${beforeFailure}: nothing to compare with, so the new state alone must extract, rebuild and pass the byte-exact test`);
     let a: Build;
     try {
         a = await build(project, db, after, dir);
@@ -209,10 +217,10 @@ async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapsho
         report.errors.push(`the new state does not extract yet: ${error instanceof Error ? error.message : error}`);
         return;
     }
-    if (a.failure) { report.errors.push(`the new state does not rebuild yet: ${a.failure.split(/\r?\n/).slice(0, 4).join(' / ')}`); return; }
+    if (a.failure) { report.errors.push(`the new state does not rebuild yet: ${a.failure}`); return; }
     report.info.push(`rebuild: OK, ${a.rom!.size} bytes, SHA-1 ${a.rom!.sha1.slice(0, 12)}...`);
     if (a.exactFailure) { report.errors.push(`the byte-exact test does not run with the new state: ${firstLines(a.exactFailure)}`); return; }
-    if (!a.exact?.passed) { report.errors.push(`the byte-exact test fails with the new state: ${a.exact?.differing} bytes differ from the original ROM`); return; }
+    if (!a.exact?.passed) { report.errors.push(`the byte-exact test fails with the new state: ${a.exact?.differing} bytes differ from the original ROM${whereDiffer(a.exact?.differences)}`); return; }
     report.info.push('byte-exact test: passes with the new state');
     for (const [label, files] of a.tree.duplicates) report.errors.push(`label '${label}' is defined in ${files.join(' and ')}`);
     const dangling = new Set<string>();
@@ -236,10 +244,6 @@ function closureGaps(tree: AsmTree): Set<string> {
     return gaps;
 }
 
-/**
- * `binarySplits` (new label -> the Binary part it was cut from): labels a `split-part` of raw data creates on purpose.
- * They may appear and their source part's hex text may shorten, but only if the byte-exact test passes.
- */
 /** The top-level labels after the start label of a retyped part, up to the next part start, in each file of the tree. */
 export function unitsInsideRetyped(tree: AsmTree, partStart: ReadonlyMap<string, number>, retyped: ReadonlySet<string>): string[] {
     const out: string[] = [];
@@ -253,7 +257,15 @@ export function unitsInsideRetyped(tree: AsmTree, partStart: ReadonlyMap<string,
     return out;
 }
 
-export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false, bootstrapOk = false): Promise<VerifyReport> {
+/**
+ * Compares the state before and after in a scratch folder. When the state before does not extract or rebuild there is
+ * nothing to compare with, whatever the operations are: the new state alone must then extract, rebuild and pass the
+ * byte-exact test.
+ *
+ * `binarySplits` (new label -> the Binary part it was cut from): labels a `split-part` of raw data creates on purpose.
+ * They may appear and their source part's hex text may shorten, but only if the byte-exact test passes.
+ */
+export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-blocks-'));
     try {
@@ -261,12 +273,11 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         let beforeFailure: string | null = null;
         try {
             b = await build(project, db, before, join(scratch, 'before'));
-            if (b.failure) beforeFailure = `the current blocks do not rebuild (${b.failure.split(/\r?\n/)[0]})`;
+            if (b.failure) beforeFailure = `the current blocks do not rebuild (${b.failure.split(/\r?\n/)[0].replace(/:$/, '')})`;
         } catch (error) {
             beforeFailure = `the current blocks do not extract (${error instanceof Error ? error.message : error})`;
         }
         if (beforeFailure !== null) {
-            if (!bootstrapOk) { report.errors.push(`${beforeFailure}; fix the project before regrouping (a spec of only types, overrides, copdef, rewrites, labels, json, file, add-block, part, file-tail, type, split-part and move-part operations, and set of only movable, scene and order, may fix it)`); return report; }
             await verifyAlone(project, db, after, join(scratch, 'after'), beforeFailure, report);
             return report;
         }
@@ -280,7 +291,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         }
 
         // ---------------------------------------------------------------- rebuild
-        if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure.split(/\r?\n/).slice(0, 4).join(" / ")}`);
+        if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);
         else if (b.rom && a.rom) {
             const same = a.rom.sha1 === b.rom.sha1;
             report.info.push(`rebuild: OK, ${a.rom.size} bytes, SHA-1 ${a.rom.sha1.slice(0, 12)}... (${same ? 'identical to the current build' : `current build ${b.rom.sha1.slice(0, 12)}..., ${b.rom.size} bytes`})`);
@@ -292,7 +303,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (a.exactFailure) report.errors.push(`the byte-exact test does not run with the new blocks: ${firstLines(a.exactFailure)}`);
         else if (b.exactFailure) report.warnings.push(`the byte-exact test does not run with the current blocks (${b.exactFailure.split(/\r?\n/)[0]}); not compared`);
         else if (b.exact && a.exact) {
-            if (b.exact.passed && !a.exact.passed) report.errors.push(`the byte-exact test fails with the new blocks: ${a.exact.differing} bytes differ from the original ROM`);
+            if (b.exact.passed && !a.exact.passed) report.errors.push(`the byte-exact test fails with the new blocks: ${a.exact.differing} bytes differ from the original ROM${whereDiffer(a.exact.differences)}`);
             else if (!b.exact.passed) report.warnings.push(`the byte-exact test fails already with the current blocks (${b.exact.differing} bytes differ), and ${a.exact.passed ? 'passes' : `${a.exact.differing} bytes differ`} with the new ones`);
             else report.info.push('byte-exact test: passes with the current and the new blocks');
         }

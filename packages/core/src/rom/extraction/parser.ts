@@ -426,13 +426,6 @@ export class TypeParser {
       // Parse instruction
       const op = this._blockReader._asmReader.parseAsm(reg);
 
-      // A routine that returns in another state (returnM, returnX at its entry) sets it after the call
-      if (reg && (op.mnem === 'JSR' || op.mnem === 'JSL')) {
-        const target = op.operands.find((o): o is LocationWrapper => o instanceof LocationWrapper);
-        const ret = target && this._blockReader._stateManager.returnFlags.get(target.location);
-        if (ret) reg.value['statusFlags'] = ((reg.value['statusFlags'] ?? 0) & ~ret.mask) | ret.value;
-      }
-
       // Add instruction to list
       opList.push(op);
     }
