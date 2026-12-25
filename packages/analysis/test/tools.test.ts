@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
-import { addressing, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
+import { addressing, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { bankFromDirective } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
@@ -210,6 +210,18 @@ describe('RAM names', () => {
 });
 
 describe('asm index and audit', () => {
+    test('a reference without an ?INCLUDE that a cut moves to another file is not a new gap (iog-R2)', () => {
+        const tree = (files: Record<string, string[]>, refs: [string, string, string, string][]) => ({
+            files: new Map(Object.entries(files).map(([name, includes]) => [name, { includes }])),
+            refs: refs.map(([fileName, fromLabel, toFile, to]) => ({ fileName, fromLabel, toFile, to })),
+        }) as any;
+        const before = tree({ chunk: [], spm: [] }, [['chunk', 'kara', 'spm', 'sprites'], ['chunk', 'lily', 'spm', 'sprites']]);
+        const after = tree({ chunk: [], kara: [], lily: [], spm: [] }, [['kara', 'kara', 'spm', 'sprites'], ['lily', 'lily', 'spm', 'sprites']]);
+        assert.deepEqual([...newClosureGaps(before, after)], []);
+        const more = tree({ chunk: [], spm: [] }, [['chunk', 'kara', 'spm', 'sprites'], ['chunk', 'lily', 'spm', 'sprites'], ['chunk', 'lily', 'spm', 'other']]);
+        assert.deepEqual([...newClosureGaps(before, more)], ['chunk -> spm']);
+    });
+
     test('the command of a COP line is not a reference to the routine of that name', withProject(({ root }) => {
         writeText(root, 'tree/g/a.asm', '---------------------------------------------\nUser {\n    COP [AnimOnce]\n    COP [AnimOnce] ( &AnimOnce )\n    RTL\n}\n');
         writeText(root, 'tree/g/b.asm', '---------------------------------------------\nAnimOnce {\n    RTL\n}\n');

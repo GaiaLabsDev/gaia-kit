@@ -4,6 +4,9 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · iog-R2 · blocks
+The ?INCLUDE closure check of `blocks` compares references, not file pairs: a reference without an ?INCLUDE before, that a cut moves into a new file, is not new. Only a reference that had an ?INCLUDE, or did not exist, fails the spec.
+Run: the dry run of the Case again. Expect: a warning "49 file pair(s) ... (48 before, none from a new reference)" and no refusal.
 ## 2026-12-25 · brainlord-R1 · audit
 The bank-base hazard R-2 leaves out a 2-byte reference whose bank the same routine also takes from that label (`LDA #$&x` with `LDA #$^x` or `#$*x`). A command in a string (`[TypingSoundStop]`) is no longer a reference to the routine of that name, so it gives no R-2 entry and no "file pair without an ?INCLUDE". `*label` counts as a bank reference, `!label` as a module member.
 Run: `npm run audit -- --game=<game> --region=<region>`. Expect: R-2 lists only references with no bank of their own (none in brainlord us), and no ?INCLUDE gaps from string commands.

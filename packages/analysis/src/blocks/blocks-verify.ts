@@ -254,6 +254,17 @@ function closureGaps(tree: AsmTree): Set<string> {
     return gaps;
 }
 
+/**
+ * The references without an ?INCLUDE that a change adds, as file pairs: a reference from the same label to the same label
+ * that had no ?INCLUDE before is not new, also when a cut puts it in another file (iog-R2).
+ */
+export function newClosureGaps(before: AsmTree, after: AsmTree): Set<string> {
+    const key = (r: AsmTree['refs'][number]) => `${r.fromLabel}\u0000${r.to}`;
+    const open = (tree: AsmTree) => tree.refs.filter(r => r.fileName !== r.toFile && !tree.files.get(r.fileName)!.includes.includes(r.toFile));
+    const old = new Set(open(before).map(key));
+    return new Set(open(after).filter(r => !old.has(key(r))).map(r => `${r.fileName} -> ${r.toFile}`));
+}
+
 /** The top-level labels after the start label of a retyped part, up to the next part start, in each file of the tree. */
 export function unitsInsideRetyped(tree: AsmTree, partStart: ReadonlyMap<string, number>, retyped: ReadonlySet<string>): string[] {
     const out: string[] = [];
@@ -541,9 +552,9 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (dangling.size) report.errors.push(`${dangling.size} ?INCLUDE target(s) do not exist: ${sample([...dangling])}`);
         const badQualifier = a.tree.refs.filter(r => r.qualifier !== null && r.qualifier !== r.toFile).map(r => `${r.fileName}: ${r.qualifier}.${r.to}`);
         if (badQualifier.length) report.errors.push(`${badQualifier.length} qualified reference(s) name the wrong block: ${sample(badQualifier)}`);
-        const gapsBefore = closureGaps(b.tree), gapsAfter = closureGaps(a.tree);
-        if (gapsAfter.size > gapsBefore.size) report.errors.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (${gapsBefore.size} before): ${sample([...gapsAfter])}`);
-        else if (gapsAfter.size > 0) report.warnings.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (already so before): ${sample([...gapsAfter])}`);
+        const gapsBefore = closureGaps(b.tree), gapsAfter = closureGaps(a.tree), gapsNew = newClosureGaps(b.tree, a.tree);
+        if (gapsNew.size) report.errors.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (${gapsBefore.size} before), new: ${sample([...gapsNew])}`);
+        else if (gapsAfter.size > 0) report.warnings.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (${gapsBefore.size} before, none from a new reference): ${sample([...gapsAfter])}`);
         const incBefore = new Set([...b.tree.files.values()].flatMap(f => f.includes.map(i => `${f.name}>${i}`)));
         const incAfter = new Set([...a.tree.files.values()].flatMap(f => f.includes.map(i => `${f.name}>${i}`)));
         const crossBefore = b.tree.refs.filter(r => r.fileName !== r.toFile).length, crossAfter = a.tree.refs.filter(r => r.fileName !== r.toFile).length;
