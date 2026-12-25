@@ -268,6 +268,27 @@ export function unitsInsideRetyped(tree: AsmTree, partStart: ReadonlyMap<string,
 }
 
 /**
+ * How the new text of a Binary split is written back in the old form before the comparison: each new label as
+ * `<label that existed before>+<distance>` (`splitBack`), and each cut offset as that form too (`rawAt`, for raw
+ * addresses of the old text). A cut at a label the old text already had (`hadLabel`) keeps its name on both sides,
+ * so it is left out, and a chain of cuts stops at it.
+ */
+export function splitBackRules(binarySplits: ReadonlyMap<string, string>, partStart: ReadonlyMap<string, number>, hadLabel: (label: string) => boolean) {
+    const splitBack: [RegExp, string, number][] = [];
+    // a raw long address of the old text (`$@1CAE20`, no label there before) that a split now labels
+    const rawAt = new Map<number, string>();
+    for (const [name, source] of binarySplits) {
+        if (hadLabel(name)) continue;
+        let src = source, delta = (partStart.get(name) ?? 0) - (partStart.get(source) ?? 0);
+        // a part cut from a part that was itself cut in this run: follow the chain to a label that existed before
+        while (binarySplits.has(src) && !hadLabel(src)) { const up = binarySplits.get(src)!; delta += (partStart.get(src) ?? 0) - (partStart.get(up) ?? 0); src = up; }
+        splitBack.push([new RegExp(`\\b${name}(?:\\+([0-9A-F]+))?\\b`, 'g'), src, delta]);
+        rawAt.set(partStart.get(name) ?? -1, `${src}+${delta.toString(16).toUpperCase()}`);
+    }
+    return { splitBack, rawAt };
+}
+
+/**
  * Compares the state before and after in a scratch folder. When the state before does not extract or rebuild there is
  * nothing to compare with, whatever the operations are: the new state alone must then extract, rebuild and pass the
  * byte-exact test.
@@ -397,16 +418,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         // `name+M`): write such references back in the old form before comparing.
         const partStart = new Map<string, number>();
         for (const s of [before, after]) for (const g of Object.values(s.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (!partStart.has(n) || s === before) partStart.set(n, q.start);
-        const splitBack: [RegExp, string, number][] = [];
-        // a raw long address of the old text (`$@1CAE20`, no label there before) that a split now labels
-        const rawAt = new Map<number, string>();
-        for (const [name, source] of binarySplits) {
-            let src = source, delta = (partStart.get(name) ?? 0) - (partStart.get(source) ?? 0);
-            // a part cut from a part that was itself cut in this run: follow the chain to a label that existed before
-            while (binarySplits.has(src)) { const up = binarySplits.get(src)!; delta += (partStart.get(src) ?? 0) - (partStart.get(up) ?? 0); src = up; }
-            splitBack.push([new RegExp(`\\b${name}(?:\\+([0-9A-F]+))?\\b`, 'g'), src, delta]);
-            rawAt.set(partStart.get(name) ?? -1, `${src}+${delta.toString(16).toUpperCase()}`);
-        }
+        const { splitBack, rawAt } = splitBackRules(binarySplits, partStart, l => b.tree.labels.has(l));
         const unsplit = (s: string) => splitBack.reduce((acc, [re, src, delta]) => acc.replace(re, (_m, off) => `${src}+${(delta + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), s);
         if (splitBack.length) for (const [label, text] of ta) ta.set(label, unsplit(text));
         const { fileOffset, longAddress, nearAddress } = addressing(project.memoryMode);

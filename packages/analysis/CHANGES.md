@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · iog-R1 · blocks
+A `split-part` of a data part at a label that already had a name keeps that name: the dry run no longer reports the references to it as changed (`'@sFA_diary_menu' became '@actor_def_0B8000+5A3F'`).
+Run: the parked `split-part` dry run again. Expect: "text: N labels compared, N identical", no "text of 1 label(s) changes".
+
 ## 2026-12-25 · requests
 A request in `local/<game>/plans/requests.md` has a status tag after its id: `- [ ] R3 {open} ...`. A tool agent sets the tag and writes `Kit (<date>, <status>):` lines under the entry, and nothing else of the file. When the tools you run answer one of your requests, `npm start <game>` says so.
 Run: `npm start <game>`. Expect: "Built in the tools you run now" for a request that is fixed; retest it with its Case, tick `[x]`, and unpark the plan item.

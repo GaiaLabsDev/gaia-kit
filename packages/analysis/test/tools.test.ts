@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
-import { addressing, placementOf, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
+import { addressing, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { bankFromDirective } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
@@ -238,6 +238,23 @@ describe('blocks verify: a retyped part', () => {
         assert.deepEqual(unitsInsideRetyped(tree, starts, new Set(['next_part'])), ['after_next']);
         assert.deepEqual(unitsInsideRetyped(tree, starts, new Set()), []);
     }));
+});
+
+describe('blocks verify: a Binary split', () => {
+    const starts = new Map([['actor_def', 0x1000], ['sFA_diary_menu', 0x1A3F], ['diary_tail', 0x1B00], ['new_cut', 0x1A80]]);
+    const back = (r: ReturnType<typeof splitBackRules>, s: string) => r.splitBack.reduce((acc, [re, src, d]) => acc.replace(re, (_m, off) => `${src}+${(d + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), s);
+    test('a new label is written back as the part it was cut from plus the distance', () => {
+        const r = splitBackRules(new Map([['new_cut', 'actor_def']]), starts, () => false);
+        assert.equal(back(r, '@new_cut+2'), '@actor_def+A82');
+        assert.equal(r.rawAt.get(0x1A80), 'actor_def+A80');
+    });
+    test('a cut at a label the old text already had keeps its name, and a chain stops there (iog-R1)', () => {
+        const had = (l: string) => l === 'sFA_diary_menu' || l === 'actor_def';
+        const r = splitBackRules(new Map([['sFA_diary_menu', 'actor_def'], ['diary_tail', 'sFA_diary_menu']]), starts, had);
+        assert.equal(back(r, '@sFA_diary_menu'), '@sFA_diary_menu');
+        assert.equal(back(r, '@diary_tail'), '@sFA_diary_menu+C1');
+        assert.equal(r.rawAt.has(0x1A3F), false);
+    });
 });
 
 describe('command line', () => {
