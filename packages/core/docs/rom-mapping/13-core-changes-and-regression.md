@@ -21,6 +21,7 @@ Then search this guide. These exist already and were nearly built again:
 | Original bytes of packed files | `keepPacked` ([11](11-compression.md#setting-it)) |
 | Filler only in the byte-exact test | `pinnedOnly` ([10](10-files-graphics-audio.md#filetypesjson)) |
 | Dictionary words only at the start of a word | `dictionaryWordStart` ([09](09-strings.md#dictionaries)) |
+| Names for the fields of records in RAM reached through a pointer | `records.json` and `recordX` / `recordY` in overrides.json ([06](06-code.md#records-in-ram)) |
 | Names for direct page variables and slot fields | `directPage`, `direct`, `index`, `indexY` ([06](06-code.md#direct-page-names)) |
 | Extraction marker and removal of stale files | `extractWithSweep`, `assertExtractComplete`, `readExtractState` |
 | Kanji with a prefix byte | A dictionary with `command`, and raw strings `!` ([09](09-strings.md#dictionaries)) |

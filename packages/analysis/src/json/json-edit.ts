@@ -1,6 +1,6 @@
 /**
  * `json`: sets and removes single values in the region's plain JSON database files that no other command owns
- * (`stringTypes.json`, `structs.json`, `fileTypes.json`, `groups.json`), keeping the file's own layout, and checks the
+ * (`stringTypes.json`, `structs.json`, `fileTypes.json`, `groups.json`, `records.json`), keeping the file's own layout, and checks the
  * result with the scratch extract, rebuild and byte-exact test of `blocks`. The same operations go into a `blocks`
  * spec as `{ "op": "json", ... }`, which is the way while a region does not build yet: there they
  * are checked together with the rest of the spec.
@@ -30,7 +30,7 @@ import { normalizeBlocks, verifyRegroup } from '../blocks/blocks-verify.ts';
 import type { Snapshot } from '../blocks/blocks-verify.ts';
 
 /** The files this command edits -> the module field gaia-core reads each into. */
-export const JSON_FILES: Record<string, keyof DbGameRomModule> = { stringTypes: 'strings', structs: 'structs', fileTypes: 'fileTypes', groups: 'groups' };
+export const JSON_FILES: Record<string, keyof DbGameRomModule> = { stringTypes: 'strings', structs: 'structs', fileTypes: 'fileTypes', groups: 'groups', records: 'records' };
 /** The files other commands own, and what to use for them. */
 const OTHER_COMMAND: Record<string, string> = {
     blocks: 'npm run blocks', files: 'npm run blocks', transforms: 'npm run blocks', types: 'npm run blocks (op "types")',

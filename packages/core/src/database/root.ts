@@ -18,6 +18,7 @@ import { DbScene } from './scenes';
 import { DbGroup } from './groups';
 import { resolveCompression } from '../compression';
 import type { DbGameRomModule, DbMemberType } from './modules';
+import type { DbRecord } from './records';
 import { BlockWriter } from '../rom/extraction/writer';
 import { BlockReader } from '../rom/extraction/blocks';
 import { RomWriter } from '../rom/rebuild/writer';
@@ -73,6 +74,8 @@ export interface DbRoot {
   types: Record<number, string>;
   /** Struct member types supplied by the module */
   memberTypes: Record<string, DbMemberType>;
+  /** Layouts of records in RAM (records.json) */
+  records: Record<string, DbRecord>;
   /** The game's own compression codecs (module.compression) */
   codecs: Record<string, () => ICompressionProvider>;
   /** `transforms.json` blocks that do not exist in `blocks.json` (found at load time). */
@@ -335,6 +338,7 @@ export class DbRootUtils {
       partNotes: module.partNotes ?? {},
       types: typeLookup,
       memberTypes: module.memberTypes ?? {},
+      records: DbRootUtils.checkRecords(module.records ?? {}, module.mnemonics ?? {}),
       codecs,
       transformWarnings
     };
@@ -344,6 +348,24 @@ export class DbRootUtils {
   }
 
   /** A block's `origin` gives it the `base` of its original place: block start - start of the file or block named */
+  /**
+   * records.json: each record has `fields` (name: byte offset from its start) and may name, in `pointers`, the RAM names
+   * of mnemonics.json that hold the address of one. A field name and a pointer must be identifiers, a pointer a RAM name.
+   */
+  public static checkRecords(records: Record<string, DbRecord>, mnemonics: Record<number, string>): Record<string, DbRecord> {
+    const names = new Set(Object.values(mnemonics));
+    const ident = /^[A-Za-z_][A-Za-z0-9_]*$/;
+    for (const [name, record] of Object.entries(records)) {
+      if (!ident.test(name)) throw new Error(`records.json: '${name}' is not an identifier`);
+      for (const [field, offset] of Object.entries(record.fields ?? {})) {
+        if (!ident.test(field)) throw new Error(`records.json: field '${field}' of '${name}' is not an identifier`);
+        if (!Number.isInteger(offset) || offset < 0 || offset > 0xFFFF) throw new Error(`records.json: field '${name}.${field}' must be a byte offset from 0 to 65535`);
+      }
+      for (const pointer of record.pointers ?? []) if (!names.has(pointer)) throw new Error(`records.json: pointer '${pointer}' of '${name}' is not a name of mnemonics.json`);
+    }
+    return records;
+  }
+
   public static resolveOrigins(root: DbRoot): void {
     for (const block of root.blocks) {
       if (block.origin === undefined) continue;

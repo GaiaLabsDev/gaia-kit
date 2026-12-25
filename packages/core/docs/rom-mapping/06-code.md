@@ -69,6 +69,19 @@ A one-byte operand is named after the mnemonic at its WRAM address once core kno
 - `indexY` gives Y its own slot where X and Y hold different kinds of slot (Brain Lord: in the player's code X is the player, `$0880`, and Y another object, `$0F00`).
 - Mnemonic names with an offset (`name+1`) work as for absolute names.
 
+## Records in RAM
+
+Records whose address is not fixed (a heap, a C stack frame) are read through a pointer: `LDX $81E4` (formationGrid), then `LDA $0004, X`. Name their fields in `records.json` (a shared file, like mnemonics.json), and core prints them by name in every part, with or without `directPage`:
+
+```json
+{ "formationCell": { "fields": { "state": 0, "posX": 4, "posY": 6, "next": 16 }, "pointers": ["formationGrid"] } }
+```
+
+- **Pointers**: a load of a RAM name listed in `pointers` (`LDX`, `LDY`, `LDA` with an absolute, long or direct operand) makes the register point at the record. `TAX`, `TXY` and the other transfers copy it; any other write to the register (another load, `INX`, a pull), a call (`JSR`, `JSL`) and a `COP` forget it. Forward branches carry it to their target, where both ways must agree; after `BRA`, `JMP` or `RTS` only the branches reach the next instruction.
+- **Where the code loses it** (X reloaded from the stack frame, `LDX $02`): `{ "recordX": "formationCell" }` (or `recordY`) in overrides.json at the instruction says what the register points at from there on. Set it with `blocks` (`{ "op": "overrides", "set": { "78955": { "recordX": "formationCell" } } }`).
+- **Output**: an indexed absolute operand (`$0004, X`) reads the field that starts at that offset, or the one before it up to the next field (`posX+1`): `STA $R_formationCell_posX, X`, with a define `!R_formationCell_posX 0004` at the top of the file. The bytes stay the same. An offset past the start of the last field keeps its number.
+- Edit records.json with `json` (`{ "file": "records", "path": ["formationCell"], "set": { "fields": { ... }, "pointers": [ ... ] } }`); a pointer must be a name of mnemonics.json.
+
 ### Parts, names or types?
 
 | You want to | Use |

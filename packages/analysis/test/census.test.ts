@@ -117,6 +117,18 @@ describe('blocks: types, overrides and copdef', () => {
         } finally { p.cleanup(); }
     });
 
+    test('recordX and recordY take the name of a record (rs1-R5)', () => {
+        const p = makeProject();
+        try {
+            const edits = new DatabaseEdits(p.project, db());
+            const errors: string[] = [];
+            edits.apply({ op: 'overrides', set: { 78955: { recordX: 'formationCell' } } }, '#1', errors);
+            assert.deepEqual(errors, []);
+            edits.apply({ op: 'overrides', set: { 78956: { recordY: 4 } } }, '#2', errors);
+            assert.match(errors.join('\n'), /recordX and recordY: the name of a record/);
+        } finally { p.cleanup(); }
+    });
+
     test('wrong entries are refused', () => {
         const p = makeProject();
         try {
