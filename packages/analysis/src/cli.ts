@@ -40,12 +40,12 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     names: {
-        usage: 'names <spec.json> [--dry-run] [--local-only] | names --check',
+        usage: 'names <spec.json> [--dry-run] [--local-only] [--keep-docs] | names --check',
         summary: 'add or rename labels everywhere they are mentioned',
-        options: { check: flag, 'dry-run': flag, 'local-only': flag },
+        options: { check: flag, 'dry-run': flag, 'local-only': flag, 'keep-docs': flag },
         run(project, args, v) {
             if (v.check) return args.length > 0 ? null : checkNames(project);
-            return args.length !== 1 ? null : applyNames(project, args[0], { dryRun: v['dry-run'] === true, localOnly: v['local-only'] === true }).ok;
+            return args.length !== 1 ? null : applyNames(project, args[0], { dryRun: v['dry-run'] === true, localOnly: v['local-only'] === true, keepDocs: v['keep-docs'] === true }).ok;
         },
     },
     merge: {

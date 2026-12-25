@@ -84,6 +84,8 @@ export interface Project {
     /** Notes of the region with those it takes over from another one. Null: `notesDir` has them all. */
     sharedNotes: { blockNotes: Record<string, string>; partNotes: Record<string, string> } | null;
     textDirs: string[];
+    /** The folders of `textDirs` that describe the whole game, for every region (`docs/`): `names --keep-docs` leaves them alone. */
+    docsDirs?: string[];
     relatedDirs: string[];
     commands: Commands;
     /** What a command of this package needs after `--` to act on this region: empty for the default region. */
@@ -137,6 +139,7 @@ export function resolveProject(root: string, config: ProjectConfig, regionName?:
         fileTypes: null,
         sharedNotes: null,
         textDirs: [...new Set([...(config.textDirs ?? [baserom, 'docs']), r.db].map(abs))],
+        docsDirs: [abs('docs')],
         relatedDirs: (config.relatedDirs ?? []).map(abs),
         commands: {
             extract: `npm run extract${suffix}`,
@@ -226,6 +229,7 @@ export async function loadGameProject(folder: string, options: GameProjectOption
         fileTypes: module.fileTypes as Record<string, unknown>,
         sharedNotes: { blockNotes: module.blockNotes ?? {}, partNotes: module.partNotes ?? {} },
         textDirs: [dbDir, baseromDir, join(folder, 'docs')],
+        docsDirs: [join(folder, 'docs')],
         relatedDirs: [],
         commands: { extract: `npm run extract ${target}`, extractTagged: `npm run extract ${target}`, rebuild: `npm run rebuild ${target}` },
         regionFlag: ` --game=${manifest.id} --region=${region}`,

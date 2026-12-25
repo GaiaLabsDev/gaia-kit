@@ -135,7 +135,8 @@ import { join, resolve } from 'node:path';
 import { addAliases } from '../lib/aliases.ts';
 import { bankFileName, loadJsonFile, serializeJson } from '../lib/notes-common.ts';
 import { replaceWords } from '../lib/asm-index.ts';
-import { verifyRegroup } from './blocks-verify.ts';
+import { normalizeBlocks, verifyRegroup } from './blocks-verify.ts';
+export { normalizeBlocks };
 import { DatabaseEdits, TYPE_NAME } from './database-edit.ts';
 import { JsonEdits, JSON_OP_KEYS } from '../json/json-edit.ts';
 import type { BlocksFile, Snapshot } from './blocks-verify.ts';
@@ -272,33 +273,6 @@ export function serializeBlocks(blocks: BlocksFile): string {
     });
     lines.push('}');
     return lines.join('\n') + '\n';
-}
-
-/** Block properties; the other keys of a one-part block (`{ "start", "end", "type", "scene" }`) belong to its part. */
-const BLOCK_KEYS = new Set(['scene', 'movable', 'order', 'base', 'postProcess', 'group']);
-
-/**
- * gaia-core also reads a block of one part written without `parts` (`"name": { "start": 1, "end": 2, "type": "Code" }`,
- * the part named as the block). The tool works on the `parts` form; `flat` remembers which blocks were written so.
- */
-export function normalizeBlocks(raw: BlocksFile): { blocks: BlocksFile; flat: Map<string, string[]> } {
-    const blocks: BlocksFile = {}, flat = new Map<string, string[]>();
-    for (const [g, members] of Object.entries(raw)) {
-        blocks[g] = {};
-        for (const [name, b] of Object.entries<any>(members)) {
-            if (b.parts !== undefined && b.parts !== null) {
-                blocks[g][name] = Array.isArray(b.parts)
-                    ? { ...b, parts: Object.fromEntries((b.parts as number[][]).map(([start, end], i) => [`${name}_${i}`, { start, end }])) }
-                    : b;
-                continue;
-            }
-            const props: Record<string, any> = {}, part: Record<string, any> = {};
-            for (const [k, v] of Object.entries(b)) (BLOCK_KEYS.has(k) ? props : part)[k] = v;
-            blocks[g][name] = { ...props, parts: { [name]: part } };
-            flat.set(name, Object.keys(b));
-        }
-    }
-    return { blocks, flat };
 }
 
 /** The blocks with the one-part form back where the file had it (and for a new block of one part named after it, when the file uses that form). */

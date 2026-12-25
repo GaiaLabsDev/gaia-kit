@@ -25,7 +25,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { DbGameRomModule } from '@gaialabs/core';
 import type { Project } from '../project.ts';
-import { verifyRegroup } from '../blocks/blocks-verify.ts';
+import { normalizeBlocks, verifyRegroup } from '../blocks/blocks-verify.ts';
 import type { Snapshot } from '../blocks/blocks-verify.ts';
 
 /** The files this command edits -> the module field gaia-core reads each into. */
@@ -282,6 +282,12 @@ export class JsonEdits {
     }
 }
 
+/** The state the scratch check starts from. A one-part block in the short form (`{ start, end, type }`) gets its parts, as
+ *  the blocks command reads it: the check reads `parts` of every block. */
+export function snapshotOf(db: DbGameRomModule): Snapshot {
+    return { blocks: normalizeBlocks(db.blocks as any).blocks as any, transforms: db.transforms as any, blockNotes: db.blockNotes ?? {} };
+}
+
 /** A stringTypes edit that reaches a character slot: what is wrong with it, or null. */
 function slotProblem(root: any, path: Key[], value: unknown, remove: boolean): string | null {
     const def = root?.[path[0] as string];
@@ -333,7 +339,7 @@ export async function applyJson(project: Project, specPath: string, options: Jso
 
     // the scratch check of blocks; while the region does not pass yet, the change goes into a blocks spec instead
     const db = await project.loadDb();
-    const snap: Snapshot = { blocks: db.blocks as any, transforms: db.transforms as any, blockNotes: db.blockNotes ?? {} };
+    const snap = snapshotOf(db);
     const verify = await verifyRegroup(project, db, snap, { ...snap, module: edits.module(db) }, new Map(), new Set(), false, new Set(), new Set(), true, false);
     for (const l of verify.info) console.log(`  verify   ${l}`);
     for (const x of verify.warnings) warnings.push(x);

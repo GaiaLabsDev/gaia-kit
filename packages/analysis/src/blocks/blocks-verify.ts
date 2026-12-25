@@ -59,6 +59,33 @@ export function addressing(memoryMode: MemoryMode) {
 
 export type BlocksFile = Record<string, Record<string, any>>;
 
+/** Block properties; the other keys of a one-part block (`{ "start", "end", "type", "scene" }`) belong to its part. */
+export const BLOCK_KEYS = new Set(['scene', 'movable', 'order', 'base', 'postProcess', 'group']);
+
+/**
+ * gaia-core also reads a block of one part written without `parts` (`"name": { "start": 1, "end": 2, "type": "Code" }`,
+ * the part named as the block). The tool works on the `parts` form; `flat` remembers which blocks were written so.
+ */
+export function normalizeBlocks(raw: BlocksFile): { blocks: BlocksFile; flat: Map<string, string[]> } {
+    const blocks: BlocksFile = {}, flat = new Map<string, string[]>();
+    for (const [g, members] of Object.entries(raw)) {
+        blocks[g] = {};
+        for (const [name, b] of Object.entries<any>(members)) {
+            if (b.parts !== undefined && b.parts !== null) {
+                blocks[g][name] = Array.isArray(b.parts)
+                    ? { ...b, parts: Object.fromEntries((b.parts as number[][]).map(([start, end], i) => [`${name}_${i}`, { start, end }])) }
+                    : b;
+                continue;
+            }
+            const props: Record<string, any> = {}, part: Record<string, any> = {};
+            for (const [k, v] of Object.entries(b)) (BLOCK_KEYS.has(k) ? props : part)[k] = v;
+            blocks[g][name] = { ...props, parts: { [name]: part } };
+            flat.set(name, Object.keys(b));
+        }
+    }
+    return { blocks, flat };
+}
+
 export interface Snapshot {
     blocks: BlocksFile;
     transforms: Record<string, unknown>;

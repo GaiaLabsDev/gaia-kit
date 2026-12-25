@@ -43,6 +43,7 @@
  *   - notes/{blockNotes,partNotes,comments}: part-note / block-note keys and note text are rewritten (keys stay in their bank)
  *   - <db>/*.json (blocks, files, transforms, overrides...), the `textDirs` of the project config (baserom/ and docs/)
  *     and, unless --local-only, its `relatedDirs`: whole-word replacement
+ *     (--keep-docs leaves docs/ alone and lists the mentions left there: for a rename in one region only)
  *   - NOT touched: extracted/ (regenerate it), plans/, rebuilt/, the database of the other regions
  *
  * Workflow:
@@ -63,6 +64,9 @@ export interface NamesOptions {
     dryRun?: boolean;
     /** Leave the folders outside the project (`relatedDirs` in the project config) alone. */
     localOnly?: boolean;
+    /** Leave `docs/` alone (`Project.docsDirs`), for a rename that holds for one region only: the docs describe the
+     *  region the others extend. The mentions left there are listed. */
+    keepDocs?: boolean;
 }
 
 export interface NamesResult {
@@ -423,6 +427,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
 
     // ---------------------------------------------------------------- plan: references
     const perFile: Array<[string, number]> = [];
+    const docsKept: Array<[string, number]> = [];
     if (byOld.size > 0 && result.errors.length === 0) {
         const alt = [...byOld.keys()].sort((a, b) => b.length - a.length).map(escapeRe).join('|');
         const reText = new RegExp(`(?<![A-Za-z0-9_])(${alt})(?![A-Za-z0-9_])`, 'g');
@@ -468,7 +473,17 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         const files: string[] = [];
         const accept = (p: string) => TEXT_EXT.test(p);
         const skipNames = (p: string) => resolve(p) === resolve(namesDir);
-        for (const d of project.textDirs) walk(d, accept, files, skipNames);
+        const docs = options.keepDocs ? (project.docsDirs ?? []).map(d => resolve(d)) : [];
+        const inDocs = (p: string) => docs.some(d => resolve(p) === d || resolve(p).startsWith(d + sep));
+        for (const d of project.textDirs) if (!inDocs(d)) walk(d, accept, files, p => skipNames(p) || inDocs(p));
+        if (docs.length) {
+            const kept: string[] = [];
+            for (const d of docs) walk(d, accept, kept, () => false);
+            for (const f of kept) {
+                const n = rewrite(readFileSync(f, 'utf-8'), reText)[1];
+                if (n > 0) docsKept.push([relPath(project, f), n]);
+            }
+        }
         if (!options.localOnly) for (const d of project.relatedDirs) walk(d, accept, files, () => false);
         for (const f of files) {
             if (project.aliasesPath !== null && resolve(f) === resolve(project.aliasesPath)) continue;   // holds old names on purpose
@@ -496,6 +511,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         console.log(`  ${o.kind.padEnd(6)} ${bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old ?? '(new)'} -> ${o.name}`);
     }
     for (const [f, n] of perFile.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} ref  ${f}`);
+    for (const [f, n] of docsKept.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} kept ${f} (--keep-docs: the docs still name the old label)`);
     if (newBanks.length > 0) console.log(`  new bank file(s): ${newBanks.map(bankFileName).join(', ')}${project.namesIndex === null ? '' : ` (imported in ${project.namesIndex})`}`);
 
     if (result.errors.length > 0) return report(project, result, options);

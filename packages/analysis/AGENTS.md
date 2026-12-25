@@ -98,7 +98,7 @@ names --check
 
 RAM names (`<db>/mnemonics.json`) take `ram` instead of `address`: `{ "ram": "$1207", "old": null, "new": "random_min" }`. `ram` is the address as the code reads it (`$1207`, `$7F9E00`, or decimal); `old` is the name the file has there now, or `null`. In parts with direct page names the extraction prints the name as `D_name` or `F_name`/`FL_name`; a rename rewrites those forms too. A RAM name can be a hex offset of another RAM name, as core reads it (`"new": "storyFlags+2"` needs `storyFlags` two bytes lower); renaming the base carries its offset names along. `names --check` also checks mnemonics.json, including the bases of offset names.
 
-The rename also reaches note keys, note text, the database, `baserom/` and `docs/`, and the folders in `relatedDirs` unless you pass `--local-only`. Applying a spec twice is safe. Sentences that called the old name wrong now read oddly: correct them with `merge`.
+The rename also reaches note keys, note text, the database, `baserom/` and `docs/`, and the folders in `relatedDirs` unless you pass `--local-only`. `docs/` describes the region that the others extend: for a rename that holds for another region only (a JP routine that is not the US one of the same name), pass `--keep-docs`. It leaves `docs/` alone and lists the mentions left there (`kept`), which still name the label of the main region. Applying a spec twice is safe. Sentences that called the old name wrong now read oddly: correct them with `merge`.
 
 ## merge
 

@@ -110,6 +110,18 @@ describe('names', () => {
         assert.ok(all.filesChanged.includes('other/b.md'));
     }, { relatedDirs: ['other'] }));
 
+    test('keepDocs leaves docs/ alone and lists the mentions left there', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        writeText(root, 'docs/a.md', 'AlphaMain runs first.\n');
+        writeText(root, 'baserom/b.asm', '  JSR AlphaMain\n');
+        const spec = writeJson(root, 'spec.json', rename);
+        const { value, out } = quiet(() => applyNames(project, spec, { keepDocs: true }));
+        assert.deepEqual(value.errors, []);
+        assert.equal(readText(root, 'docs/a.md'), 'AlphaMain runs first.\n', 'docs/ keeps the old name');
+        assert.equal(readText(root, 'baserom/b.asm'), '  JSR AlphaEntry\n', 'the other text folders follow the rename');
+        assert.match(out, /1 kept docs[\\/]a\.md/);
+    }));
+
     test('the part of a one-part block may take the block\'s name, no other block name or label', withProject(({ root, project }) => {
         writeText(root, 'src/names.ts', NAMES_TS);
         writeText(root, 'extracted/engine/includer.asm', "?INCLUDE 'alpha_block'\n?INCLUDE 'beta_block'\n");

@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { editText, stringSlots, applyJson, diffLines } from '../src/json/json-edit.ts';
+import { editText, stringSlots, applyJson, diffLines, snapshotOf } from '../src/json/json-edit.ts';
 import { makeProject } from './helpers.ts';
 
 type Key = string | number;
@@ -63,6 +63,14 @@ describe('json: editText', () => {
     test('keeps CRLF line ends', () => {
         const crlf = strings.replace(/\n/g, '\r\n');
         assert.equal(editText(crlf, ['DialogString', 'dictionaries', 'kanji1', 'entries', 1], { set: '口' }), crlf.replace('"ー"', '"口"'));
+    });
+});
+
+describe('json: the scratch check', () => {
+    test('a one-part block in the short form is read with its part', () => {
+        const snap = snapshotOf({ blocks: { sys: { flat: { start: 10, end: 20, type: 'Code' }, long: { parts: { a: { start: 20, end: 30 } } } } }, transforms: {} } as any);
+        assert.deepEqual((snap.blocks as any).sys.flat.parts, { flat: { start: 10, end: 20, type: 'Code' } });
+        assert.deepEqual(Object.keys((snap.blocks as any).sys.long.parts), ['a']);
     });
 });
 
