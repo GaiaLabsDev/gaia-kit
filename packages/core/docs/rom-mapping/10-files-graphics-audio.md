@@ -26,6 +26,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `crossPage` | May cross a 32 KB page **at its original place**. Only with `pinnedLayout`, and only while its size is unchanged. Without `pinnedLayout` it is packed like any other file (see below) |
 | `split` | HiROM: the data uses one half of a bank and goes on in the same half of the next (`$C4:FFFF` → `$C5:8000`). The extracted file is joined |
 | `chain` | Files with the same chain name are placed back to back in the order of their original place, as a loader that walks records one after another reads them, see below |
+| `sameBank` | The name of a block or file with a fixed bank (`?BANK`, or a block that is not movable): the file is placed in that bank. For data that code reads with 2-byte addresses through a data bank set to another label of that bank, see [08](08-references-and-banks.md#reads-through-the-data-bank) |
 
 ## fileTypes.json
 

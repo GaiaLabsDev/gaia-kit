@@ -26,6 +26,11 @@ export class DbFile {
    * next bank; in LoROM it runs straight on. The loader takes the chain's start from the label of its first file.
    */
   public chain?: string;
+  /**
+   * Opt-in: the file is placed in the bank of this file or block, which must have a fixed bank (a block with `?BANK`,
+   * or that is not movable). For data that code reads with a 2-byte address through a data bank it shares.
+   */
+  public sameBank?: string;
 
   constructor(data: Partial<DbFile>) {
     if(!data.name) throw new Error('Name is required');
@@ -47,6 +52,7 @@ export class DbFile {
     this.crossPage = data.crossPage ?? undefined;
     this.split = data.split ?? undefined;
     this.chain = data.chain ?? undefined;
+    this.sameBank = data.sameBank ?? undefined;
   }
 
   /** Size in the ROM. */

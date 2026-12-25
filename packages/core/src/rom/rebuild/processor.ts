@@ -130,6 +130,7 @@ export class RomProcessor {
     RomProcessor.applyPatches(asmFiles, patches, masterLookup);
 
     RomProcessor.freeBanks(asmFiles, freed);
+    RomProcessor.sameBanks(allFiles);
 
     // Calculate ASM sizes
     for (const file of allFiles) ChunkFileUtils.calculateSize(file);
@@ -241,6 +242,20 @@ export class RomProcessor {
       file.freedBank = file.bank;
       file.bank = undefined;
       file.freedBy = patch;
+    }
+  }
+
+  /** files.json `sameBank`: the file takes the fixed bank of the file or block it names, and the layout keeps it there. */
+  public static sameBanks(allFiles: ChunkFile[]): void {
+    for (const file of allFiles) {
+      if (!file.sameBank) continue;
+      const name = file.sameBank.toUpperCase();
+      const other = allFiles.find(f => f !== file && f.name.toUpperCase() === name);
+      if (!other) throw new Error(`File ${file.name}: sameBank names no file or block of the build: '${file.sameBank}'`);
+      if (other.bank === undefined) {
+        throw new Error(`File ${file.name}: sameBank '${file.sameBank}' has no fixed bank; give it ?BANK, or make it a block that is not movable`);
+      }
+      file.bank = other.bank;
     }
   }
 

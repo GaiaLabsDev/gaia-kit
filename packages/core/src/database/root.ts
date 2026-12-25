@@ -392,6 +392,7 @@ export class DbRootUtils {
       chunkFile.crossPage = sourceFile.crossPage;
       chunkFile.split = sourceFile.split;
       chunkFile.chain = sourceFile.chain;
+      chunkFile.sameBank = sourceFile.sameBank;
       chunkFile.upper = sourceFile.upper ?? chunkFile.upper;
       chunkFile.compressed = sourceFile.compressed ?? chunkFile.compressed;
       chunkFile.compression = sourceFile.compression ?? chunkFile.compression;

@@ -4,6 +4,10 @@ import { TypedNumber } from '../../types/operands';
 import { Address, MemoryMapMode } from '../../types/addressing';
 import type { ChunkFile } from '../../types/files';
 import type { AsmBlock, Op } from '../../types/assembly';
+import { AddressType } from '../../types/addressing';
+
+/** Modes that read data through the data bank with a 2-byte address */
+const DATA_MODES = new Set(['Absolute', 'AbsoluteIndexedX', 'AbsoluteIndexedY']);
 
 /**
  * The bank a 2-byte pointer type names after `$`: `&Type$8` (the code that reads it has bank 08 fixed), `&Type$*B`
@@ -45,6 +49,14 @@ const hex = (bank: number): string => '$' + bank.toString(16).toUpperCase().padS
 export class CrossBankCheck {
   public readonly errors: string[] = [];
   private readonly allowed: Set<string>;
+  /** `LDA #$^X` seen, waiting for `PHA` (step 0) and `PLB` (step 1) in the same file */
+  private pendingBank?: { file: string; label: string; location: number; step: number };
+  /** By file: the labels whose bank the code loads into the data bank (`LDA #$^X`, `PHA`, `PLB`) */
+  private readonly dataBanks = new Map<string, { label: string; location: number }[]>();
+  /** 2-byte data operands (`LDA $&Y, X`), checked against the data banks of their file at the end */
+  private readonly dataReads: { file: string; source: AsmBlock; op: Op; label: string; location: number }[] = [];
+  private original?: Map<string, number>;
+  private dataChecked = false;
 
   constructor(private readonly root: DbRoot) {
     this.allowed = new Set((root.config.allowCrossBank ?? []).map(label => label.toUpperCase()));
@@ -106,13 +118,81 @@ export class CrossBankCheck {
     );
   }
 
+  /** Every instruction, in order: follows `LDA #$^X`, `PHA`, `PLB`, which sets the data bank to that of X. */
+  public op(block: AsmBlock, op: Op): void {
+    const pending = this.pendingBank;
+    this.pendingBank = undefined;
+    if (!pending || pending.file !== block.file?.name) return;
+    if (pending.step === 0 && op.mnem === 'PHA') this.pendingBank = { ...pending, step: 1 };
+    else if (pending.step === 1 && op.mnem === 'PLB') {
+      const list = this.dataBanks.get(pending.file) ?? [];
+      if (!list.some(entry => entry.label === pending.label)) list.push({ label: pending.label, location: pending.location });
+      this.dataBanks.set(pending.file, list);
+    }
+  }
+
+  /** A label operand of an instruction, with the place of its target in this build. */
+  public operand(block: AsmBlock, op: Op | undefined, label: string, location: number, type: AddressType): void {
+    const file = block.file?.name;
+    if (!op || file === undefined || location < 0) return;
+    if (op.mnem === 'LDA' && op.mode === 'Immediate' && (type === AddressType.Bank || type === AddressType.WBank)) {
+      this.pendingBank = { file, label, location, step: 0 };
+    } else if (type === AddressType.Offset && DATA_MODES.has(op.mode) && op.mnem !== 'JSR' && op.mnem !== 'JMP') {
+      this.dataReads.push({ file, source: block, op, label, location });
+    }
+  }
+
+  /** Where a part or a file starts in the original ROM, by its name */
+  private originalLocation(label: string): number | undefined {
+    if (!this.original) {
+      this.original = new Map();
+      for (const block of this.root.blocks ?? []) for (const part of block.parts ?? []) {
+        if (part.name) this.original.set(part.name.toUpperCase(), part.start);
+      }
+      for (const file of this.root.files ?? []) this.original.set(file.name.toUpperCase(), file.start);
+    }
+    return this.original.get(label.toUpperCase());
+  }
+
+  /**
+   * A file that sets the data bank to that of X (`LDA #$^X`, `PHA`, `PLB`) and reads Y with a 2-byte address, where X and
+   * Y shared a bank in the original ROM: they must share one in this build too. The code may read Y with another data
+   * bank; core cannot tell, so it asks for the safe layout.
+   */
+  private checkDataBanks(): void {
+    if (this.dataChecked) return;
+    this.dataChecked = true;
+    const seen = new Set<string>();
+    for (const read of this.dataReads) {
+      const banks = this.dataBanks.get(read.file);
+      if (!banks || (read.source.label && this.allowed.has(read.source.label.toUpperCase()))) continue;
+      const from = this.originalLocation(read.label);
+      if (from === undefined) continue;
+      for (const bank of banks) {
+        if (bank.label.toUpperCase() === read.label.toUpperCase()) continue;
+        const origin = this.originalLocation(bank.label);
+        if (origin === undefined || this.bankOf(origin) !== this.bankOf(from)) continue;
+        if (this.bankOf(read.location) === this.bankOf(bank.location)) continue;
+        const key = `${read.file}|${read.label}|${bank.label}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const where = read.source.label ? `${read.file}.${read.source.label}` : read.file;
+        this.errors.push(
+          `${where}: ${read.op.mnem} &${read.label} is in bank ${hex(this.bankOf(read.location))}, but ${read.file} sets the data bank ` +
+          `to that of ${bank.label} (#$^${bank.label}, PHA, PLB), now ${hex(this.bankOf(bank.location))}; both were in bank ${hex(this.bankOf(from))}`
+        );
+      }
+    }
+  }
+
   public throwIfAny(): void {
+    this.checkDataBanks();
     if (!this.errors.length) return;
     const shown = this.errors.slice(0, 50);
     if (this.errors.length > shown.length) shown.push(`... and ${this.errors.length - shown.length} more`);
     throw new Error(
       `${this.errors.length} reference(s) to another bank with a 2-byte address:\n  ${shown.join('\n  ')}\n` +
-      `Keep both files in one bank, use a 3-byte reference, or declare the bank in copdef.json (&Type$8, &Type$*8).`
+      `Keep both files in one bank (files.json \`sameBank\`), use a 3-byte reference, or declare the bank in copdef.json (&Type$8, &Type$*8).`
     );
   }
 }

@@ -70,3 +70,50 @@ test('wrong use of ?NOBANK', async () => {
   await fails('NOP', { patch: '?NOBANK\n' }, /without a file name/);
   await fails('NOP', { target: "?NOBANK 'source'\nTarget {\n RTS\n}\n" }, /is for patches/);
 });
+
+/** `Data` and `Table` were in bank 2 in the original ROM; the build places them in the banks given. */
+const dataBuild = async (code, dataBank, tableBank, config = {}) => {
+  const root = DbRootUtils.fromGameModule({
+    config: { memoryMode: 'Lo', cpuMode: 'Slow', compression: '', ...config },
+    files: {}, groups: {}, structs: {}, labels: {}, names: {}, rewrites: {}, transforms: {}, overrides: {},
+    blocks: { g: { data: { parts: { Data: { start: 0x10000, end: 0x10001, type: 'Binary' } } }, table: { parts: { Table: { start: 0x10001, end: 0x10002, type: 'Binary' } } } } },
+    mnemonics: {}, strings: {}, types: {}, headers: [], addrModes: snes.addressingModes, copdef,
+    fileTypes: { Block: { extension: 'asm', type: 'Block', isBlock: true }, Patch: { extension: 'patch.asm', type: 'Patch', isPatch: true } },
+  });
+  const file = (name, textData) => Object.assign(new ChunkFile(root.fileExtLookup.asm, name), { textData });
+  await new RomWriter(root).repack([
+    file('source', `?BANK 01\nSource {\n ${code}\n RTL\n}\n`),
+    file('data', `?BANK ${dataBank}\nData {\n #00\n}\n`),
+    file('table', `?BANK ${tableBank}\nTable {\n #00\n}\n`),
+  ]);
+};
+
+test('a read through a data bank that no longer holds its target fails', async () => {
+  const code = 'LDA #$^Data\n PHA\n PLB\n LDA $&Table, X';
+  await dataBuild(code, '02', '02');
+  await assert.rejects(dataBuild(code, '03', '02'),
+    /source\.Source: LDA &Table is in bank \$02, but source sets the data bank to that of Data \(#\$\^Data, PHA, PLB\), now \$03; both were in bank \$02/);
+  // a target read with another data bank, or never with this one
+  await dataBuild('LDA $&Table, X', '03', '02');
+  await dataBuild('LDA #$^Data\n PHA\n PLB\n LDA $&Data, X', '03', '02');
+  await dataBuild(code, '03', '02', { allowCrossBank: ['Source'] });
+});
+
+test('files.json sameBank keeps a file in the bank of a block', async () => {
+  const root = DbRootUtils.fromGameModule({
+    config: { memoryMode: 'Lo', cpuMode: 'Slow', compression: '' },
+    files: {}, blocks: {}, groups: {}, structs: {}, labels: {}, names: {}, rewrites: {}, transforms: {}, overrides: {},
+    mnemonics: {}, strings: {}, types: {}, headers: [], addrModes: snes.addressingModes, copdef,
+    fileTypes: { Block: { extension: 'asm', type: 'Block', isBlock: true }, Bin: { extension: 'bin', type: 'Bin' } },
+  });
+  const pack = async sameBank => {
+    const source = Object.assign(new ChunkFile(root.fileExtLookup.asm, 'source'), { textData: '?BANK 03\nSource {\n LDA $&Data, X\n RTL\n}\n' });
+    const data = new ChunkFile(root.fileExtLookup.bin, 'data', 0x100);
+    Object.assign(data, { rawData: new Uint8Array(0x100), sameBank });
+    await new RomWriter(root).repack([source, data]);
+    return data.location >> 15;
+  };
+  assert.equal(await pack('source'), 3);
+  assert.notEqual(await pack(undefined), 3);
+  await assert.rejects(pack('nothing'), /sameBank names no file or block of the build: 'nothing'/);
+});

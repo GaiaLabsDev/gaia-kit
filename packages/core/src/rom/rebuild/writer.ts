@@ -425,6 +425,7 @@ export class RomWriter {
             continue;
           } else if (currentObj instanceof Op) {
             const op = currentObj as Op;
+            if (addrOffset === undefined) crossBank?.op(block, op);
             outBuffer[position++] = op.code & 0xFF;
             opos += op.size;
 
@@ -555,6 +556,7 @@ export class RomWriter {
                 : parentOp?.size === 2 ? AddressType.Unknown : AddressType.Offset;
             }
 
+            if (addrOffset === undefined && parentOp) crossBank?.operand(block, parentOp, label, loc, type);
             if (addrOffset === undefined && (isRelative || type === AddressType.Offset)) {
               crossBank?.check(block, parentOp, operandIndex, label, target, loc);
             }
