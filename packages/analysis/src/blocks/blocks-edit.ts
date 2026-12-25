@@ -130,7 +130,8 @@
  *   4. `npm run extract:lt`, `npm run rebuild`, `npm run merge -- --check`, `npm run names -- --check`
  */
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
+import { writeFileAtomic } from '../lib/write-file.ts';
 import { join, resolve } from 'node:path';
 import { addAliases } from '../lib/aliases.ts';
 import { bankFileName, loadJsonFile, serializeJson } from '../lib/notes-common.ts';
@@ -1278,7 +1279,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     if (!options.dryRun) {
         for (const [p, content] of writes) {
             mkdirSync(join(p, '..'), { recursive: true });
-            writeFileSync(p, content, 'utf-8');
+            writeFileAtomic(p, content);
         }
     }
     result.ok = true;

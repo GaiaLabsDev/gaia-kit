@@ -110,7 +110,7 @@ describe('json: stringTypes', () => {
             ['blocks', /npm run blocks/], ['files', /npm run blocks/], ['transforms', /npm run blocks/], ['types', /op "types"/],
             ['overrides', /op "overrides"/], ['copdef', /op "copdef"/], ['rewrites', /op "rewrites"/], ['labels', /op "labels"/],
             ['names', /npm run names/], ['aliases', /npm run names/], ['comments', /npm run merge/], ['blockNotes', /npm run merge/],
-            ['config', /hand edit; never pinnedLayout/], ['byteExact', /npm test/], ['other', /edits only stringTypes.json/],
+            ['config', /hand edit/], ['byteExact', /hand edit, with a reason/], ['other', /edits only stringTypes.json/],
         ] as const) {
             const t = await run([{ file, path: ['x'], set: 1 }]);
             try { assert.match(t.r.errors.join('\n'), re, file); } finally { t.cleanup(); }

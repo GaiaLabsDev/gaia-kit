@@ -21,7 +21,8 @@
  * null; a dictionary entry may be several characters. No string may be mapped to two slots of one string type (the
  * rebuild would write one back as the other); one that was there before is a warning.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { writeFileAtomic } from '../lib/write-file.ts';
 import { join, relative } from 'node:path';
 import type { DbGameRomModule } from '@gaialabs/core';
 import type { Project } from '../project.ts';
@@ -35,8 +36,8 @@ const OTHER_COMMAND: Record<string, string> = {
     blocks: 'npm run blocks', files: 'npm run blocks', transforms: 'npm run blocks', types: 'npm run blocks (op "types")',
     overrides: 'npm run blocks (op "overrides")', copdef: 'npm run blocks (op "copdef")', rewrites: 'npm run blocks (op "rewrites")',
     labels: 'npm run blocks (op "labels")', names: 'npm run names', aliases: 'npm run names', comments: 'npm run merge',
-    blockNotes: 'npm run merge', partNotes: 'npm run merge', notes: 'npm run merge', byteExact: 'npm test (it writes byteExact.json)',
-    config: 'a hand edit; never pinnedLayout', mnemonics: 'a hand edit',
+    blockNotes: 'npm run merge', partNotes: 'npm run merge', notes: 'npm run merge', byteExact: 'a hand edit, with a reason',
+    config: 'a hand edit', mnemonics: 'a hand edit',
 };
 export const JSON_OP_KEYS = ['file', 'path', 'set', 'remove', 'note', 'row'];
 
@@ -351,7 +352,7 @@ export async function applyJson(project: Project, specPath: string, options: Jso
     for (const [path, before, after] of edits.writes()) {
         result.filesChanged.push(relative(process.cwd(), path) || path);
         if (options.dryRun) { console.log(`\n--- ${relative(process.cwd(), path) || path}`); for (const line of diffLines(before, after)) console.log(line); }
-        else writeFileSync(path, after);
+        else writeFileAtomic(path, after);
     }
     result.ok = true;
     return done();

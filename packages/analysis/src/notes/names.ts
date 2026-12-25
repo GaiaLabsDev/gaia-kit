@@ -53,7 +53,8 @@
  *   4. `npm run extract:lt` and `npm run rebuild` (the checksum must not change)
  */
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
+import { writeFileAtomic } from '../lib/write-file.ts';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { loadJsonFile, serializeJson, bankFileName, TOP_LABEL, SUB_LABEL } from '../lib/notes-common.ts';
 import { addAliases } from '../lib/aliases.ts';
@@ -520,7 +521,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
     if (!options.dryRun) {
         for (const [p, content] of writes) {
             mkdirSync(join(p, '..'), { recursive: true });
-            writeFileSync(p, content, 'utf-8');
+            writeFileAtomic(p, content);
         }
     }
     result.ok = true;
