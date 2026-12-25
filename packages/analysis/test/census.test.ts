@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { branchTargetEnd, copOperandSize, copPartSize, findOverruns, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
+import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { CopLists } from '../src/census/census.ts';
@@ -33,6 +33,10 @@ describe('census', () => {
         assert.equal(branchTargetEnd(0x1FB26, 0x20000, parts, []), 0x1FBAC);
         assert.equal(branchTargetEnd(0x1FB26, 0x20000, parts, [[0x1FB30, 0x1FB40]]), 0x1FB30);
         assert.equal(branchTargetEnd(0x1FB26, 0x20000, [], []), 0x20000);
+    });
+
+    test('a Code type at a branch target stays unless a part typed Code now starts there (blazer-R2)', () => {
+        assert.deepEqual(codeTypesToRemove([71923, 18054], new Set([18054])), { remove: [18054], keep: [71923] });
     });
 
     test('a cut keeps the label the extract has at its offset', () => {

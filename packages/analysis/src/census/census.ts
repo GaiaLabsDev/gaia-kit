@@ -80,6 +80,15 @@ export function labelsAtOffsets(known: Set<string>, namesDir: string | null, hex
 
 /** Bytes of one COP operand type (`Byte`, `Word`, `&Code`, `@Code`, `Address`, `^`, `*`, with or without a bank hint). */
 /**
+ * The `Code` entries of types.json at branch targets that the census may remove: those where a part it types Code now
+ * starts. One inside a part the map already types Code (a skeleton) stays: it gives the label that code elsewhere
+ * still calls (blazer-R2).
+ */
+export function codeTypesToRemove(typed: number[], codeStarts: Set<number>): { remove: number[]; keep: number[] } {
+    return { remove: typed.filter(k => codeStarts.has(k)), keep: typed.filter(k => !codeStarts.has(k)) };
+}
+
+/**
  * Where the code from a branch target that the log did not reach ends: at the next code, the end of the page, or the end
  * of the part that holds it, whichever comes first. Past the part lie other parts, such as padding (blazer-R1).
  */
@@ -228,7 +237,9 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     let redecided = 0;
     for (const h of targetSpec.redecide ?? []) { const k = parseInt(h, 16); if (types[k] !== undefined) { typeSet[k] = null; redecided++; } }
     const extra = [...Object.entries(types).filter(([, v]) => v === 'Code').map(([k]) => +k), ...(targetSpec.branchTargets ?? []).map(h => parseInt(h, 16))];
-    for (const k of extra) if (types[k] !== undefined) typeSet[k] = null;
+    // a types entry at a branch target goes only where the census cuts a Code part there (below): one inside a part the
+    // map already types Code (a skeleton) is what gives that label, which code elsewhere may still call (blazer-R2)
+    const extraTyped = extra.filter(k => types[k] !== undefined && typeSet[k] === undefined);
 
     const pieces: [number, number][] = [];
     for (const [a, b] of merged) for (let x = a; x < b;) { const y = Math.min(b, pageEnd(x)); pieces.push([x, y]); x = y; }
@@ -273,6 +284,8 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const parts: Part[] = [];
     for (const g of Object.values(db.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [name, p] of Object.entries<any>(blk.parts ?? {})) parts.push({ name, start: p.start, end: p.end, type: p.type });
     const ops: Record<string, unknown>[] = [];
+    /** Where a part typed Code by this census starts */
+    const codeStarts = new Set<number>();
     let typed = 0, bytes = 0, inCode = 0;
     for (const [a0, b0] of pieces) {
         for (let a = a0; a < b0;) {
@@ -295,10 +308,15 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
             }
             ops.push({ op: 'type', part: cur.name, type: 'Code', labels: 'new' });
             cur.type = 'Code';
+            codeStarts.add(cur.start);
             if (f[a] & CODE) overrides[a] = mx(a);
             typed++; bytes += b - a; a = b;
         }
     }
+    let typesKept = 0;
+    const { remove, keep } = codeTypesToRemove(extraTyped.filter(k => typeSet[k] === undefined), codeStarts);
+    for (const k of remove) typeSet[k] = null;
+    typesKept = keep.length;
     let kept = 0;
     for (const at of [...(targetSpec.keepLabels ?? []).map(h => parseInt(h, 16)), ...rangeEnds]) {
         const p = parts.find(q => q.start <= at && at < q.end);
@@ -317,7 +335,7 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const overrideSet = Object.fromEntries(Object.entries(overrides).filter(([k, v]) => JSON.stringify(current[k]) !== JSON.stringify(v)).sort((x, y) => +x[0] - +y[0]));
     if (Object.keys(overrideSet).length) ops.push({ op: 'overrides', set: overrideSet });
     if (Object.keys(typeSet).length) ops.push({ op: 'types', set: typeSet });
-    const summary = `${redecided ? `${redecided} label type(s) to decide again; ` : ''}${runs.length} runs, ${merged.length} after joining, ${typed} Code parts (${extra.length} branch targets, ${swept} pointer targets, ${kept} kept data labels), ${bytes} bytes; ${Object.keys(overrideSet).length} M/X entries (${entries} at jump targets, entries and returns)`;
+    const summary = `${redecided ? `${redecided} label type(s) to decide again; ` : ''}${runs.length} runs, ${merged.length} after joining, ${typed} Code parts (${extra.length} branch targets, ${swept} pointer targets, ${kept} kept data labels), ${bytes} bytes; ${Object.keys(overrideSet).length} M/X entries (${entries} at jump targets, entries and returns)${typesKept ? `; ${typesKept} Code type(s) kept, where no part starts (their labels stay)` : ''}`;
     // coverage of the log against the map: how much of what the map types Code the log saw run
     let mapCode = 0, mapCodeRun = 0, logCode = 0;
     for (const p of parts) if (/^&?Code$/.test(p.type)) for (let i = p.start; i < p.end && i < f.length; i++) { mapCode++; if (log[i] & CODE) mapCodeRun++; }

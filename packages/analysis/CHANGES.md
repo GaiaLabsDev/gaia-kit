@@ -15,6 +15,10 @@ Run: `npm run rebuild iog us -- --move-test=wa78_crazy_man --fill=FF`. Expect: "
 `npm run rebuild <game> <region> -- --move-test` (gaia-games) builds a test ROM where every movable block (or those of `--move-test=a,b`) sits away from its original place and the old ranges hold one byte (`--fill=FF`, default 00). It writes `rebuilt/<region>/move-test.sfc` and `move-test.json` with the old ranges as SNES addresses, for a Mesen2 read watch. Core guide 08, "Move test".
 Run: `npm run rebuild brainlord us -- --move-test=blue_bat --fill=FF`. Expect: "Move test: 1 block(s) moved, 1 old range(s) filled with $FF", and move-test.json with blue_bat's old range.
 
+## 2026-12-25 · blazer-R2 · census
+census no longer removes a `Code` entry of types.json that lies inside a part the map already types `Code`: only where a part it types `Code` now starts. The labels that code outside the log calls (`code_0118F3`) stay; the summary ends with "N Code type(s) kept, where no part starts".
+Run: the census of `jp-play2.cdl` for blazer jp again. Expect: its `types` operation no longer sets 71923, 74333 and the other skeleton entries to null, and the summary names 12 kept.
+
 ## 2026-12-25 · rs1-R5 · records.json, overrides.json
 Fields of records in RAM that code reads through a pointer can have names: `records.json` holds each record's field offsets and the RAM names that point at one (`pointers`); `recordX` / `recordY` in overrides.json say what X or Y points at where the code loses track. `LDA $0004, X` after `LDX formationGrid` prints as `LDA $R_formationCell_posX, X`, with the same bytes. Core guide 06, "Records in RAM".
 Run: `{ "op": "json", "file": "records", "path": ["formationCell"], "set": { "fields": { "state": 0, "posX": 4 }, "pointers": ["formationGrid"] } }` in a `blocks` spec with `--dry-run` (rs1 jp). Expect: the byte-exact test passing and the routines that read the cells reading differently.
