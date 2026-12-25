@@ -25,6 +25,7 @@ Tells core how to read **one** operand. The key is the decimal file offset of th
 |---|---|---|
 | `""` | 2 bytes | Address in the bank of this code |
 | `"$C3"` | 2 bytes | Address in bank `$C3` (hex) |
+| `"$7E"`, `"$7F"` | 2 bytes | Address in work RAM: printed by its name in mnemonics.json (`LDX #$S_bg1Scroll`, with `!S_bg1Scroll 8188` in the file), or as the number when it has none |
 | `"^0A8000"` | 1 byte | Bank of file offset `0x0A8000` |
 | `"*0A8000"` | 2 bytes | The same, as a word |
 | `"<0A8000"` | 1 byte | Low byte of the address of file offset `0x0A8000` |

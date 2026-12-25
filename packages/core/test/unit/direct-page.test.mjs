@@ -208,3 +208,13 @@ test('a D override sets D where it stands, over the state that reaches it (rs1-R
   known._directOverrides = new Map([[5, 0x0300]]);
   assert.equal(run(known, [5]), 0x0300);
 });
+
+test('a labels.json bank of work RAM makes an immediate the RAM address, printed by its name (rs1-R6)', async () => {
+  const { TransformProcessor } = await import('../../dist/index.mjs');
+  const tp = Object.assign(Object.create(TransformProcessor.prototype), { _blockReader: { _root: { config: { memoryMode: 'Lo' } } }, _romDataReader: { position: 0x4C809 } });
+  const ram = tp.applyTransform('$7F', new Word(0x8188));
+  assert.ok(ram instanceof Address);
+  assert.deepEqual([ram.bank, ram.offset, ram.isShort, ram.isWram], [0x7F, 0x8188, true, true]);
+  // a ROM bank stays a reference to a ROM location
+  assert.ok(tp.applyTransform('$02', new Word(0x8188)) instanceof LocationWrapper);
+});
