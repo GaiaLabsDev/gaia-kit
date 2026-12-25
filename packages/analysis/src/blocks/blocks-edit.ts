@@ -88,7 +88,7 @@
  *       Edits files.json. An existing file takes the keys given (`start`, `end`, `type`, `compressed`: true or false;
  *       `chain`: the name of a chain of records a loader walks, `upper`: HiROM half of a bank, each `null` to remove it;
  *       `group` and `scene` move it); a new name needs `group`, `start`, `end` and `type` (`scene` defaults to "");
- *       The files of a chain must lie back to back in files.json order (in HiROM a chain may go on in the same half of the
+ *       The files of a chain must lie back to back in the order of their start (in HiROM a chain may go on in the same half of the
  *       next bank), share one `upper`, and an `upper` file must start in that half (see chainErrors).
  *       `remove` drops the entry, and its bytes must then belong to something else in the same spec or stay unmapped.
  *       The type must be one of <db>/fileTypes.json, or one an earlier json operation of the spec adds. No two files may overlap, and no file may overlap a part.
@@ -152,7 +152,7 @@ const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PATH_PART = /^[A-Za-z0-9_]+$/;
 const TEXT_EXT = /\.(asm|md|json|txt|mdc)$/i;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'extracted', 'extracted-jp', 'plans', 'temp', 'artifacts', 'rebuilt', 'archived']);
-const PROP_ORDER = ['scene', 'movable', 'order', 'base', 'direct', 'index', 'indexY', 'postProcess'];
+const PROP_ORDER = ['scene', 'movable', 'order', 'base', 'origin', 'direct', 'index', 'indexY', 'postProcess'];
 /** gaia-core's direct page settings: D for the direct page operands, and the slot base in X (`index`) or Y (`indexY`). */
 const DIRECT_KEYS = ['direct', 'index', 'indexY'];
 
@@ -165,7 +165,7 @@ const ALLOWED: Record<string, string[]> = {
     'rename': ['op', 'block', 'to', 'row', 'note'],
     'to-file': ['op', 'part', 'with', 'type', 'group', 'scene', 'row', 'note'],
     'file-tail': ['op', 'file', 'at', 'name', 'type', 'block', 'group', 'scene', 'createGroup', 'row', 'note'],
-    'set': ['op', 'block', 'blocks', 'part', 'parts', 'scene', 'group', 'order', 'movable', 'base', 'direct', 'index', 'indexY', 'createGroup', 'row', 'note'],
+    'set': ['op', 'block', 'blocks', 'part', 'parts', 'scene', 'group', 'order', 'movable', 'base', 'origin', 'direct', 'index', 'indexY', 'createGroup', 'row', 'note'],
     'types': ['op', 'set', 'row', 'note'],
     'overrides': ['op', 'set', 'row', 'note'],
     'copdef': ['op', 'set', 'row', 'note'],
@@ -399,6 +399,13 @@ function applyProps(target: any, spec: Raw, where: string, errors: string[]): vo
         else if (Number.isInteger(v) && (v as number) >= 0) target.base = v;
         else errors.push(`${where}: 'base' must be a non-negative integer or null`);
     }
+    if ('origin' in spec) {
+        const v = spec.origin;
+        if (v === null) delete target.origin;
+        else if (typeof v === 'string' && IDENT.test(v)) target.origin = v;
+        else errors.push(`${where}: 'origin' must be the name of a file or block, or null`);
+    }
+    if (target.origin !== undefined && target.base !== undefined) errors.push(`${where}: a block has 'base' or 'origin', not both: set the other to null`);
     for (const k of DIRECT_KEYS) if (k in spec) {
         const v = spec[k];
         if (v === null) delete target[k];
@@ -419,7 +426,7 @@ function opSet(w: Work, spec: Raw, where: string, errors: string[], warnings: st
     if (given[0].startsWith('part')) { opSetParts(w, spec, where, errors); return; }
     const names = spec.blocks !== undefined ? strList(spec.blocks) : typeof spec.block === 'string' ? [spec.block] : null;
     if (names === null) { errors.push(`${where}: give 'block' (a name) or 'blocks' (a list of names)`); return; }
-    if (!['scene', 'group', 'order', 'movable', 'base', ...DIRECT_KEYS].some(k => k in spec)) { errors.push(`${where}: nothing to set (scene, group, order, movable, base, direct, index or indexY)`); return; }
+    if (!['scene', 'group', 'order', 'movable', 'base', 'origin', ...DIRECT_KEYS].some(k => k in spec)) { errors.push(`${where}: nothing to set (scene, group, order, movable, base, origin, direct, index or indexY)`); return; }
     if ('group' in spec && !ensureGroup(w, spec.group as string, spec.createGroup === true, where, errors)) return;
     for (const name of names) {
         const g = groupOf(w, name);
@@ -441,7 +448,7 @@ function opSet(w: Work, spec: Raw, where: string, errors: string[], warnings: st
         w.touched.add(g);
         w.changed = true;
         if (DIRECT_KEYS.some(k => JSON.stringify(block[k]) !== JSON.stringify(probe[k]))) markDirect(w, Object.keys(probe.parts));
-        const diff = ['scene', 'order', 'movable', 'base', ...DIRECT_KEYS].filter(k => JSON.stringify(block[k]) !== JSON.stringify(probe[k])).map(k => `${k} ${block[k] === undefined ? '-' : JSON.stringify(block[k])} -> ${probe[k] === undefined ? '-' : JSON.stringify(probe[k])}`);
+        const diff = ['scene', 'order', 'movable', 'base', 'origin', ...DIRECT_KEYS].filter(k => JSON.stringify(block[k]) !== JSON.stringify(probe[k])).map(k => `${k} ${block[k] === undefined ? '-' : JSON.stringify(block[k])} -> ${probe[k] === undefined ? '-' : JSON.stringify(probe[k])}`);
         if (newGroup !== g) diff.unshift(`group ${g} -> ${newGroup}`);
         w.log.push(`  set      ${name}: ${diff.join(', ')}`);
     }
@@ -456,7 +463,7 @@ function markDirect(w: Work, parts: string[]): void {
 function opSetParts(w: Work, spec: Raw, where: string, errors: string[]): void {
     const names = spec.parts !== undefined ? strList(spec.parts) : typeof spec.part === 'string' ? [spec.part] : null;
     if (names === null) { errors.push(`${where}: give 'part' (a name) or 'parts' (a list of names)`); return; }
-    const other = ['scene', 'group', 'order', 'movable', 'base', 'createGroup'].filter(k => k in spec);
+    const other = ['scene', 'group', 'order', 'movable', 'base', 'origin', 'createGroup'].filter(k => k in spec);
     if (other.length) { errors.push(`${where}: only direct, index and indexY can be set on parts (not ${other.join(', ')})`); return; }
     if (!DIRECT_KEYS.some(k => k in spec)) { errors.push(`${where}: nothing to set (direct, index or indexY)`); return; }
     const owner = partOwner(w);
@@ -946,7 +953,7 @@ export function fileRanges(e: { start: number; end: number; split?: boolean }): 
 }
 
 /**
- * Chains (files.json `chain`), as core's RomLayout places them: the files of one chain, in files.json order, lie back to
+ * Chains (files.json `chain`), as core's RomLayout places them: the files of one chain, in the order of their start, lie back to
  * back (in HiROM a chain may also go on from the end of a half of a bank to the same half of the next bank), all with the
  * same `upper`, and in HiROM a file with `upper` starts in that half.
  */
@@ -956,6 +963,7 @@ export function chainErrors(files: Work['files'], bankShift: number): string[] {
     for (const [n, [, , e]] of fileEntries(files)) if (typeof (e as any).chain === 'string') { const c = chains.get((e as any).chain) ?? []; c.push([n, e]); chains.set((e as any).chain, c); }
     const hi = bankShift === 16;
     for (const [chain, members] of chains) {
+        members.sort(([, a], [, b]) => a.start - b.start);
         const uppers = new Set(members.map(([, e]) => e.upper));
         if (uppers.size > 1) errors.push(`chain '${chain}': its files do not share one 'upper' (${[...uppers].map(String).join(', ')})`);
         for (let i = 0; i < members.length; i++) {

@@ -30,7 +30,7 @@ Then search this guide. These exist already and were nearly built again:
 | A text command with a list and its count | `Type[@N]` in `types` ([09](09-strings.md#commands)) |
 | A pointer into the middle of something | `rewrites.json` |
 | Another bank mirror | `.bXX`, `bankMirror` |
-| Data with an offset table | A struct with [module member types](08-references-and-banks.md#module-member-types), or a block `base` |
+| Data with an offset table | A block `origin` ([08](08-references-and-banks.md#tables-of-offsets)), or a struct with [module member types](08-references-and-banks.md#module-member-types) |
 | A pointer in one operand | `labels.json` |
 
 Then ask whether `@gaialabs/analysis` or a script in `local/<game>/` can do it. Only what extraction or rebuild itself must do belongs in core.

@@ -4,6 +4,9 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · rs1-R3 · blocks.json origin, chains
+A block of 2-byte offsets can name the file or block they count from: `"origin": "map_stream_16_8000"`, set with `{ "op": "set", "blocks": [...], "base": null, "origin": "<name>" }`. Unlike `base`, it stays right when the build moves the block or its targets. An offset that does not fit in 2 bytes now fails the build instead of being written wrong. The files of a chain are placed in the order of their original place, so files.json may group them by scene.
+Run: the `set` above with `--dry-run`. Expect: "text: N labels compared, N identical" and the byte-exact test passing. In a free layout, a target too far from its origin fails with "Offset out of range"; a chain keeps such files together.
 ## 2026-12-25 · rs1-R1 · overrides.json
 A `D` key in `overrides.json` sets the direct page register at that offset, over any D that reaches it, like `M`, `X` and `B`: `{ "132319": { "D": 7936 } }`. Use it at a loop head after a `BRA` or `JMP` that only a branch back reaches, where D was set before the jump (guide 06, direct page names).
 Run: `blocks` with `{ "op": "overrides", "set": { "<offset>": { "D": <value> } } }`, then `npm run extract <game> <region>`. Expect: the operands after the offset are named after D + nn, or keep their numbers where no name is there.

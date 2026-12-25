@@ -167,3 +167,13 @@ test('the 16 bytes before the header are free unless the extended header is writ
   assert.equal(place(180), 0xF000);
   assert.notEqual(place(51), 0xF000);
 });
+
+test('a chain is laid out in the order of its files in the ROM, whatever order files.json lists them in (rs1-R3)', () => {
+  const rom = new Uint8Array(0x20000).fill(0xEE);
+  const entries = [{ name: 'late', start: 0x8100, end: 0x8200, chain: 'c' }, { name: 'early', start: 0x8000, end: 0x8100, chain: 'c' }];
+  const files = entries.map((e) => load(e, rom));
+  const layout = new RomLayout(files, { ...root, config: { ...config, memoryMode: 'Lo', pinnedLayout: false }, files: entries.map((e) => new DbFile({ type: 'Bin', ...e })) });
+  layout.organize();
+  assert.deepEqual(layout.chains.get('c').map((f) => f.name), ['early', 'late']);
+  assert.ok(files[0].location > files[1].location);
+});

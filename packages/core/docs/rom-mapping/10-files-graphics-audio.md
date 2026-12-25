@@ -25,7 +25,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `upper` | HiROM: `true` places the file only in upper halves of banks (`$8000`-`$FFFF`), `false` only in lower halves. Unset: either |
 | `crossPage` | May cross a 32 KB page **at its original place**. Only with `pinnedLayout`, and only while its size is unchanged. Without `pinnedLayout` it is packed like any other file (see below) |
 | `split` | HiROM: the data uses one half of a bank and goes on in the same half of the next (`$C4:FFFF` → `$C5:8000`). The extracted file is joined |
-| `chain` | Files with the same chain name are placed back to back in files.json order, as a loader that walks records one after another reads them, see below |
+| `chain` | Files with the same chain name are placed back to back in the order of their original place, as a loader that walks records one after another reads them, see below |
 
 ## fileTypes.json
 
@@ -89,7 +89,9 @@ Some loaders find a record by walking the ones before it: the Quintet sound effe
 "sfx01": { "start": 589871, "end": 589909, "type": "Sound", "chain": "sfx", "upper": false }
 ```
 
-The rebuild places the files back to back in files.json order. A file of a project that files.json does not list joins the chain whose entries share its folder (`<group>/<scene>`, such as `sfx/`), after the listed ones and by name, so `sfx/sfx34.sfx` becomes the next record the loader reaches. In HiROM the chain keeps to the half of a bank set by `upper` (unset: the half it was in) and goes on in the same half of the next bank; a record across that end is written `split`. In LoROM it runs straight on. The loader takes the chain's start from the label of its first file: make its immediates labels in labels.json (`LDX #$&sfx00` / `LDA #$^sfx00`). Set `chain` and `upper` with the `file` operation of `blocks` (`{ "op": "file", "name": "sfx00", "chain": "sfx", "upper": false }`, one per record); it refuses a chain whose files do not lie back to back.
+The rebuild places the files back to back in the order of their original place, so files.json may group them by scene or anything else. A file of a project that files.json does not list joins the chain whose entries share its folder (`<group>/<scene>`, such as `sfx/`), after the listed ones and by name, so `sfx/sfx34.sfx` becomes the next record the loader reaches. In HiROM the chain keeps to the half of a bank set by `upper` (unset: the half it was in) and goes on in the same half of the next bank; a record across that end is written `split`. In LoROM it runs straight on. The loader takes the chain's start from the label of its first file: make its immediates labels in labels.json (`LDX #$&sfx00` / `LDA #$^sfx00`). Set `chain` and `upper` with the `file` operation of `blocks` (`{ "op": "file", "name": "sfx00", "chain": "sfx", "upper": false }`, one per record); it refuses a chain whose files, in the order of their start, do not lie back to back.
+
+A chain also keeps data together that is reached from one origin, even when no loader walks it: RS1's 356 map streams fill $16:8000-$17:FFFF and are found by 16-bit offsets from $16:8000. As a chain they stay in two banks in a free layout, and the blocks of offsets name their [origin](08-references-and-banks.md#tables-of-offsets).
 
 ## Tables of offsets and sizes
 

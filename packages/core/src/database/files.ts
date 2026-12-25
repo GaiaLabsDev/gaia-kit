@@ -21,7 +21,7 @@ export class DbFile {
   /** Opt-in: the file keeps to one half of a HiROM bank and goes on in the same half of the next bank. */
   public split?: boolean;
   /**
-   * Files with the same chain name are placed back to back, in files.json order, as a loader that walks size-prefixed
+   * Files with the same chain name are placed back to back, in the order of their original place, as a loader that walks size-prefixed
    * records reads them. In HiROM the chain keeps to the half of a bank it starts in and goes on in the same half of the
    * next bank; in LoROM it runs straight on. The loader takes the chain's start from the label of its first file.
    */
