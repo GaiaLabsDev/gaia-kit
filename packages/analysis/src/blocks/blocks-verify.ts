@@ -213,6 +213,19 @@ function closureGaps(tree: AsmTree): Set<string> {
  * `binarySplits` (new label -> the Binary part it was cut from): labels a `split-part` of raw data creates on purpose.
  * They may appear and their source part's hex text may shorten, but only if the byte-exact test passes.
  */
+/** The top-level labels after the start label of a retyped part, up to the next part start, in each file of the tree. */
+export function unitsInsideRetyped(tree: AsmTree, partStart: ReadonlyMap<string, number>, retyped: ReadonlySet<string>): string[] {
+    const out: string[] = [];
+    if (retyped.size) for (const f of tree.files.values()) {
+        let inside = false;
+        for (const u of f.units) {
+            if (partStart.has(u.label)) inside = retyped.has(u.label);
+            else if (inside) out.push(u.label);
+        }
+    }
+    return out;
+}
+
 export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false, bootstrapOk = false): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-blocks-'));
@@ -422,6 +435,12 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             for (const m of [tb, ta]) for (const [label, text] of m) m.set(label, rawLongRefs(text));
         }
         const changedUnits = new Set<string>([...splitSources].map(l => unitOf.get(l) ?? l));
+        // the units after a retyped part's start label up to the next part start are read with the new type too, also
+        // those with names of their own (`chest_list_scene_0E` inside `scene_chest_table`): their text changes on purpose,
+        // and the byte-exact test checks their bytes
+        let insideRetyped = 0;
+        for (const l of unitsInsideRetyped(a.tree, partStart, retyped)) if (!changedUnits.has(l)) { changedUnits.add(l); insideRetyped++; }
+        if (insideRetyped) report.info.push(`text: ${insideRetyped} label(s) inside the retyped parts read with the new type, checked by the byte-exact test`);
         if (labelsMayAppear && retyped.size) for (const l of gained) changedUnits.add(unitOf.get(l) ?? l);
         // the same by location: a generated label (`name_0E97D8`) inside such a part, found by its file-offset suffix
         const partRanges: [number, number, string][] = [];

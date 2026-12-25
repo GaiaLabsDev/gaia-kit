@@ -4,6 +4,8 @@
 
 Core starts from the parts in `blocks.json` and the names, types and overrides, then follows branches, calls and typed pointers. It tracks M, X, the data bank and the stack on the way. It gives labels to whatever it reaches inside your blocks, so you declare ranges and types, not every routine.
 
+A place that a branch or jump inside the part reaches is read as a label of the routine around it. When a call, a pointer or a handler address read later shows that it is a routine of its own, core reads the part again and starts a routine there. A name does not change this: a named place is read like an unnamed one (before 2026-12-25 a named branch target could keep the part from being read again, so its later routines stayed labels of one routine).
+
 Every range you want extracted must be inside a block or file. What is in neither is not in the rebuild.
 
 ## blocks.json

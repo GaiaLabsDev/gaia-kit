@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
-import { addressing, placementOf } from '../src/blocks/blocks-verify.ts';
+import { addressing, placementOf, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { bankFromDirective } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
@@ -205,6 +205,17 @@ describe('asm index and audit', () => {
         const { value } = quiet(() => runAudit(project, { json: join(root, 'audit.json') }));
         assert.equal(value, true);
         assert.equal(JSON.parse(readText(root, 'audit.json')).files, 7);
+    }));
+});
+
+describe('blocks verify: a retyped part', () => {
+    test('covers the named labels after its start, up to the next part', withProject(({ root }) => {
+        writeText(root, 'tree/sys/chests.asm', '?BANK 01\n\n---------------------------------------------\n\nchest_table [\n  &chest_list_a   ;00\n]\n\nchest_list_a #041A0601FF\n\nchest_list_b #FF\n\n---------------------------------------------\n\nnext_part #00\n\nafter_next #00\n');
+        const tree = loadAsmTree(join(root, 'tree'));
+        const starts = new Map([['chest_table', 100], ['next_part', 110]]);
+        assert.deepEqual(unitsInsideRetyped(tree, starts, new Set(['chest_table'])), ['chest_list_a', 'chest_list_b']);
+        assert.deepEqual(unitsInsideRetyped(tree, starts, new Set(['next_part'])), ['after_next']);
+        assert.deepEqual(unitsInsideRetyped(tree, starts, new Set()), []);
     }));
 });
 
