@@ -222,16 +222,31 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
     const asmFiles: string[] = [];
     walk(extractedDir, p => p.endsWith('.asm'), asmFiles, () => false);
     if (asmFiles.length === 0) fail(`${project.extracted}/ is empty: run '${project.commands.extract}' first (old labels are validated against it)`);
-    const extractedLabels = new Set<string>();
+    const extractedLabels = new Set<string>(), definedLabels = new Set<string>();
     for (const f of asmFiles) {
         for (const line of readFileSync(f, 'utf-8').split(/\r?\n/)) {
             const inc = line.match(/^\?INCLUDE\s+'([^']+)'/);
             if (inc) { extractedLabels.add(inc[1]); continue; }
             if (/^[?!;]/.test(line)) continue;
             const m = line.match(TOP_LABEL) || line.match(SUB_LABEL);
-            if (m) extractedLabels.add(m[1]);
+            if (m) { extractedLabels.add(m[1]); definedLabels.add(m[1]); }
         }
     }
+    // a block of one part may take its part's name (gaia-core reads `"X": { "parts": { "X": ... } }` as it reads a one-part
+    // block written without `parts`): block name -> the name of its only part
+    const soleParts = new Map<string, string>();
+    const blocksPath = join(project.dbDir, 'blocks.json');
+    if (existsSync(blocksPath)) {
+        try {
+            const raw = JSON.parse(readFileSync(blocksPath, 'utf-8')) as Record<string, Record<string, any>>;
+            for (const members of Object.values(raw ?? {})) for (const [block, b] of Object.entries(members ?? {})) {
+                const parts = b && typeof b === 'object' && b.parts && typeof b.parts === 'object' && !Array.isArray(b.parts) ? Object.keys(b.parts) : [];
+                if (parts.length === 1) soleParts.set(block, parts[0]);
+            }
+        } catch { /* blocks.json that does not parse is reported by the commands that read it */ }
+    }
+    /** `name` is the block that `old` (its only part) belongs to, and no label: the part may take the block's name. */
+    const takesBlockName = (name: string, old: string | null) => old !== null && soleParts.get(name) === old && !definedLabels.has(name);
 
     // ---------------------------------------------------------------- classify entries
     const ops: Op[] = [];
@@ -306,7 +321,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         if (o.kind === 'unchanged') continue;
         const holder = nameOwner.get(o.name);
         if (holder !== undefined && !freed.has(o.name)) fail(`'${o.name}' is already the name at address ${holder}`);
-        else if (extractedLabels.has(o.name) && !freed.has(o.name)) fail(`'${o.name}' is already a label in ${project.extracted}/`);
+        else if (extractedLabels.has(o.name) && !freed.has(o.name) && !takesBlockName(o.name, o.old)) fail(`'${o.name}' is already a label in ${project.extracted}/`);
     }
 
     const ramFreed = new Set(ramOps.filter(o => o.kind === 'rename').map(o => o.old!));

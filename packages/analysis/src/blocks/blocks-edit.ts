@@ -532,7 +532,11 @@ function opRename(w: Work, spec: Raw, where: string, errors: string[], fileNames
     }
     if (from === to) { errors.push(`${where}: block and 'to' are both '${from}'`); return; }
     if (groupOf(w, to) !== null) { errors.push(`${where}: a block named '${to}' already exists`); return; }
-    if (partOwner(w).has(to)) { errors.push(`${where}: '${to}' is already the name of a part`); return; }
+    // a block may take the name of its only part (as gaia-core reads a one-part block written without `parts`)
+    const partHolder = partOwner(w).get(to);
+    if (partHolder !== undefined && !(partHolder === from && Object.keys(w.blocks[g][from].parts).length === 1)) {
+        errors.push(`${where}: '${to}' is already the name of a part${partHolder === from ? ` of '${from}', which has other parts too` : ''}`); return;
+    }
     if (fileNames.has(to)) { errors.push(`${where}: '${to}' is the name of a file in files.json`); return; }
     const members = w.blocks[g];
     const rebuilt: Record<string, any> = {};
@@ -636,7 +640,8 @@ function opMovePart(w: Work, spec: Raw, where: string, errors: string[], warning
         const cr = c as Raw;
         for (const k of Object.keys(cr)) if (!['group', 'scene', 'order', 'movable', 'createGroup'].includes(k)) { errors.push(`${where}: unknown key '${k}' in 'create'`); return; }
         if (typeof cr.group !== 'string') { errors.push(`${where}: 'create' needs a 'group'`); return; }
-        if (owners.has(to) || fileNames.has(to)) { errors.push(`${where}: '${to}' is already the name of a part or a file`); return; }
+        // the new block may take the name of the one part it gets
+        if ((owners.has(to) && !(parts.length === 1 && parts[0] === to)) || fileNames.has(to)) { errors.push(`${where}: '${to}' is already the name of a part or a file`); return; }
         if (!ensureGroup(w, cr.group, cr.createGroup === true, where, errors)) return;
         const fresh: any = {};
         applyProps(fresh, cr, where, errors);

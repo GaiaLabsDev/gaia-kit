@@ -110,6 +110,26 @@ describe('names', () => {
         assert.ok(all.filesChanged.includes('other/b.md'));
     }, { relatedDirs: ['other'] }));
 
+    test('the part of a one-part block may take the block\'s name, no other block name or label', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        writeText(root, 'extracted/engine/includer.asm', "?INCLUDE 'alpha_block'\n?INCLUDE 'beta_block'\n");
+        const blocks = (alpha: Record<string, unknown>) => writeJson(root, 'db-us/blocks.json', { engine: {
+            alpha_block: { scene: 'engine', parts: alpha },
+            beta_block: { start: 70000, end: 70002, type: 'Code', scene: 'engine', movable: true },
+        } });
+        blocks({ AlphaMain: { start: 33000, end: 33010, type: 'Code' } });
+        const toBlock = writeJson(root, 'spec.json', [{ address: 33000, old: 'AlphaMain', new: 'alpha_block' }]);
+        const toOther = writeJson(root, 'spec2.json', [{ address: 33000, old: 'AlphaMain', new: 'beta_block' }]);
+        assert.match(quiet(() => applyNames(project, toOther, { dryRun: true })).value.errors.join('\n'), /'beta_block' is already a label/);
+        const { value } = quiet(() => applyNames(project, toBlock));
+        assert.deepEqual(value.errors, []);
+        assert.deepEqual(Object.keys(JSON.parse(readText(root, 'db-us/blocks.json')).engine.alpha_block.parts), ['alpha_block']);
+        // a block of two parts keeps its name for itself
+        blocks({ AlphaMain: { start: 33000, end: 33005, type: 'Code' }, AlphaLoop: { start: 33005, end: 33010, type: 'Code' } });
+        writeJson(root, 'db-us/names/bank00.json', {});
+        assert.match(quiet(() => applyNames(project, toBlock, { dryRun: true })).value.errors.join('\n'), /'alpha_block' is already a label/);
+    }));
+
     test('an old label that is not in the extraction is refused', withProject(({ root, project }) => {
         const spec = writeJson(root, 'spec.json', [{ address: 33000, old: 'Nope', new: 'AlphaEntry' }]);
         assert.match(quiet(() => applyNames(project, spec)).value.errors.join('\n'), /old label 'Nope' is not defined in extracted\//);

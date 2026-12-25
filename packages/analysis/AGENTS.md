@@ -93,7 +93,7 @@ names --check
 
 - `address`: decimal file offset, the `; {n}` tag of the first instruction.
 - `old`: the label that the extracted text prints there now; `null` for a new name.
-- `new`: an identifier that nothing else uses.
+- `new`: an identifier that nothing else uses. One exception: the start label of the only part of a block may take the block's name (the part key follows, and the block keeps its name), as a one-part block in the short form has it.
 - `row` and `note` are free text and ignored.
 
 RAM names (`<db>/mnemonics.json`) take `ram` instead of `address`: `{ "ram": "$1207", "old": null, "new": "random_min" }`. `ram` is the address as the code reads it (`$1207`, `$7F9E00`, or decimal); `old` is the name the file has there now, or `null`. In parts with direct page names the extraction prints the name as `D_name` or `F_name`/`FL_name`; a rename rewrites those forms too. A RAM name can be a hex offset of another RAM name, as core reads it (`"new": "storyFlags+2"` needs `storyFlags` two bytes lower); renaming the base carries its offset names along. `names --check` also checks mnemonics.json, including the bases of offset names.
@@ -147,7 +147,7 @@ The spec is an array of operations, applied in order. The tool extracts and rebu
 | Operation | Effect |
 |---|---|
 | `{ "op": "merge", "blocks": ["a", "b"], "into": "a" }` | One block from several. `scene`, `order`, `movable` and `group` must agree or be given. `"notes": "join"` joins block notes. |
-| `{ "op": "move-part", "parts": ["code_012345"], "to": "b" }` | Moves parts. For a new block add `"create": { "group": "library" }`. |
+| `{ "op": "move-part", "parts": ["code_012345"], "to": "b" }` | Moves parts. For a new block add `"create": { "group": "library" }`; a new block of one part may be named like that part. |
 | `{ "op": "split-part", "part": "p", "at": 2612, "name": "q" }` | Cuts a part at a file offset. For code, `name` is the label printed at `at`, and the instruction before must end the routine. |
 | `{ "op": "join-parts", "part": "p", "with": "q", "type": "Code" }` | Undoes a wrong cut: `q` must start where `p` ends. |
 | `{ "op": "type", "part": "p", "type": "Word" }` | Changes the type of a part. Add `"labels": "new"` when the type has pointers that create labels. |
@@ -156,7 +156,7 @@ The spec is an array of operations, applied in order. The tool extracts and rebu
 | `{ "op": "file", "name": "f", "end": 973309 }` | Edits a file of `files.json` in place (`start`, `end`, `type`, `compressed`, `group`, `scene`, and `chain` / `upper`, `null` removes them: `{ "op": "file", "name": "sfx00", "chain": "sfx", "upper": false }` ties records a loader walks one after another, see core guide 10, "Chains"; the files of a chain must lie back to back in files.json order, in HiROM also on into the same half of the next bank, with one `upper`, each starting in that half). A new name with `group`, `scene`, `start`, `end` and `type` adds one; `{ "op": "file", "name": "f", "remove": true }` removes one. The type must be in `fileTypes.json`. A file may not overlap another file or a part; a split file (`"split": true`) covers only the 32 KiB halves whose bit 15 is that of its start. |
 | `{ "op": "add-block", "block": "b", "group": "system", "parts": { "p": { "start": 973312, "end": 974144, "type": "&sprite_set" } } }` | Adds a block over bytes no block or file covers; also `scene`, `movable`, `order`. Parts take `start`, `end`, `type`, `order` and the direct page keys. |
 | `{ "op": "part", "part": "p", "end": 326007 }` | Edits a part in place: `start`, `end`, `type`; `to` (and `create`, as in `move-part`) moves it to another block; `{ "op": "part", "part": "p", "remove": true }` drops it (a block left without parts goes too). No new overlap with another part or a file; generated labels may come and go, and the byte-exact test must pass after it. |
-| `{ "op": "rename", "block": "lib_0100", "to": "text_renderer" }` | Renames a block and its mentions. |
+| `{ "op": "rename", "block": "lib_0100", "to": "text_renderer" }` | Renames a block and its mentions. A block of one part may take the name of that part; the name of any other part is refused. A block named like a part may get more parts later (gaia-core reads it either way). |
 | `{ "op": "set", "blocks": ["a", "b"], "scene": "engine", "order": 3, "movable": true }` | Sets properties, also `group` and `base`. `null` removes one. |
 | `{ "op": "set", "blocks": ["field_main"], "direct": 6144 }` or `{ "op": "set", "parts": ["p"], "index": 0, "indexY": 768 }` | gaia-core direct page names: `direct` is D at the start of each routine, `index`/`indexY` the base of the slot in X/Y. On a block or on parts (a part's value wins; parts take only these three). The text changes on purpose, so the rebuild must stay byte-identical. |
 

@@ -293,6 +293,66 @@ describe('blocks: part', () => {
     });
 });
 
+describe('blocks: a block named like its only part', () => {
+    const plan = async (ops: unknown[]) => {
+        const p = makeProject();
+        const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [];
+        const log = console.log; console.log = () => {};
+        try { return { plan: await planBlocks(project, ops, errors, warnings), errors, warnings, cleanup: p.cleanup }; }
+        finally { console.log = log; }
+    };
+    const create = { group: 'engine', scene: 'engine' };
+
+    test('split-part and move-part create it', async () => {
+        for (const ops of [
+            [{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail', to: 'diary_tail', create }],
+            [{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }, { op: 'move-part', part: 'diary_tail', to: 'diary_tail', create }],
+        ]) {
+            const r = await plan(ops);
+            try {
+                assert.deepEqual(r.errors, [], JSON.stringify(ops));
+                assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.diary_tail.parts), ['diary_tail']);
+            } finally { r.cleanup(); }
+        }
+    });
+
+    test('rename gives a block the name of its only part', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail', to: 'tail_block', create },
+            { op: 'rename', block: 'tail_block', to: 'diary_tail' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.equal(r.plan!.w.blocks.engine.tail_block, undefined);
+            assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.diary_tail.parts), ['diary_tail']);
+        } finally { r.cleanup(); }
+    });
+
+    test('other clashes are still refused', async () => {
+        for (const [ops, message] of [
+            // the part is in another block
+            [[{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }, { op: 'rename', block: 'beta_block', to: 'diary_tail' }], /'diary_tail' is already the name of a part$/],
+            // the block has other parts too
+            [[{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }, { op: 'rename', block: 'diary_like', to: 'diary_tail' }], /of 'diary_like', which has other parts too/],
+            // a new block of two parts
+            [[{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }, { op: 'split-part', part: 'diary_tail', at: 40070, name: 'diary_end' },
+                { op: 'move-part', parts: ['diary_tail', 'diary_end'], to: 'diary_tail', create }], /already the name of a part or a file/],
+        ] as [unknown[], RegExp][]) {
+            const r = await plan(ops);
+            try { assert.match(r.errors.join('\n'), message, JSON.stringify(ops)); } finally { r.cleanup(); }
+        }
+    });
+
+    test('such a block may get more parts, as gaia-core reads it either way', async () => {
+        const r = await plan([{ op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail', to: 'alpha_block' }]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.alpha_block.parts), ['alpha_block', 'diary_tail']);
+        } finally { r.cleanup(); }
+    });
+});
+
 describe('blocks: set in a bootstrap spec (R9)', () => {
     test('of movable, scene and order only', () => {
         assert.equal(notBootstrap({ op: 'set', blocks: ['a', 'b'], movable: false, note: 'n' }, 'op 1'), null);
