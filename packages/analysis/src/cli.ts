@@ -9,7 +9,7 @@ import type { Project } from './project.ts';
 import { merge } from './notes/merge.ts';
 import { mergeCheckCli, pruneNotes } from './notes/merge-check.ts';
 import { applyNames, checkNames } from './notes/names.ts';
-import { runAudit } from './audit/audit.ts';
+import { retiredAuditOptions, runAudit } from './audit/audit.ts';
 import { applyBlocks } from './blocks/blocks-edit.ts';
 import { runCensus } from './census/census.ts';
 import { applyJson } from './json/json-edit.ts';
@@ -17,6 +17,7 @@ import { runMetrics } from './metrics/metrics.ts';
 import { runReview } from './metrics/review.ts';
 import { runTrace } from './metrics/trace.ts';
 import { runPort } from './port/port.ts';
+import { runRender } from './render/render.ts';
 
 type Values = Record<string, string | boolean | undefined>;
 interface Command {
@@ -32,13 +33,14 @@ const str = (v: string | boolean | undefined) => (typeof v === 'string' ? v : un
 
 const COMMANDS: Record<string, Command> = {
     audit: {
-        usage: 'audit [--blocks] [--group=<name>] [--block=<name>] [--matrix] [--suspects] [--sanity] [--top=N] [--json=<path>]',
+        usage: 'audit [--blocks] [--block=<name>] [--suspects] [--sanity] [--unnamed [--kind=<kind>]] [--top=N] [--json=<path>]',
         summary: 'report coverage, fan-in and cross-file references (read-only)',
-        options: { blocks: flag, group: text, block: text, matrix: flag, suspects: flag, sanity: flag, top: text, json: text },
+        options: { blocks: flag, group: text, block: text, matrix: flag, suspects: flag, sanity: flag, unnamed: flag, kind: text, top: text, json: text },
         run(project, args, v) {
             const top = v.top === undefined ? undefined : Number(v.top);
             if (args.length > 0 || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
-            const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, suspects: v.suspects === true, sanity: v.sanity === true, top, json: str(v.json) });
+            for (const w of retiredAuditOptions(v)) console.error(w);
+            const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, suspects: v.suspects === true, sanity: v.sanity === true, unnamed: v.unnamed === true ? str(v.kind) ?? true : undefined, top, json: str(v.json) });
             return ok;
         },
     },
@@ -128,6 +130,18 @@ const COMMANDS: Record<string, Command> = {
             if (from === undefined) { console.error(`${project.region} extends no region: name the base with --from=<region>`); return false; }
             const base = await loadGameProject(project.game.folder, { region: from });
             return runPort({ from: base, to: project, out: str(v.out), names: str(v.names), diff: str(v.diff), top });
+        },
+    },
+    render: {
+        usage: 'render <file>... | render --range=<start>-<end> [--codec=<codec>] [--bpp=N] [--width=<tiles>] [--palette=<file> [--row=N]] [--scale=N] [--out=<folder or .png>]',
+        summary: 'draw files or ROM ranges as PNG, with their view or the one given (writes only PNG files)',
+        options: { range: text, codec: text, bpp: text, width: text, palette: text, row: text, scale: text, out: text },
+        run(project, args, v) {
+            const num = (s: string | boolean | undefined) => s === undefined ? undefined : Number(s);
+            const [bpp, width, row, scale] = [v.bpp, v.width, v.row, v.scale].map(num);
+            if ([bpp, width, row, scale].some(n => n !== undefined && (!Number.isInteger(n) || n < 0))) return null;
+            if (!args.length && v.range === undefined) return null;
+            return runRender(project, args, { range: str(v.range), codec: str(v.codec), bpp, width, palette: str(v.palette), row, scale, out: str(v.out) });
         },
     },
 };

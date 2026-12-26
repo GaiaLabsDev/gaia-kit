@@ -254,3 +254,26 @@ describe('loadDbStartLookup', () => {
         } finally { p.cleanup(); }
     });
 });
+
+describe('add to a note', () => {
+    test('add keeps the note and puts the text behind it, makes the note where there is none, and refuses what it already says', () => {
+        const p = makeProject();
+        try {
+            writeText(p.root, 'extracted/gfx/tiles_c000.bin', 'xx');
+            writeJson(p.root, 'db-us/files.json', { gfx: { title: { tiles_c000: { type: 'Bitmap', start: 0x10000, end: 0x10002 } } } });
+            const note = () => readNotes(p.root, 'blockNotes', 1).tiles_c000;
+            let r = run(p.root, { 'gfx/tiles_c000.bin': { blockNote: { add: 'Tiles of the title screen.' } } }).value;
+            assert.equal(r.ok, true, r.errors.join('\n'));
+            assert.equal(note(), 'Tiles of the title screen.');
+            r = run(p.root, { 'gfx/tiles_c000.bin': { blockNote: { add: 'Loaded by the title loader.' } } }).value;
+            assert.equal(note(), 'Tiles of the title screen. Loaded by the title loader.');
+            r = run(p.root, { 'gfx/tiles_c000.bin': { blockNote: { edit: [{ find: 'title loader', with: 'intro' }], add: ['', 'Two lines.'] } } }).value;
+            assert.equal(r.ok, true, r.errors.join('\n'));
+            assert.equal(note(), 'Tiles of the title screen. Loaded by the intro.\n\nTwo lines.');
+            r = run(p.root, { 'gfx/tiles_c000.bin': { blockNote: { add: 'Two lines.' } } }).value;
+            assert.match(r.errors.join('\n'), /already says "Two lines\."/);
+            r = run(p.root, { 'gfx/tiles_c000.bin': { blockNote: { add: 3 } } }).value;
+            assert.match(r.errors.join('\n'), /"add" must be text/);
+        } finally { p.cleanup(); }
+    });
+});

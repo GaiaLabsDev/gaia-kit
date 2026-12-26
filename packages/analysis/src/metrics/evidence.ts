@@ -7,6 +7,8 @@
  *              an operand or a pointer table for data, text and files; and the range fits its type
  *   check      the bytes prove it themselves: the header, and filler that is one value throughout
  *   review     somebody read it and said why it is right although nothing leads to it (`review`)
+ *   twin       the region it extends has the same bytes or the same code there, with the same type, and verified (`metrics`
+ *              marks these after the others, with `port`'s matching)
  *
  * Disputed is the opposite: the bytes speak against the type. It counts as not verified, and nothing is followed from it.
  */
@@ -14,7 +16,7 @@ import { refsOfLine } from '../lib/asm-index.ts';
 import type { AsmTree, AsmUnit, LabelInfo, RefForm } from '../lib/asm-index.ts';
 import type { MapEntry, RomMap } from './map.ts';
 
-export const NOTHING = 0, TRACE = 1, REFERENCE = 2, CHECK = 3, REVIEW = 4, DISPUTED = 5;
+export const NOTHING = 0, TRACE = 1, REFERENCE = 2, CHECK = 3, REVIEW = 4, DISPUTED = 5, TWIN = 6;
 
 /** A place with a reason, for a reader. `at` is the file offset */
 export interface Finding { name: string; at: number; bytes: number; why: string }
@@ -62,7 +64,7 @@ export interface Evidence {
 
 interface Target { label: string; form: RefForm }
 interface Instruction { at: number; op: number; text: string; refs: Target[]; end: number; unit: number }
-interface Unit { label: string; file: string; start: number; end: number; code: boolean; refs: Target[]; first: number[]; strange: string | null; asset: string | null }
+interface Unit { label: string; file: string; start: number; end: number; code: boolean; refs: Target[]; first: number[]; strange: string | null; asset: string | null; text?: boolean }
 
 const TAGGED = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/, SUB = /^\s{2}(\w+):\s*(?:;.*)?$/;
 /** BRA, BRL, JMP, JML, RTI, RTS, RTL, STP */
@@ -71,6 +73,9 @@ const FLOW = new Set([0x80, 0x82, 0x4C, 0x5C, 0x6C, 0x7C, 0xDC, 0x20, 0x22, 0xFC
 const COP = 0x02, BRK = 0x00, PEA = 0xF4, PEI = 0xD4, PER = 0x62;
 /** COP, BRK, ABORT, NMI, IRQ in native mode, and COP, ABORT, NMI, RESET, IRQ in emulation mode. The others are not wired */
 const VECTORS = [0xE4, 0xE6, 0xE8, 0xEA, 0xEE, 0xF4, 0xF8, 0xFA, 0xFC, 0xFE];
+
+/** Why `strangeText` objects to a string that ends in `[>]`: it fits when the next string follows at once (core guide 09) */
+export const OPEN_END = 'the text has no end of its own';
 
 /** The part of a unit's text that is not known text: a byte without a character (`[8F]`), or no end (`[>]`) */
 export function strangeText(body: readonly string[], strings: EvidenceInput['strings']): string | null {
@@ -82,7 +87,7 @@ export function strangeText(body: readonly string[], strings: EvidenceInput['str
             open = strings.find(s => s.delimiter === c) ?? null;
         } else if (c === open.delimiter) open = null;
         else if (c === '[') {
-            if (line.startsWith('[>]', i)) return 'the text has no end of its own';
+            if (line.startsWith('[>]', i)) return OPEN_END;
             const m = /^\[([0-9A-F]{2})\]/.exec(line.slice(i, i + 4));
             if (m && !open.hexCommands.has(m[1])) return `the text has a byte without a character, ${m[0]}`;
         }
@@ -117,7 +122,8 @@ export function collectEvidence(input: EvidenceInput): Evidence {
                 return;
             }
         }
-        const u: Unit = { label: unit.label, file, start, end: start, code: unit.kind === 'code', refs: [], first: [], strange: strangeText([unit.body[0].slice(unit.label.length), ...unit.body.slice(1)], input.strings), asset };
+        const u: Unit = { label: unit.label, file, start, end: start, code: unit.kind === 'code', refs: [], first: [], strange: strangeText([unit.body[0].slice(unit.label.length), ...unit.body.slice(1)], input.strings), asset,
+            text: input.strings.some(t => unit.body[0].slice(unit.label.length).trimStart().startsWith(t.delimiter)) };
         const index = units.length, text = unit.body[0].slice(unit.label.length).trimStart().startsWith('`');
         const waiting: string[] = [];
         let after = false;   // the line before was an instruction
@@ -210,7 +216,9 @@ export function collectEvidence(input: EvidenceInput): Evidence {
         if (u.start < 0 || badUnits.has(index)) return;
         const entry = map.entries[(map.owner[u.start] || 1) - 1], own = map.owner[u.start] > 0 && entry.start === u.start && entry.source !== 'file';
         const each = own ? input.typeSize(entry.type) : null;
-        const why = u.strange ?? (each !== null && (u.end - u.start) % each !== 0 ? `${u.end - u.start} bytes are no whole number of ${entry.type} (${each})` : null);
+        // a string that runs on into the next string on purpose ends in [>]; into anything else it has lost its end
+        const strange = u.strange === OPEN_END && units.some(v => v.text && v.start === u.end && v !== u) ? null : u.strange;
+        const why = strange ?? (each !== null && (u.end - u.start) % each !== 0 ? `${u.end - u.start} bytes are no whole number of ${entry.type} (${each})` : null);
         if (why) { if (map.typed[u.start]) unfit.push({ name: u.label, at: u.start, bytes: u.end - u.start, why }); return; }
         // a Binary range that a typed pointer leads to is printed as what the pointer says, so its own pointers count,
         // although the range is not mapped. Bytes printed as hex name nothing

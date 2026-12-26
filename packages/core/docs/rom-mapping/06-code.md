@@ -202,7 +202,7 @@ If the COP vector points at a bare `RTI`, as in Brain Lord, the game has no COP 
 
 Do this late, when references are known.
 
-1. `npm run audit` shows fan-in per block, reference pairs between files (`--matrix`) and hazards.
+1. `npm run audit` shows fan-in per block, the references of one block (`--block=<name>`) and hazards.
 2. Decide the modules. Keep together what refers to each other with 2-byte references (`$&`): they must stay in one bank. Put shared routines into a shared group and scene code into its scene.
 3. Write one `blocks` spec: `merge`, `move-part`, `split-part`, `rename`, `set`. Dry run, apply, gate.
 

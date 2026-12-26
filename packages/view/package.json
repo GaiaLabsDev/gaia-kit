@@ -1,6 +1,6 @@
 {
   "name": "@gaialabs/view",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Shows what is in a ROM: pictures, scenes, text and sound from the view formats of @gaialabs/core",
   "funding": [
     "https://github.com/sponsors/GaiaLabsDev",

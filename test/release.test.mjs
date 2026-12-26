@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { changelogWith, folderId, nextVersion, refusal, releaseStates, tag } from '../scripts/release.mjs';
+import { changelogWith, folderId, nextVersion, raiseDependents, refusal, releaseStates, tag } from '../scripts/release.mjs';
 
 test('a report counts only for the folder and version it was made with, and core needs its games', t => {
     const root = mkdtempSync(join(tmpdir(), 'gaia-kit-test-'));
@@ -80,4 +80,22 @@ test('every version on npm gets a tag and a release, also one that was replaced 
     assert.equal(await tag(root, { versionsOf: () => npm, github: refusing, log: text => said.push(text) }), false);
     assert.deepEqual(done, ['core-v1.1.0', 'core-v1.2.0', 'core-v1.3.0']);
     assert.ok(said[0].includes(`HTTP 403\n  To add the tag by hand: git push origin ${commits[0]}:refs/tags/core-v1.0.0`));
+
+test('a release raises the range of the kit packages that depend on it and changed since their own release', t => {
+    const root = mkdtempSync(join(tmpdir(), 'gaia-kit-test-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const write = (path, data) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), typeof data === 'string' ? data : JSON.stringify(data, null, 2)); };
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    write('packages/core/package.json', { name: '@x/core', version: '1.0.5' });
+    write('packages/view/package.json', { name: '@x/view', version: '0.1.0', peerDependencies: { '@x/core': '^1.0.1' } });
+    write('packages/analysis/package.json', { name: '@x/analysis', version: '0.2.0', peerDependencies: { '@x/core': '^1.0.1' }, dependencies: { '@x/view': '^0.1.0' } });
+    const report = id => write(`releases/${id}.json`, { format: 1, package: id, version: '0', folder: folderId(root, id) });
+    report('view'); report('analysis');
+    assert.deepEqual(raiseDependents(root, 'core', '1.0.6'), [], 'nothing changed since their releases');
+    write('packages/analysis/src.ts', 'new');
+    assert.deepEqual(raiseDependents(root, 'core', '1.0.6'), [{ id: 'analysis', field: 'peerDependencies', from: '^1.0.1', to: '^1.0.6' }]);
+    const pkg = id => JSON.parse(readFileSync(join(root, `packages/${id}/package.json`), 'utf-8'));
+    assert.deepEqual([pkg('analysis').peerDependencies['@x/core'], pkg('analysis').dependencies['@x/view'], pkg('view').peerDependencies['@x/core']], ['^1.0.6', '^0.1.0', '^1.0.1']);
+    assert.deepEqual(raiseDependents(root, 'view', '0.1.1').map(r => r.to), ['^0.1.1']);
+    assert.deepEqual(raiseDependents(root, 'view', '0.1.1'), [], 'already raised');
 });
