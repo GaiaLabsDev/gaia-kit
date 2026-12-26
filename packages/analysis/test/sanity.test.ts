@@ -30,6 +30,12 @@ test('code that types.json hides, and a call into hex', () => {
     assert.equal(r.binaryBytes, 2);
 });
 
+test('a typed data part with a Binary entry of types.json at its start prints as hex', () => {
+    const r = sanity('Main {\n    RTS ; {0}\n}\n\ntext_000010 #48656C6C6F\n', [part('Main', 0, 16, 'Code'), part('text_000010', 16, 21, 'Text'), part('raw_000020', 32, 34, 'Binary')], { types: { 16: 'Binary', 32: 'Binary' } });
+    assert.deepEqual(hits(r, 'hidden-type'), [16]);
+    assert.deepEqual(hits(r, 'hidden-code'), []);
+});
+
 test('a lone $00 byte that code branches to is a BRK trap, not called hex (evermore-R6)', () => {
     const r = sanity('Main {\n    BEQ $&binary_000004  ; {0}\n    BCS $&binary_000006  ; {2}\n}\n\nbinary_000004 #00\n\nbinary_000006 #0000\n',
         [part('Main', 0, 4, 'Code'), part('binary_000004', 4, 5, 'Binary'), part('binary_000006', 6, 8, 'Binary')]);
