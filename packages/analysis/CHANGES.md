@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · rs1-R11 · blocks
+A part removed with `{ "op": "part", "remove": true }` whose first byte another part or a file starts at after the spec (a file moved back over it with `file` and a new `start`) no longer counts as a named label that disappears: its references print the new name at the same offset, and the text check reads them so. Its `names/` entry is dropped. The byte-exact test must pass.
+Run: the spec that removes `command_pool_index_end` and starts `command_pool_graphics_1c` at 929312, as a dry run (rs1 jp). Expect: "label command_pool_index_end goes to the part or file that starts at 929312 now", no "named label(s) disappear".
+
 ## 2026-12-26 · evermore-R5 · register names
 The eight SNES register names made only of hex digits are now `A1B0_` to `A1B7_` (the DMA source banks, `$4304`-`$4374`): a Binary line `#A1B1` builds as the bytes $A1 $B1 again, not as $4314. Extracts that refer to those registers print the new names; a patch that writes `STA $A1B0` without a local `!A1B0` tag must write `$A1B0_`. `names` refuses a RAM name made only of hex digit pairs (`BEEF`).
 Run: the `sound-1` blocks dry run again (evermore us). Expect: no difference at 01AF8E, the byte-exact test passing.

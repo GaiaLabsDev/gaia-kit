@@ -302,6 +302,12 @@ describe('blocks verify: a join and a file cut (brainlord-R4)', () => {
         assert.equal(back('LDA #$&speeds_y+4, X'), 'LDA #$&speeds+6, X');
         assert.equal(back('LDA #$&speeds_yz'), 'LDA #$&speeds_yz');
     });
+    test('a removed part whose bytes now start a file reads as that file (rs1-R11)', () => {
+        const files = { gfx: { '': { tiles: { start: 200, end: 300 } } } } as any;
+        const back = joinBack(new Set(['index_end']), new Map([['index_end', 200]]), {} as any, files);
+        assert.equal(back('LDA $@index_end, X'), 'LDA $@tiles, X');
+        assert.equal(back('LDA $@index_end+2, X'), 'LDA $@tiles+2, X');
+    });
     test('the starts include the files, so a cut from a file reads as that file plus the distance', () => {
         const before = { blocks: {}, transforms: {}, blockNotes: {}, files: { gfx: { '': { fields_gfx: { start: 0xB0000, end: 0xC0000 } } } } } as any;
         const after = { ...before, files: { gfx: { '': { fields_gfx: { start: 0xB0000, end: 0xB6000 }, fields_gfx_6000: { start: 0xB6000, end: 0xC0000 } } } } };
