@@ -48,13 +48,19 @@ Mapping agents run the build in the main checkout (`packages/*/dist`). Leave tha
    Copy `.env.local` there, and add `GAIA_LOCAL=<a scratch folder>` to it, so that your extracts do not overwrite those of the mapping agents.
    **Before a gaia-games worktree is removed, remove its links**: `npm uninstall --no-save --no-package-lock @gaialabs/core @gaialabs/analysis` in it, and look that `node_modules/@gaialabs` is empty. On Windows, `git worktree remove --force` follows the links and deletes the packages they lead to, in your gaia-kit worktree or in the main checkout (seen on 2026-12-25).
 5. **Commit** on your branch, one topic per commit. That is always allowed there. For a request, end the message with a `Request: <game>-R<n>` line; `npm test` checks that such a commit changes `CHANGES.md` when it changes `packages/*/src`.
-6. **Hand over:** tell User the branch, what changes for mapping agents (the `CHANGES.md` entry), and the test results. For a request, tag it `{built <branch> <commit>}` first. User merges to `dev`, builds the main checkout, and removes the worktree. Then `npm start` lists the request as merged: tag it `{released <commit in dev>}`. The asker ticks `[x]` after its retest, not you.
+6. **Hand over:** tell User the branch, what changes for mapping agents (the `CHANGES.md` entry), and the test results. For a request, tag it `{built <branch> <commit>}` first (`npm run request <game> -- kit R<n> built ...`, [Requests](#requests)). User merges to `dev`, builds the main checkout, and removes the worktree. Then `npm start` lists the request as merged: tag it `{released <commit in dev>}`. The asker ticks `[x]` after its retest, not you.
 
 ## Requests
 
 Mapping agents queue what they need in `local/<game>/plans/requests.md` of gaia-games (format: `AGENTS.md` there, "A request"). `npm start` lists the open ones by status. The full id of a request is `<game>-R<n>` (`iog-R1`); use it in branches, commit messages and `CHANGES.md`.
 
-In a game's `requests.md` you change two things only: the status tag after the id, and `Kit (<date>, <status>):` lines that you add under the entry. Never the asker's text, never `[x]`, nothing else in `local/<game>/`.
+In a game's `requests.md` you change two things only: the status tag after the id, and `Kit (<date>, <status>):` lines that you add under the entry. Never the asker's text, never `[x]`, nothing else in `local/<game>/`. Make both with one command in gaia-games, never with an editor or a script of your own: it locks the file, changes only that entry and commits it in `local/<game>/`, so neither your change nor the asker's is lost to an older copy.
+
+```powershell
+npm run request <game> -- kit R<n> <status> [<words>] "<the Kit line>"
+```
+
+For example `kit R4 accepted "analysis only (blocks-verify.ts)"`, `kit R4 built tools/iog-r4 a1b2c3d "Retest: ..."`, `kit R4 released 9f8e7d6 "merged into dev and built; retest the Case"`. Run it in the gaia-games checkout whose `local/` the mapping agents use. It refuses a status that needs other words (`built` takes a branch and a commit, `released` a commit) and a request the asker has ticked.
 
 ```markdown
 - [ ] R1 {built tools/iog-r1 a1b2c3d} `blocks`: a cut of a data part ... (the asker's title)
