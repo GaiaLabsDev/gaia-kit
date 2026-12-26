@@ -498,6 +498,8 @@ function opRename(w: Work, spec: Raw, where: string, errors: string[], fileNames
 function recordNameChange(w: Work, from: string, to: string): void {
     for (const [o, n] of w.renames) if (n === from) w.renames.set(o, to);
     w.renames.set(from, to);
+    // an `origin` that names the block follows it (terranigma-R10)
+    for (const members of Object.values(w.blocks)) for (const b of Object.values(members) as Array<{ origin?: string }>) if (b?.origin === from) b.origin = to;
 }
 
 function opMerge(w: Work, spec: Raw, where: string, errors: string[], warnings: string[], fileNames: ReadonlySet<string>): void {

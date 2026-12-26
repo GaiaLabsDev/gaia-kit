@@ -366,6 +366,18 @@ describe('blocks: a block named like its only part', () => {
         } finally { r.cleanup(); }
     });
 
+    test('rename takes the origin that names the block along (terranigma-R10)', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail', to: 'tail_block', create },
+            { op: 'set', block: 'tail_block', origin: 'tail_block' },
+            { op: 'rename', block: 'tail_block', to: 'diary_tail' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.equal(r.plan!.w.blocks.engine.diary_tail.origin, 'diary_tail');
+        } finally { r.cleanup(); }
+    });
+
     test('other clashes are still refused', async () => {
         for (const [ops, message] of [
             // the part is in another block
