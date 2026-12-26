@@ -26,6 +26,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `crossPage` | May cross a 32 KB page **at its original place**. Only with `pinnedLayout`, and only while its size is unchanged. Without `pinnedLayout` it is packed like any other file (see below) |
 | `split` | HiROM: the data uses one half of a bank and goes on in the same half of the next (`$C4:FFFF` → `$C5:8000`). The extracted file is joined |
 | `chain` | Files with the same chain name are placed back to back in the order of their original place, as a loader that walks records one after another reads them, see below |
+| `view` | How a program can show this file, in place of the view of its type; `false`: not at all. See [Views](#views) |
 | `sameBank` | The name of a block or file with a fixed bank (`?BANK`, or a block that is not movable): the file is placed in that bank. For data that code reads with 2-byte addresses through a data bank set to another label of that bank, see [08](08-references-and-banks.md#reads-through-the-data-bank) |
 
 ## fileTypes.json
@@ -39,9 +40,40 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `struct` | Extracts as assembly with this struct, for example sprite sets |
 | `base` | Tile base of sprite sets, in bytes |
 | `pinnedOnly` | Files of this type are rebuilt only with `pinnedLayout` and left out otherwise. For filler that keeps unused space at its original place, so that the files after it stay where they are |
+| `view` | How a program can show files of this type, see [Views](#views) |
 | `isBlock`, `isPatch` | The types for blocks and patches |
 
 Make a type per format, not per game area. A name such as `RoomMap` (`.rmap`) or `Metatiles` (`.mtl`) says more than `Binary`. The rebuild matches files by name and extension, so changing an extension needs a new extraction.
+
+## Views
+
+A view says how to read the bytes of a file as pixels, colours or map cells, so that the ROM explorer or an editor can show it. It names a codec and its parameters. Extraction and rebuild ignore it: it never changes a byte of a build.
+
+```json
+"Bitmap": { "extension": "bin", "type": "Bitmap", "compressed": true, "view": { "codec": "snes-planar", "bpp": 4 } }
+```
+
+| Codec | Reads | Parameters (default) |
+|---|---|---|
+| `snes-planar` | 8 x 8 tiles in bit planes | `bpp` 1 to 8 (4), `width` of the sheet in tiles (16), `block` |
+| `mode7-tiles` | 8 x 8 tiles of Mode 7, a byte per pixel | `width` (16), `block` |
+| `mode7-map` | Map of Mode 7, a byte per cell | `width` in cells (128), `block` |
+| `bgr555` | Colours of 2 bytes | |
+| `snes-tilemap` | Tile map entries of the PPU, 2 bytes: tile, palette, flips, priority | `width` in cells (32), `block` |
+
+- `block`, such as `[2, 2]`: that many tiles or cells in a row of the file make a block, filled row by row, and the blocks fill the sheet. `{ "codec": "snes-tilemap", "width": 32, "block": [2, 2] }` is a table of 16 x 16 metatiles; `"block": [32, 32], "width": 64` are screens that follow each other.
+- `skip`, for every codec: bytes in front of the data, such as a size the file keeps (`header` of its type).
+- The codec gets the file as it is extracted: unpacked.
+- 3 `bpp` is 16 bytes of planes 0 and 1, then 8 bytes of plane 2, as games store tiles that they widen to 4.
+- Find the number of bits with your eyes: with the wrong one, letters come out doubled or in stripes. Vertical stripes in every setting mean Mode 7 pixels.
+
+A format that only this game has is a codec in its code module, exported as `codecs` ([17](17-game-folders.md#code)). `npm test` reads every file that has a view and writes it back: the bytes must be the same.
+
+Set the view of a type with `json`, and that of a single file with `blocks`:
+
+```json
+{ "op": "file", "name": "gfx_fonts", "view": { "codec": "snes-planar", "bpp": 2 } }
+```
 
 ## Finding assets
 

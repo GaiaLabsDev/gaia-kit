@@ -87,6 +87,7 @@
  *   { "op": "file", "name": "palette_1B4166", "remove": true }
  *       Edits files.json. An existing file takes the keys given (`start`, `end`, `type`, `compressed`: true or false;
  *       `chain`: the name of a chain of records a loader walks, `upper`: HiROM half of a bank, each `null` to remove it;
+ *       `view`: how a program shows the file, `{ "codec": "snes-planar", "bpp": 2 }`, false for not at all, null to take that of its type;
  *       `group` and `scene` move it); a new name needs `group`, `start`, `end` and `type` (`scene` defaults to "");
  *       The files of a chain must lie back to back in the order of their start (in HiROM a chain may go on in the same half of the
  *       next bank), share one `upper`, and an `upper` file must start in that half (see chainErrors).
@@ -172,7 +173,7 @@ const ALLOWED: Record<string, string[]> = {
     'rewrites': ['op', 'set', 'row', 'note'],
     'json': ['op', ...JSON_OP_KEYS],
     'labels': ['op', 'set', 'row', 'note'],
-    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'chain', 'upper', 'remove', 'row', 'note'],
+    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'chain', 'upper', 'view', 'remove', 'row', 'note'],
     'add-block': ['op', 'block', 'group', 'scene', 'movable', 'order', 'parts', 'createGroup', 'row', 'note'],
     'part': ['op', 'part', 'start', 'end', 'type', 'to', 'create', 'remove', 'row', 'note'],
 };
@@ -817,6 +818,7 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     if ('compressed' in spec && typeof spec.compressed !== 'boolean') { errors.push(`${where}: 'compressed' must be true or false`); return; }
     if ('chain' in spec && spec.chain !== null && (typeof spec.chain !== 'string' || !IDENT.test(spec.chain))) { errors.push(`${where}: 'chain' must be a name (an identifier) or null`); return; }
     if ('upper' in spec && spec.upper !== null && typeof spec.upper !== 'boolean') { errors.push(`${where}: 'upper' must be true, false or null`); return; }
+    if ('view' in spec && spec.view !== null && spec.view !== false && typeof (spec.view as Raw | undefined)?.codec !== 'string') { errors.push(`${where}: 'view' must be { "codec": "<name>", ... }, false or null`); return; }
     if ('group' in spec && (typeof spec.group !== 'string' || !PATH_PART.test(spec.group))) { errors.push(`${where}: 'group' must be a folder name`); return; }
     if ('scene' in spec && (typeof spec.scene !== 'string' || (spec.scene !== '' && !PATH_PART.test(spec.scene)))) { errors.push(`${where}: 'scene' must be a folder name or ""`); return; }
     const found = fileEntries(w.files).get(name);
@@ -836,7 +838,7 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     if (!found) {
         for (const k of ['group', 'start', 'end', 'type']) if (!(k in spec)) { errors.push(`${where}: new file '${name}' needs '${k}'`); return; }
         if (groupOf(w, name) !== null || partOwner(w).has(name)) { errors.push(`${where}: '${name}' is already a block or part name`); return; }
-        const entry: Record<string, any> = { start: spec.start, end: spec.end, type: spec.type, ...(spec.compressed === true ? { compressed: true } : {}), ...(typeof spec.upper === 'boolean' ? { upper: spec.upper } : {}), ...(typeof spec.chain === 'string' ? { chain: spec.chain } : {}) };
+        const entry: Record<string, any> = { start: spec.start, end: spec.end, type: spec.type, ...(spec.compressed === true ? { compressed: true } : {}), ...(typeof spec.upper === 'boolean' ? { upper: spec.upper } : {}), ...(typeof spec.chain === 'string' ? { chain: spec.chain } : {}), ...('view' in spec && spec.view !== null ? { view: spec.view } : {}) };
         if (entry.start >= entry.end) { errors.push(`${where}: 'start' must be below 'end'`); return; }
         ((w.files[spec.group as string] ??= {})[(spec.scene ?? '') as string] ??= {})[name] = entry;
         fileNames.add(name);
@@ -850,7 +852,7 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     const next: Record<string, any> = { ...entry };
     for (const k of ['start', 'end', 'type']) if (k in spec) next[k] = spec[k];
     if (spec.compressed === true) next.compressed = true; else if (spec.compressed === false) delete next.compressed;
-    for (const k of ['upper', 'chain']) if (k in spec) { if (spec[k] === null) delete next[k]; else next[k] = spec[k]; }
+    for (const k of ['upper', 'chain', 'view']) if (k in spec) { if (spec[k] === null) delete next[k]; else next[k] = spec[k]; }
     if (next.start >= next.end) { errors.push(`${where}: 'start' must be below 'end'`); return; }
     const ng = (spec.group ?? g) as string, nsc = (spec.scene ?? sc) as string;
     if (JSON.stringify(next) === old && ng === g && nsc === sc) { w.log.push(`  =file     ${name} (already so)`); return; }
@@ -864,7 +866,7 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     }
     w.filesEdited.add(name);
     w.changed = true;
-    const extra = (e: Record<string, any>) => `${e.compressed ? ' compressed' : ''}${e.chain !== undefined ? ` chain ${e.chain}` : ''}${e.upper !== undefined ? ` upper ${e.upper}` : ''}`;
+    const extra = (e: Record<string, any>) => `${e.compressed ? ' compressed' : ''}${e.chain !== undefined ? ` chain ${e.chain}` : ''}${e.upper !== undefined ? ` upper ${e.upper}` : ''}${e.view !== undefined ? ` view ${JSON.stringify(e.view)}` : ''}`;
     w.log.push(`  file     ${name} ${entry.start}..${entry.end} ${entry.type}${extra(entry)} -> ${next.start}..${next.end} ${next.type}${extra(next)}${ng !== g || nsc !== sc ? ` in ${ng}/${nsc || '-'}` : ''}`);
 }
 

@@ -14,4 +14,6 @@ export * from './byte-exact'
 
 export * from './game-folder';
 
+export * from './views';
+
 export * from './asset-delta';

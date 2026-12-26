@@ -3,6 +3,7 @@ import { DbAddressingMode, DbStringType, CopDef, DbConfig, DbStruct, DbBlock, Db
 import { PackageFileEntry } from "../static/types";
 import type { MemoryMapMode } from "../types/addressing";
 import type { ICompressionProvider } from "../types/compression";
+import type { ViewCodec } from "../views/types";
 
 /** What a module member type knows of the place it reads or writes a value. */
 export interface MemberTypeContext {
@@ -73,4 +74,6 @@ export interface DbGameRomModule {
     memberTypes?: Record<string, DbMemberType>
     /** Compression codecs of this game, by name, beside the built-in ones; `compression` in config, files and file types may name them */
     compression?: Record<string, () => ICompressionProvider>
+    /** View codecs of this game, by name, beside the built-in ones; `view` of files and file types may name them */
+    codecs?: Record<string, ViewCodec>
 }
