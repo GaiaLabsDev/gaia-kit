@@ -8,8 +8,8 @@ This is not the release changelog (`CHANGELOG.md`): an entry is written in the c
 New: counts where a map contradicts itself or says less than it knows (code hidden by types.json, called routines printed as hex, tables that run on into code, entries that do nothing, unread gaps), each with its reason and remedy. The byte-exact test sees none of these. Core guide 04, "Byte-exact is not mapped", and 06, "Read the gaps", say what a good map looks like and how to read a gap.
 Run: `npm run audit -- --sanity --game=<game> --region=<region>`. Expect: a `wrong` list that must reach 0, before you map new ground.
 
-## 2026-12-26 · census
-`--resolve` leaves out `Binary` types whose label is gone when the test passes; they used to stay in types.json and hide code later. It also says that "not executed" is no evidence of data. Entries of earlier censuses stay until you remove them.
+## 2026-12-26 · blocks to-file
+`to-file` removes the types.json entries inside the range that becomes a file. They used to stay: 12,095 of the 12,127 dead entries of Terranigma came from there. Entries of earlier steps stay until you remove them.
 Run: one `types` operation that sets every `stale-types` offset of `audit --sanity --json=<path>` to null, with `--dry-run`. Expect: "0 generated label(s) gone" and the byte-exact test passing.
 
 ## 2026-12-26 · evermore-R5 · register names

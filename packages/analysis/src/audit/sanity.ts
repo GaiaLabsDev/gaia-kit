@@ -123,7 +123,7 @@ export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, ex
             why: 'The table ends where its last entry ends, not where the next known part starts. The map claims code is a table.',
             fix: 'End the part at its last entry (`split-part`), and type the rest Code.' },
         { id: 'stale-types', level: 'wrong', what: 'types.json entr(ies) at an offset with no label', hits: stale,
-            why: 'They do nothing now. As soon as something refers there, they hide what it is or cut a table short.',
+            why: 'They do nothing: most lie in ranges that are files now. They bury the entries that count, and come back to life if the range is code or data again.',
             fix: 'Remove all of them in one `types` operation (null); the byte-exact test proves it. Offsets: `audit --sanity --json=<path>`.' },
         { id: 'orphan-types', level: 'read', what: 'Binary entr(ies) of types.json that nothing refers to, inside a Binary part', hits: orphans,
             why: 'The entry is the only reason for its label: it cuts data into pieces at places that mean nothing, mostly targets of garbage that was once read as code.',

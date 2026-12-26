@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { mapSanity, printSanity, reachesCode } from '../src/audit/sanity.ts';
 import type { SanityInput, SanityPart } from '../src/audit/sanity.ts';
-import { pruneTypes } from '../src/census/census.ts';
+import { DatabaseEdits } from '../src/blocks/database-edit.ts';
+import { makeProject } from './helpers.ts';
 
 const part = (name: string, start: number, end: number, type: string): SanityPart => ({ name, block: 'chunk', start, end, type });
 
@@ -60,6 +61,14 @@ test('the report gives a reason and a remedy for each check that found something
     assert.match(out, /1 {2}wrong {2}name-type/);
 });
 
-test('census leaves out Binary types whose label is gone, and keeps the others', () => {
-    assert.deepEqual(pruneTypes({ 10: 'Binary', 20: 'Binary', 30: 'Code' }, new Set([10])), { kept: { 10: 'Binary', 30: 'Code' }, dropped: 1 });
+test('a range that becomes a file takes its types entries along', () => {
+    const p = makeProject();
+    try {
+        const edits = new DatabaseEdits(p.project, { types: { 9: 'Binary', 10: 'Binary', 19: 'Word', 20: 'Binary' } } as any);
+        assert.equal(edits.dropTypes(10, 20), 2);
+        assert.deepEqual(edits.after('types'), { 9: 'Binary', 20: 'Binary' });
+        assert.equal(edits.size - edits.idle, 0, 'the checks of the regroup stay as strict as without them');
+        edits.apply({ op: 'types', set: { 20: 'Code' } }, '#1', []);
+        assert.equal(edits.size - edits.idle, 1);
+    } finally { p.cleanup(); }
 });

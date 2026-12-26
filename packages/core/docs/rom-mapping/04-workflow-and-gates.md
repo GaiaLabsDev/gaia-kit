@@ -34,7 +34,8 @@ A ROM that is one `Binary` part passes every step of the gate. The gate proves t
 | A routine that is called and printed as hex | The map contradicts itself: a `JSR` lands on code | Remove the `Binary` entry, or find out why the caller is not code |
 | `binary_X` typed `Code`, `code_X` typed `Binary` | A decision was changed and not finished. The name now misleads | Decide by reading, then name it |
 | A table that runs on to the next known part (Robotrek: 6 words, typed for 8,692 bytes of code) | The end was not looked at | End it at its last entry |
-| Thousands of entries at offsets with no label | They do nothing until something refers there; then they hide code or cut a table short. Agents removed them one at a time, whenever one got in the way | Remove them all in one spec |
+| Thousands of entries at offsets with no label, left behind when their range became a file | They do nothing, and nobody finds the few entries that count among them | Remove them all in one spec |
+| `Binary` entries that cut a table short, removed by hand each time one got in the way | The next one waits. The same repair twice means that the cause is somewhere else | `audit --sanity`, `orphan-types`: go through them bank by bank |
 | `unk17`, `chunk_008000`, `data_01A3` in a map that is called finished | The knowledge of the reader who typed it is lost | Name it after the code that uses it, [14](14-naming-notes-docs.md) |
 
 ### Check yourself

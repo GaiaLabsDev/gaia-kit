@@ -354,16 +354,6 @@ const FLOWREF = /(?:loc|code)_([0-9A-F]{6})\b(?!\+)/g;
 const COPREF = /[&@](?:[a-z]+)_([0-9A-F]{6})\b(?!\+)/g;
 
 /**
- * The decisions of `--resolve` that still do something: a label typed Binary early on is often one that other garbage
- * referred to, and is gone once that garbage is typed Binary too. Such an entry does nothing, until something refers to
- * its offset later: then it hides code or cuts a table short.
- */
-export function pruneTypes(added: Readonly<Record<string, string>>, labels: ReadonlySet<number>): { kept: Record<string, string>; dropped: number } {
-    const kept = Object.fromEntries(Object.entries(added).filter(([at, type]) => type !== 'Binary' || labels.has(+at)));
-    return { kept, dropped: Object.keys(added).length - Object.keys(kept).length };
-}
-
-/**
  * `--resolve`: applies the census in memory and types as Binary the starts of never-executed labels that decode as
  * impossible code, then (once) those executed code does not reach, then runs the byte-exact test and reads its error:
  * a branch into Binary types its target Code, an error inside never-executed code types that label Binary. Repeats until
@@ -374,9 +364,7 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
     const plan = await quiet(() => planBlocks(project, ops, errors, warnings));
     if (!plan) throw new Error(`the census spec does not apply: ${errors.join('; ')}`);
     const { db, w } = plan;
-    let added: Record<string, string> = {};
-    /** All decisions, while a pass checks that the test also passes without the idle ones */
-    let unpruned: Record<string, string> | null = null;
+    const added: Record<string, string> = {};
     const decisions: string[] = [];
     let unreachedPass = options.unreached !== false;
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-census-'));
@@ -391,8 +379,6 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
             const codeTyped = new Set(Object.entries(types).filter(([, v]) => v === 'Code').map(([k]) => +k));
             const found = new Map<number, string>();
             const labels: { label: string; first: number; last: number; file: string }[] = [];
-            /** Offsets of all labels of this pass, of data too; a name in the names files counts as one */
-            const present = new Set(Object.keys(db.names ?? {}).map(Number));
             const edges: { src: number; dst: number }[] = [];
             /** target offset -> never-executed labels whose COP operands point at it */
             const copRefs = new Map<number, { first: number; label: string }[]>();
@@ -400,8 +386,6 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                 let label: string | null = null, first: number | null = null, rec: typeof labels[number] | null = null;
                 for (const line of readFileSync(file, 'utf-8').split(/\r?\n/)) {
                     const l = LABEL.exec(line);
-                    const own = /^(?: {2})?\w+_([0-9A-F]{6})(?::| [{\[#`|~])/.exec(line);
-                    if (own) present.add(parseInt(own[1], 16));
                     if (l) { label = l[1]; first = null; rec = null; continue; }
                     const o = OP.exec(line);
                     if (!o) continue;
@@ -446,19 +430,9 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
             let message: string;
             try {
                 const r = await quiet(() => testByteExact(module, { romPath: project.romPath(), extractedPath: extracted, outPath: join(scratch, 'pinned-test.sfc'), mapping: project.byteExact }));
-                if (r.passed) {
-                    console.log(`pass ${pass}: the byte-exact test passes`);
-                    const { kept, dropped } = pruneTypes(added, present);
-                    if (!dropped || unpruned) return { added, decisions, passed: true };
-                    unpruned = added; added = kept;
-                    decisions.push(`| | | ${dropped} decision(s) above left out of the spec: no label is left at their offset |`);
-                    console.log(`pass ${pass}: ${dropped} label type(s) left out, no label is left there; checking without them`);
-                    if (pass === (options.max ?? 30)) return { added: unpruned, decisions, passed: true };
-                    continue;
-                }
+                if (r.passed) { console.log(`pass ${pass}: the byte-exact test passes`); return { added, decisions, passed: true }; }
                 message = `${r.differing} bytes differ`;
             } catch (e) { message = e instanceof Error ? e.message : String(e); }
-            if (unpruned) { decisions.push('| | | left out nothing after all: the test needs them |'); return { added: unpruned, decisions, passed: true }; }
             // a failed build lists every error; each one that can be settled is, and the next pass shows what is left
             const errors = /^\d+ errors:/.test(message) ? message.split(/\r?\n/).slice(1).map(l => l.trim()).filter(l => l && !l.startsWith('... and')) : [message];
             const settled = new Map<number, string>();
