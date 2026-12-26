@@ -224,6 +224,16 @@ describe('asm index and audit', () => {
         assert.deepEqual([...newClosureGaps(before, more)], ['chunk -> spm']);
     });
 
+    test('a reference whose label a retype renames is not a new gap (robotrek-R3)', () => {
+        const tree = (refs: [string, string, string, string][]) => ({
+            files: new Map([['chunk', { includes: [] }], ['spm', { includes: [] }]]),
+            refs: refs.map(([fileName, fromLabel, toFile, to]) => ({ fileName, fromLabel, toFile, to })),
+        }) as any;
+        const before = tree([['chunk', 'unk4_038010', 'spm', 'spritemap_0E8000']]);
+        assert.deepEqual([...newClosureGaps(before, tree([['chunk', 'battle-spawn_038010', 'spm', 'spritemap_0E8000']]))], []);
+        assert.deepEqual([...newClosureGaps(before, tree([['chunk', 'battle-spawn_038010', 'spm', 'spritemap_12A000']]))], ['chunk -> spm']);
+    });
+
     test('blocks: a 2-byte load whose routine also loads the bank of the same label needs no bank pin (brainlord-R3)', () => {
         const ref = (form: string, fromLabel: string, to: string) => ({ form, fromLabel, to });
         const refs = [ref('short', 'Drops', 'FlagSet'), ref('bank', 'Drops', 'FlagSet'), ref('short', 'Drops', 'FlagClear'), ref('bank', 'Other', 'FlagClear')];

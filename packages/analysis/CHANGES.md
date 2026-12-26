@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · robotrek-R3 · blocks
+The ?INCLUDE closure check no longer calls a reference new when only the label it stands under is renamed, as the generated labels of a part retyped to a new struct are: a reference from the same file to the same label that had no ?INCLUDE before is known.
+Run: the dry run of a spec that retypes a part to a struct of another name. Expect: "none from a new reference" for pairs that were open before.
+
 ## 2026-12-26 · audit --sanity
 New: counts where a map contradicts itself or says less than it knows (code hidden by types.json, called routines printed as hex, tables that run on into code, entries that do nothing, unread gaps), each with its reason and remedy. The byte-exact test sees none of these. Core guide 04, "Byte-exact is not mapped", and 06, "Read the gaps", say what a good map looks like and how to read a gap.
 Run: `npm run audit -- --sanity --game=<game> --region=<region>`. Expect: a `wrong` list that must reach 0, before you map new ground.
