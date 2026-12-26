@@ -331,6 +331,27 @@ export function splitBackRules(binarySplits: ReadonlyMap<string, string>, partSt
     return { splitBack, rawAt };
 }
 
+/** The start of every part and file, before (preferred) and after: a file-tail cut names a file (brainlord-R4). */
+export function partStarts(before: Snapshot, after: Snapshot, moduleFiles?: Snapshot['files']): Map<string, number> {
+    const partStart = new Map<string, number>();
+    for (const s of [before, after]) for (const g of Object.values(s.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (!partStart.has(n) || s === before) partStart.set(n, q.start);
+    for (const s of [before, after]) for (const scenes of Object.values(s.files ?? moduleFiles ?? {})) for (const members of Object.values(scenes)) for (const [n, f] of Object.entries<any>(members)) if (!partStart.has(n)) partStart.set(n, f.start);
+    return partStart;
+}
+
+/** Old text to new: a reference to a part joined into the one before it (`with+2`) reads as that part plus the distance (`part+4`). */
+export function joinBack(joined: ReadonlySet<string>, partStart: ReadonlyMap<string, number>, afterBlocks: BlocksFile): (text: string) => string {
+    const afterParts: [string, number, number][] = [];
+    for (const g of Object.values(afterBlocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) afterParts.push([n, q.start, q.end]);
+    const rules: [RegExp, string, number][] = [];
+    for (const j of joined) {
+        const at = partStart.get(j);
+        const into = at === undefined ? undefined : afterParts.find(([, s, e]) => s < at && at < e);
+        if (into) rules.push([new RegExp(`\\b${j}(?:\\+([0-9A-F]+))?\\b`, 'g'), into[0], at! - into[1]]);
+    }
+    return text => rules.reduce((acc, [re, into, d]) => acc.replace(re, (_m, off) => `${into}+${(d + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), text);
+}
+
 /**
  * Compares the state before and after in a scratch folder. When the state before does not extract or rebuild there is
  * nothing to compare with, whatever the operations are: the new state alone must then extract, rebuild and pass the
@@ -461,11 +482,13 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (labelsMayAppear) for (const [l, u] of [...unitOf]) unitOf.set(l.replace(GEN, 'gen_$1'), u);
         // A Binary split gives the bytes at the cut a label, so a reference that read `source+N` now reads `name` (or
         // `name+M`): write such references back in the old form before comparing.
-        const partStart = new Map<string, number>();
-        for (const s of [before, after]) for (const g of Object.values(s.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (!partStart.has(n) || s === before) partStart.set(n, q.start);
+        const partStart = partStarts(before, after, db.files);
         const { splitBack, rawAt } = splitBackRules(binarySplits, partStart, l => b.tree.labels.has(l));
         const unsplit = (s: string) => splitBack.reduce((acc, [re, src, delta]) => acc.replace(re, (_m, off) => `${src}+${(delta + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), s);
         if (splitBack.length) for (const [label, text] of ta) ta.set(label, unsplit(text));
+        // a part joined into the one before it: its old name reads as that part plus the distance, as the new text writes
+        // it; the byte-exact test, which a join must pass, checks the bytes (brainlord-R4)
+        if (joined.size && exactAfter) { const back = joinBack(joined, partStart, after.blocks); for (const [label, text] of tb) tb.set(label, back(text)); }
         const { fileOffset, longAddress, nearAddress } = addressing(project.memoryMode);
         const bankSize = 1 << project.bankShift;
         // (a field of the labelled data, `$@03F0C1` = label + 1: a few bytes back)

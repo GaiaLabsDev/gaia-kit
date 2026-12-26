@@ -12,6 +12,10 @@ Run: the `sound-1` blocks dry run again (evermore us). Expect: no difference at 
 `blocks` always writes blocks.json in the canonical layout; a file in plain `JSON.stringify` layout no longer keeps it, and gets the "not in the canonical format" warning. A spec of no operations (`[]`) rewrites such a file in that layout and nothing else.
 Run: `npm run blocks -- <a file holding []> --game=iog --region=us --dry-run`. Expect: "layout only, 0 blocks changed" and 1 file that would change; without `--dry-run` it writes, and a second run says nothing to change.
 
+## 2026-12-26 · brainlord-R4 · blocks
+`join-parts` drops the name of the joined-away part from `names/` (its start is no longer a label), and the text check reads an old reference to it (`with`, `with+2`) as the part it joined plus the distance (`part+2`), when the byte-exact test passes. A part note of the joined-away part gets a warning. A cut from a file (`file-tail`, then `to-file`) no longer compares a reference such as `fields_gfx_6000+980` as `fields_gfx+980`: the check now knows where files start.
+Run: the `n5-statue-blocks-us` and `n8-split-test-us` dry runs again (brainlord us). Expect: both pass; n5 prints "name speeds_2px_by_direction_y (1326268) dropped" and would change 2 files.
+
 ## 2026-12-25 · evermore-R2 · stringTypes.json
 A string type may name a codec, `"compression": "<name>"` (the `compression` export of the game's code, or a built-in one): each string is expanded on extraction and written as text, and packed again on rebuild. A string the codec does not pack back to its original bytes stays raw bytes, with a warning. Core guide 09, "Packed strings".
 Run: a `json` op that sets `compression` on the packed text type, then a `blocks` dry run that types the text table with it (evermore us). Expect: the texts as strings in the extract and the byte-exact test passing; a warning names the first string the codec does not give back.
