@@ -9,6 +9,7 @@ Turns what [`@gaialabs/core`](../core) decodes from a ROM into something a perso
 | `Board` | The views of all files that a scene loads | Metatiles and maps as pictures, with the tiles and colors of the scene |
 | `tokens`, `dictionaryOf` | A string as core extracts it, and its string type | Words, control codes and line breaks, with the dictionaries filled in |
 | `toFloats`, `waveform` | The samples of `decodeBrr` | Samples for Web Audio, and the outline of a sound |
+| `encodePng`, `scaled` | A `Picture` | The bytes of a PNG file (async: it packs with `CompressionStream`), and a larger copy |
 
 ```ts
 import { decodeView } from '@gaialabs/core';

@@ -94,3 +94,17 @@ test('the built package is where package.json says, and needs nothing at run tim
     assert.doesNotMatch(code, /^\s*import\b|\bfrom\s*["']/m);
     assert.equal(typeof (await import(new URL(exports['.'].import, root).href)).Board, 'function');
 });
+
+test('a picture becomes a PNG that zlib reads back, scaled when asked', async () => {
+    const { encodePng, scaled, blank } = await import('../src/index.ts');
+    const { inflateSync } = await import('node:zlib');
+    const picture = blank(3, 2); picture.data.set([255, 0, 0, 255], 4);
+    const big = scaled(picture, 2);
+    assert.deepEqual([big.width, big.height, [...big.data.subarray(8, 12)], [...big.data.subarray(0, 4)]], [6, 4, [255, 0, 0, 255], [0, 0, 0, 0]]);
+    const png = await encodePng(picture), v = new DataView(png.buffer);
+    assert.deepEqual([...png.subarray(1, 4)].map(c => String.fromCharCode(c)).join(''), 'PNG');
+    assert.deepEqual([v.getUint32(16), v.getUint32(20)], [3, 2]);
+    const length = v.getUint32(33), raw = inflateSync(png.subarray(41, 41 + length));
+    assert.deepEqual([raw.length, raw[0], ...raw.subarray(5, 9)], [2 * 13, 0, 255, 0, 0, 255]);
+    await assert.rejects(encodePng(blank(0, 1)), /at least one pixel/);
+});
