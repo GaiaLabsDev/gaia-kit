@@ -144,6 +144,31 @@ export class StringProcessor {
     if (!isRaw) str = StringProcessor.applyDictionaries(str, stringType);
 
 
+    // the characters that a modifier byte makes: result -> the base character and the byte that follows it
+    const modified = new Map<string, { base: string; byte: number }>();
+    for (const [byte, pairs] of Object.entries(stringType.modifiers ?? {})) for (const [base, result] of Object.entries(pairs)) if (!modified.has(result)) modified.set(result, { base, byte: Number(byte) });
+    // Process string layers: the current layer when it has the character, else the first that has it (layerFor)
+    const writeChar = (c: string): boolean => {
+      const layer = layerFor(stringType, currentLayer, c);
+      if (!layer) return false;
+      const i = layer.map.indexOf(c);
+      if (i < 0) return false;
+      //Toggle layers if they are not active
+      if (layer.on !== undefined && currentLayer !== layer) {
+        this.memBuffer.push(layer.on);
+        currentLayer = layer;
+      }
+      let value = i + (layer.base ?? 0);
+      if (typeof layer.shiftBit === 'number') {
+        const shiftBit = 1 << layer.shiftBit;
+        const lowerFlag = shiftBit - 1;
+        const upperFlag = ~lowerFlag;
+        value = ((value & upperFlag) << 1) | (value & lowerFlag);
+      }
+      this.memBuffer.push(value);
+      return true;
+    };
+
     for (let x = 0; x < str.length; x++) {
       const c = str[x];
       if (c === '[') {
@@ -202,33 +227,12 @@ export class StringProcessor {
 
       lastCmd = null;
 
-      // Process string layers: the current layer when it has the character, else the first that has it (layerFor)
-      let found = false;
-      const target = layerFor(stringType, currentLayer, c);
-      for (const layer of target ? [target] : []) {
-        for (let i = 0, len = layer.map.length; i < len; i++) {
-          const v = layer.map[i];
-          if (c === v) {
-            //Toggle layers if they are not active
-            if(layer.on !== undefined && currentLayer !== layer) {
-              this.memBuffer.push(layer.on);
-              currentLayer = layer;
-            }
-
-            let value = i + (layer.base ?? 0);
-            if(typeof layer.shiftBit === 'number') {
-              const shiftBit = 1 << layer.shiftBit;
-              const lowerFlag = shiftBit - 1;
-              const upperFlag = ~lowerFlag;
-              value = ((value & upperFlag) << 1) | (value & lowerFlag);
-            }
-            this.memBuffer.push(value);
-            found = true; 
-            break;
-          }
-        }
-        if(found) break;
-      }
+      // A character of a layer; else one that a modifier byte makes of another (robotrek JP: か + 0x82 = が); else an error:
+      // a character the type cannot write must not vanish from the build (robotrek-R6)
+      if (writeChar(c)) continue;
+      const made = modified.get(c);
+      if (made && writeChar(made.base)) { this.memBuffer.push(made.byte); continue; }
+      throw new Error(`String of ${stringType.name}: '${c}' is in no layer of the type, and no modifier makes it: ${str}`);
     }
 
     if(this.fixedStr) {

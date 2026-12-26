@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · robotrek-R6 · rebuild of strings
+The rebuild writes a character that a `modifiers` byte makes (dakuten: `が`) as its base character and that byte, as the ROM has it; before, it dropped the character and everything after it moved. A character the string type cannot write now stops the rebuild with "'<c>' is in no layer of the type, and no modifier makes it" instead of vanishing.
+Run: the Case of robotrek-R6 (`local/robotrek/specs/jp-unk36-end.json` as a dry run). Expect: the kana grid at 01E71A rebuilt byte for byte; the byte-exact test no longer lists chunk_018000 from 01E787 (68 bytes differ instead of 5997, none of them in a string).
+
 ## 2026-12-26 · terranigma-R14 · blocks
 A part named `binary_X`, `code_X` or `loc_X` takes the generated name of its own type when a `type` operation sets it, for every type now (`text_X`, `actor_header_X`), not only Code and Binary. `{ "op": "generated-names" }` does it for every such part of the region at once, without names entries.
 Run: `npm run blocks -- <spec with [{ "op": "generated-names" }]> --dry-run`. Expect: "N part(s) took the generated name of their type", the byte-exact test passing, and all labels identical apart from the renamed ones (terranigma eu: 3117).
