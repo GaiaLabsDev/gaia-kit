@@ -15,8 +15,10 @@ const ENDS = new Set([0x80, 0x82, 0x4C, 0x5C, 0x6C, 0x7C, 0xDC, 0x40, 0x60, 0x6B
  * Whether the game uses BRK on purpose, as Soul Blazer does for its script commands: one ran, and the handler behind the
  * vector does something. Where it only returns (RTI, in Brain Lord), a BRK in the log is a crash or a stray jump.
  */
-export function usesBrk(rom: Uint8Array, starts: ReadonlySet<number>, loRom: boolean): boolean {
-    if (![...starts].some(at => rom[at] === 0x00)) return false;
+export const usesBrk = (rom: Uint8Array, starts: ReadonlySet<number>, loRom: boolean): boolean => [...starts].some(at => rom[at] === 0x00) && handlesBrk(rom, loRom);
+
+/** Whether the BRK vector leads to code that does more than return: script commands, or a stop for the makers of the game */
+export function handlesBrk(rom: Uint8Array, loRom: boolean): boolean {
     const vector = loRom ? 0x7FE6 : 0xFFE6, address = rom[vector] | (rom[vector + 1] << 8);
     if (address < 0x8000) return false;
     let at = loRom ? address & 0x7FFF : address;

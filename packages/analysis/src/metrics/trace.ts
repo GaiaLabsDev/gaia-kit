@@ -1,6 +1,6 @@
 /**
  * `trace`: what an emulator ran, from a Mesen2 code/data log, as ranges of the ROM. The log itself has a byte for every
- * byte of the ROM and stays local; the ranges can go into the repository and are evidence for the `Verified` metric.
+ * byte of the ROM and stays local; the ranges can go into the repository and are evidence for the accuracy of a map.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -37,7 +37,7 @@ export function executedRanges(flags: Uint8Array): [number, number][] {
 /** metrics/<game>/traces of the repository; the files of a region begin with its name */
 export const tracesDir = (project: Project): string | null => project.game === null ? null : join(project.root, 'metrics', project.game.id, 'traces');
 
-/** The executed ranges of all traces of a region. A trace of another ROM is refused: its offsets mean something else. */
+/** The executed ranges of all traces of a region. A trace of another ROM is left out: its offsets mean something else. */
 export function readTraces(project: Project, sha1: string, dir = tracesDir(project)): { files: string[]; executed: [number, number][] } {
     const files: string[] = [], executed: [number, number][] = [];
     if (dir !== null && existsSync(dir)) for (const name of readdirSync(dir).sort()) {
@@ -45,7 +45,7 @@ export function readTraces(project: Project, sha1: string, dir = tracesDir(proje
         const trace = JSON.parse(readFileSync(join(dir, name), 'utf-8')) as TraceFile;
         if (trace.region !== project.region) continue;
         if (trace.format !== 1) throw new Error(`${join(dir, name)}: format ${trace.format} is not known`);
-        if (trace.rom !== sha1) throw new Error(`${join(dir, name)}: made with another ROM (${trace.rom})`);
+        if (trace.rom !== sha1) { console.error(`Warning: ${join(dir, name)} is left out: it was made with another ROM (SHA-1 ${trace.rom}). Remove it, or make it again with the ROM of ${project.region}`); continue; }
         files.push(name);
         executed.push(...trace.executed);
     }

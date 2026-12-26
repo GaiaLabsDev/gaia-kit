@@ -40,7 +40,7 @@
  *     to `<new>_value`; that label is derived by the extractor, so it follows its record
  *   - a missing bankNN.json is created and imported in the names index file (src/names.ts), if the project has one
  *   - in a game folder, each rename is recorded in aliases.json
- *   - notes/reviews.json: a record moves with its part or file
+ *   - notes/<region>/reviews.json: a record moves with its part or file
  *   - notes/{blockNotes,partNotes,comments}: part-note / block-note keys and note text are rewritten (keys stay in their bank)
  *   - <db>/*.json (blocks, files, transforms, overrides...), the `textDirs` of the project config (baserom/ and docs/)
  *     and, unless --local-only, its `relatedDirs`: whole-word replacement

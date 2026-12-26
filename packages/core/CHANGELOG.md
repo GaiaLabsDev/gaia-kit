@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.21 (2026-12-26)
+
+- guide: a pointer into the middle of a file gets a rewrite, not a split
+- blocks file: sameBank, for files reached by offsets from a fixed block
+- analysis: metrics, review and trace: how much of a region is mapped, supported and explained
+- guide 08: a rewrites entry per target for pushed return addresses
+- guide 10: reads past the end of a file
+- guide 08: a return address pushed with LDA and PHA for an RTL or RTS
+- blocks type: a part with the generated name of the other kind takes that of its type
+- labels on a PEA operand: the word is the address itself
+- blocks to-file takes the types.json entries of its range along
+- audit --sanity: where a map contradicts itself; census leaves out idle types
+- guide: a chain starts at its own page start, by rule
+
 ## 1.0.20 (2026-12-26)
 
 - guide: a free layout that fails needs references, not a packer feature

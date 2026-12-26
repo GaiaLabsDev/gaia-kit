@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (2026-12-26)
+
+- metrics: BRK is no dispute where the game handles it; a trace of another ROM is left out
+
 ## 0.2.0 (2026-12-26)
 
 - guide: a pointer into the middle of a file gets a rewrite, not a split
