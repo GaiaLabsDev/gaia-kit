@@ -16,6 +16,7 @@ import { applyJson } from './json/json-edit.ts';
 import { runMetrics } from './metrics/metrics.ts';
 import { runReview } from './metrics/review.ts';
 import { runTrace } from './metrics/trace.ts';
+import { runPort } from './port/port.ts';
 
 type Values = Record<string, string | boolean | undefined>;
 interface Command {
@@ -113,6 +114,20 @@ const COMMANDS: Record<string, Command> = {
         options: { what: text, name: text, out: text, unchecked: flag },
         run(project, args, v) {
             return args.length !== 1 ? null : runTrace(project, args[0], { what: str(v.what), name: str(v.name), out: str(v.out), unchecked: v.unchecked === true });
+        },
+    },
+    port: {
+        usage: 'port --region=<region> [--from=<base region>] [--out=<blocks spec>] [--names=<names spec>] [--diff=<file>] [--top=N]',
+        summary: 'carry the map of the base region over to another region: what matches for certain, and what to read (read-only)',
+        options: { from: text, out: text, names: text, diff: text, top: text },
+        async run(project, args, v) {
+            const top = v.top === undefined ? undefined : Number(v.top);
+            if (args.length > 0 || project.game === null || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
+            const regions = JSON.parse(readFileSync(join(project.game.folder, 'game.json'), 'utf-8')).regions as Record<string, { extends?: string }>;
+            const from = str(v.from) ?? regions[project.region]?.extends;
+            if (from === undefined) { console.error(`${project.region} extends no region: name the base with --from=<region>`); return false; }
+            const base = await loadGameProject(project.game.folder, { region: from });
+            return runPort({ from: base, to: project, out: str(v.out), names: str(v.names), diff: str(v.diff), top });
         },
     },
 };
