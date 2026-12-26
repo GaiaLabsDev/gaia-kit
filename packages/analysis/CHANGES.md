@@ -16,6 +16,10 @@ Run: `{ "op": "copdef", "set": { "59": { "id": 89, "parts": ["Byte", "&Code"] } 
 The block name of an extracted file is its name up to the first dot, whatever the file type's extension: `spritemap_0E8000.raw.sprite.asm` is `spritemap_0E8000`, not `spritemap_0E8000.raw`. `merge --check` finds the bank of such files in files.json, and `audit` and the `blocks` checks name them by their block.
 Run: `npm run merge -- --check --game=robotrek --region=us`. Expect: no "no strategy finds a bank" for a `.raw.sprite.asm` file.
 
+## 2026-12-26 · robotrek-R3 · blocks
+The ?INCLUDE closure check no longer calls a reference new when only the label it stands under is renamed, as the generated labels of a part retyped to a new struct are: a reference from the same file to the same label that had no ?INCLUDE before is known.
+Run: the dry run of a spec that retypes a part to a struct of another name. Expect: "none from a new reference" for pairs that were open before.
+
 ## 2026-12-26 · audit --sanity
 New: counts where a map contradicts itself or says less than it knows (code hidden by types.json, called routines printed as hex, tables that run on into code, entries that do nothing, unread gaps), each with its reason and remedy. The byte-exact test sees none of these. Core guide 04, "Byte-exact is not mapped", and 06, "Read the gaps", say what a good map looks like and how to read a gap.
 Run: `npm run audit -- --sanity --game=<game> --region=<region>`. Expect: a `wrong` list that must reach 0, before you map new ground.

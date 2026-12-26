@@ -322,8 +322,13 @@ export function bankPaired<R extends { form: string; fromLabel: string; to: stri
 export function newClosureGaps(before: AsmTree, after: AsmTree): Set<string> {
     const key = (r: AsmTree['refs'][number]) => `${r.fromLabel}\u0000${r.to}`;
     const open = (tree: AsmTree) => tree.refs.filter(r => r.fileName !== r.toFile && !tree.files.get(r.fileName)!.includes.includes(r.toFile));
+    const pair = (r: AsmTree['refs'][number]) => `${r.fileName} -> ${r.toFile}`;
     const old = new Set(open(before).map(key));
-    return new Set(open(after).filter(r => !old.has(key(r))).map(r => `${r.fileName} -> ${r.toFile}`));
+    // the same target from the same file is known too when the label the reference stands under is renamed (a retyped
+    // part whose generated labels take the new struct's name: robotrek-R3)
+    const target = (r: AsmTree['refs'][number]) => `${r.fileName}\u0000${r.to}`;
+    const oldTargets = new Set(open(before).map(target));
+    return new Set(open(after).filter(r => !old.has(key(r)) && !oldTargets.has(target(r))).map(pair));
 }
 
 /** The top-level labels after the start label of a retyped part, up to the next part start, in each file of the tree. */
