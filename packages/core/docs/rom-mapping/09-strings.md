@@ -22,13 +22,13 @@ All text types are defined in `stringTypes.json`. None is built in. Each key bec
 
 | Property | Meaning |
 |---|---|
-| `delimiter` | Character around the text in the `.asm`. Give each type its own, and one that is not in its character map |
+| `delimiter` | Character around the text in the `.asm`. Give each type its own, and one that is not in its character map. Any single character will do (`` ` ``, `~`, `\|`, `¦`, `§`) except a letter, a digit, a space and `@ $ # & ^ * % ! [ ] { } < > ( ) : , ; + - . = ? ' " \ /`, which mean something else in the asm: the rebuild refuses those. The rebuild takes the list of what may follow a label from the string types, so a fourth type works like the first three |
 | `terminator` | End byte. **Optional**: without one, a string ends at a `halt` command, at the next referenced string or at the end of the part, and the rebuild adds no byte |
 | `greedyTerminator` | The extraction also takes directly following **repeats** of the end byte. The rebuild writes only one, so repeated end bytes change the size |
 | `layers` | Byte → character maps, at least one |
 | `commands` | Control codes |
 | `dictionaries`, `dictionaryOrder`, `dictionaryWordStart` | Word compression |
-| `modifiers` | Bytes that change the character before them (accents, dakuten) |
+| `modifiers` | Bytes that change the character before them (accents, dakuten): `{ "130": { "か": "が" } }` reads `か` then byte 130 as `が`, and the rebuild writes `が` as `か` and 130 again. A character that is in no layer and that no modifier makes stops the rebuild with `'<c>' is in no layer of the type, and no modifier makes it`: add it to a map or a modifier |
 | `compression` | A codec that packs each string on its own, see [Packed strings](#packed-strings) |
 
 ## Layers

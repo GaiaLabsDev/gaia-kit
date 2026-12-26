@@ -25,7 +25,7 @@
 
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { listAsmFiles } from './notes-common.ts';
+import { labelOpeners, listAsmFiles } from './notes-common.ts';
 
 export type LabelKind = 'code' | 'table' | 'data';
 
@@ -96,7 +96,6 @@ export interface AsmTree {
 }
 
 const SEPARATOR = /^-{5,}\s*$/;
-const TOP = /^(\w+)\s+([\[{#`~|])/;
 const SUB = /^\s{2}(\w+):\s*(?:;.*)?$/;
 const INSTRUCTION = /^\s+([A-Z]{3})(?:\s|$)/;
 const TAG_ONLY = /;\s*\{\d+\}\s*$/;
@@ -114,6 +113,7 @@ export function kindOf(marker: string): LabelKind {
 
 /** Parse one extracted file. References are resolved later (they need the label set of the whole tree). */
 export function parseAsmFile(text: string, name: string, rel: string): AsmFile {
+    const TOP = new RegExp(`^(\\w+)\\s+([${labelOpeners()}])`);
     const lines = text.split(/\r?\n/);
     const segs = rel.split('/');
     const file: AsmFile = {

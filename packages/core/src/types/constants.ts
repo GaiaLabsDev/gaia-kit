@@ -65,15 +65,24 @@ export class RomProcessingConstants {
   public static readonly BANK_MIRROR_REGEX = /\.b([0-9A-F]{2})$/;
   public static readonly COMMA_SPACE = [',', ' ', '\t'];
   public static readonly ADDRESS_SPACE = ['@', '&', '^', '#', '$', '%', '*', '!'];
-  public static readonly SYMBOL_SPACE = [',', ' ', '\t', '<', '>', '(', ')', ':', '[', ']', '{', '}', '`', '~', '|'];
-  public static readonly LABEL_SPACE = ['[', '{', '#', '`', '~', '|', ':', '&', '^', '*'];
+  /** What ends a symbol; the delimiters of the region's string types end one too (symbolSpaceRegex) */
+  public static readonly SYMBOL_SPACE = [',', ' ', '\t', '<', '>', '(', ')', ':', '[', ']', '{', '}'];
+  /** What may follow a label on its line; so may the delimiter of any string type of the region (rs1-R16) */
+  public static readonly LABEL_SPACE = ['[', '{', '#', ':', '&', '^', '*'];
+  /**
+   * Characters a string type's delimiter may not be: they mean something else in the asm (an address, a struct, a
+   * command, an operator, a comment), or they are part of a name or a number. Any other single character may be one.
+   */
+  public static readonly NOT_A_DELIMITER = /[\sA-Za-z0-9_@$#&^*%!\[\]{}<>():,;+\-.=?'"\\/]/;
+  /** SYMBOL_SPACE and the given string delimiters, as one character class */
+  public static symbolSpaceRegex(delimiters: readonly string[]): RegExp {
+    return new RegExp(`[${[...RomProcessingConstants.SYMBOL_SPACE, ...delimiters].map(c => c.replace(/[\]\\^-]/g, '\\$&')).join('')}]`);
+  }
   public static readonly OBJECT_SPACE = ['<', '['];
   public static readonly COP_SPLIT_CHARS = [' ', '\t', ',', '(', ')', '[', ']', '$', '#'];
   // Pre-compiled regular expressions for parsing
   public static readonly WHITESPACE_REGEX = /[ \t]/;
   public static readonly COMMA_SPACE_REGEX = /[, \t]/;
-  public static readonly SYMBOL_SPACE_REGEX = /[, \t<>()\:\[\]{}`~|]/;
-  public static readonly LABEL_SPACE_REGEX = /[\[{#`~|:]/;
   public static readonly OBJECT_SPACE_REGEX = /[<\[]/;
   public static readonly ADDRESS_SPACE_REGEX = /[@&^#$%*!]/;
   /** Byte-of-address prefixes (`#$<label` low byte, `#$>label` high byte). Only in instruction operands: in data, `<` and `>` open and close a struct. */

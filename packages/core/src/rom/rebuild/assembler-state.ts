@@ -96,7 +96,7 @@ export class AssemblerState {
       throw new Error(`Line ${this.context.lineCount}: '${this.context.lineBuffer.split(/[\s,>]/)[0]}' needs a struct member of a module member type, not ${typeName ?? 'none'}`);
     }
     const text = this.context.lineBuffer.substring(1);
-    const end = text.search(RomProcessingConstants.SYMBOL_SPACE_REGEX);
+    const end = text.search(this.context.symbolSpaceRegex);
     const label = end >= 0 ? text.substring(0, end) : text;
     this.context.lineBuffer = end >= 0 ? text.substring(end).replace(/^[, \t]+/, '') : '';
     const block = this.context.currentBlock!;
@@ -168,6 +168,9 @@ export class AssemblerState {
   //   //this.context.blockIndex++;
   // }
 
+  /** What ends the number after + or - (a string delimiter cannot follow one) */
+  private static readonly NUMBER_END = RomProcessingConstants.symbolSpaceRegex([]);
+
   private static doMath(operand: string): string {
     const ix = operand.search(/[-+]/);
     if (ix >= 0) {
@@ -179,7 +182,7 @@ export class AssemblerState {
       if (valueStr.match(/^[a-fA-F0-9]+$/)) {
         const value = parseInt(valueStr, 16);
         
-        let endIx = operand.substring(ix + 1).search(RomProcessingConstants.SYMBOL_SPACE_REGEX);
+        let endIx = operand.substring(ix + 1).search(AssemblerState.NUMBER_END);
         endIx = endIx < 0 ? operand.length : (endIx + ix + 1);
 
         const number = parseInt(operand.substring(ix + 1, endIx), 16);
@@ -202,7 +205,7 @@ export class AssemblerState {
     const labelChar = operand[0];
 
     // If our operand starts with a label space character, create a label
-    if (!RomProcessingConstants.LABEL_SPACE.includes(labelChar)) {
+    if (!this.context.labelSpace.has(labelChar)) {
       return false;
     }
 
@@ -376,7 +379,7 @@ export class AssemblerState {
         }
 
         // Separate instructions into mnemonic and operand parts
-        const symbolIndex = this.context.lineBuffer.search(RomProcessingConstants.SYMBOL_SPACE_REGEX);
+        const symbolIndex = this.context.lineBuffer.search(this.context.symbolSpaceRegex);
         if (symbolIndex > 0) {
           mnemonic = this.context.lineBuffer.substring(0, symbolIndex);
           operand = this.context.lineBuffer.substring(symbolIndex).replace(/^[, \t]+/, '');

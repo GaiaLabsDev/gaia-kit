@@ -130,6 +130,23 @@ describe('blocks: file and add-block', () => {
         try { assert.deepEqual(gone.errors, []); assert.equal(gone.plan!.w.files.gfx, undefined); } finally { gone.cleanup(); }
     });
 
+    test('to-file makes the part note the block note of the file, and keeps it through a rename (terranigma-R13)', async () => {
+        const p = makeProject();
+        const blocks = JSON.parse(readFileSync(join(p.root, 'db-us/blocks.json'), 'utf-8'));
+        blocks.engine.blob_013880 = { start: 80000, end: 80100, type: 'Binary', scene: 'engine' };
+        writeJson(p.root, 'db-us/blocks.json', blocks);
+        writeJson(p.root, 'notes/partNotes/bank01.json', { blob_013880: 'Tiles of the diary.' });
+        const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [], log = console.log; console.log = () => {};
+        try {
+            const r = await planBlocks(project, [{ op: 'to-file', part: 'blob_013880', type: 'Bitmap', group: 'gfx' }, { op: 'file', name: 'blob_013880', rename: 'diary_tiles' }], errors, warnings);
+            assert.deepEqual(errors, []);
+            assert.equal(r!.w.notes.get('diary_tiles'), 'Tiles of the diary.');
+            assert.deepEqual([...r!.w.movedPartNotes], ['blob_013880']);
+            assert.match(r!.w.log.join('\n'), /the part note of blob_013880 becomes the block note of the file/);
+        } finally { console.log = log; p.cleanup(); }
+    });
+
     test('a file takes a new name in its place (blazer-R4)', async () => {
         const two = { gfx: { '': { a: { start: 1000, end: 2000, type: 'Bitmap' }, b: { start: 2000, end: 2100, type: 'Bitmap' } } } };
         const r = await plan([{ op: 'file', name: 'a', rename: 'title_logo' }], two);
@@ -420,6 +437,16 @@ describe('blocks: a block named like its only part', () => {
         } finally { r.cleanup(); }
     });
 
+    test('a cut at an offset that rewrites.json rewrites warns with the operation that removes it (rs1-R17)', async () => {
+        const r = await plan([{ op: 'rewrites', set: { '40050': 40000 } }, { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.match(r.warnings.join('\n'), /references to 'diary_tail' do not print its name: add \{ "op": "rewrites", "set": \{ "40050": null \} \}/);
+        } finally { r.cleanup(); }
+        const clean = await plan([{ op: 'rewrites', set: { '40052': 40000 } }, { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }]);
+        try { assert.doesNotMatch(clean.warnings.join('\n'), /rewrites/); } finally { clean.cleanup(); }
+    });
+
     test('a type change gives a part with a generated name the generated name of its new type (terranigma-R8)', async () => {
         const r = await plan([
             { op: 'split-part', part: 'diary_like', at: 40050, name: 'binary_009C72' },
@@ -435,6 +462,25 @@ describe('blocks: a block named like its only part', () => {
             // a part already Code takes its name with a type operation of the same type
             assert.ok(parts.includes('code_009C7C') && !parts.includes('binary_009C7C'));
             assert.deepEqual([...r.plan!.w.partRenames], [['binary_009C72', 'code_009C72'], ['binary_009C7C', 'code_009C7C']]);
+        } finally { r.cleanup(); }
+    });
+
+    test('every type has its generated name: a type change, and generated-names for parts typed long ago (terranigma-R14)', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'binary_009C72' },
+            { op: 'split-part', part: 'binary_009C72', at: 40060, name: 'binary_009C7C' },
+            { op: 'split-part', part: 'binary_009C7C', at: 40070, name: 'loc_009C86' },
+            { op: 'type', part: 'binary_009C72', type: 'Text' },
+            { op: 'type', part: 'text_009C72', type: 'actor-header' },
+            { op: 'generated-names' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, []);
+            const parts = Object.values<any>(r.plan!.w.blocks.engine).flatMap(b => Object.keys(b.parts));
+            assert.ok(parts.includes('actor_header_009C72'), 'binary_ -> text_ -> actor_header_, as the type changes');
+            assert.ok(parts.includes('thinker_def_009C7C') && parts.includes('thinker_def_009C86'), 'split parts keep the type of diary_like');
+            assert.ok(parts.includes('diary_like'), 'a name of its own stays');
+            assert.match(r.plan!.w.log.join('\n'), /2 part\(s\) took the generated name of their type/);
         } finally { r.cleanup(); }
     });
 

@@ -139,7 +139,7 @@ function sanityOf(project: Project, tree: AsmTree): SanityReport {
     for (const p of parts) count.set(p.block, (count.get(p.block) ?? 0) + 1);
     // a block note explains a part only when the part is the whole block
     const explained = (p: SanityPart) => partNotes[p.name] !== undefined || (count.get(p.block) === 1 && blockNotes[p.block] !== undefined);
-    return mapSanity({ tree, parts, types: read('types.json') as Record<string, string>, structs: project.structs ?? read('structs.json'), ownStructs: Object.keys(read('structs.json')), offsets, explained });
+    return mapSanity({ tree, parts, types: read('types.json') as Record<string, string>, rewrites: read('rewrites.json') as Record<string, number>, structs: project.structs ?? read('structs.json'), ownStructs: Object.keys(read('structs.json')), offsets, explained });
 }
 
 export function runAudit(project: Project, options: AuditOptions): boolean {

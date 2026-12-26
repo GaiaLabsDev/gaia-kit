@@ -31,6 +31,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DbGameRomModule } from '@gaialabs/core';
 import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree, replaceWords } from '../lib/asm-index.ts';
+import { addStringDelimiters } from '../lib/notes-common.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import { findOverruns, opcodeTable } from '../lib/overruns.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
@@ -240,7 +241,10 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     const extracted = join(dir, 'extracted');
     // with the state marker that the byte-exact test asks for
     const keep = (step: string) => process.env.GAIA_BLOCKS_KEEP ? join(dir, `${step}.log`) : undefined;
-    await quiet(async () => extractWithSweep(extracted, 'tagged', () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), romPath, extracted)), keep('extract'));
+    const module = moduleOf(db, s);
+    await quiet(async () => extractWithSweep(extracted, 'tagged', () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(module), romPath, extracted)), keep('extract'));
+    // a string type the spec adds may bring a delimiter of its own
+    addStringDelimiters(Object.values<{ delimiter?: unknown }>((module.strings ?? {}) as Record<string, { delimiter?: unknown }>).map(t => t?.delimiter));
     const tree = loadAsmTree(extracted);
     const assets = listAssetNames(extracted);
     let rom: Build['rom'] = null;

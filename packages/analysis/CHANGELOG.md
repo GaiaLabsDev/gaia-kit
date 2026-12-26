@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.5 (2026-12-26)
+
+- Release core 1.0.22
+- sanity: a rewrite from the first byte of a part, and a warning at split-part
+- analysis: the readers of the extract take the delimiters of the string types
+- rebuild: what may follow a label comes from the string types
+- strings: the rebuild writes modified characters, and refuses unknown ones
+- blocks: a part takes the generated name of any type, and generated-names
+- blocks to-file: the part note becomes the block note of the file
+- metrics: a string that runs on into the next one with [>] fits its range
+- analysis: needs view 0.1.1, which has encodePng
+- guide 10, view: codecs of a game stay in its folder, and how to check them
+
 ## 0.2.4 (2026-12-26)
 
 - blocks: split blocks-edit.ts by kind of operation

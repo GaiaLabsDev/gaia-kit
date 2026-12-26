@@ -154,8 +154,8 @@ import type { Project } from '../project.ts';
 
 import { bankOfStart, check, eolOf, groupOf, isSorted, loadNoteBanks, minStart, partOwner, validateStructure, walk, withEol, writeBlocks } from './blocks-work.ts';
 import type { BlocksOptions, BlocksResult, Raw, Work } from './blocks-work.ts';
-import { opAddBlock, opMerge, opMovePart, opRename, opSet, opType } from './ops-blocks.ts';
-import { chainErrors, fileOverlaps, opFile, opFileTail, opToFile, serializeFiles } from './ops-files.ts';
+import { opAddBlock, opGeneratedNames, opMerge, opMovePart, opRename, opSet, opType } from './ops-blocks.ts';
+import { chainErrors, fileEntries, fileOverlaps, opFile, opFileTail, opToFile, serializeFiles } from './ops-files.ts';
 import { opJoinParts, opPart, opSplitPart } from './ops-parts.ts';
 export { serializeBlocks, writeBlocks } from './blocks-work.ts';
 export type { BlocksOptions, BlocksResult } from './blocks-work.ts';
@@ -203,6 +203,8 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         touched: new Set(),
         files: structuredClone(currentFiles),
         toFiles: new Set(),
+        partNotes: new Map([...loadNoteBanks(project, 'partNotes').values()].flatMap(data => Object.entries(data))),
+        movedPartNotes: new Set(),
         joined: new Set(),
         partRenames: new Map(),
         renamedFiles: new Set(),
@@ -231,6 +233,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
             case 'split-part': opSplitPart(w, spec, where, errors, warnings, fileNames); break;
             case 'join-parts': opJoinParts(w, spec, where, errors); break;
             case 'type': opType(w, spec, where, errors); break;
+            case 'generated-names': opGeneratedNames(w); break;
             // a file type that an earlier json operation of this spec adds counts
             case 'to-file': opToFile(w, spec, where, errors, fileNames, w.json.current('fileTypes') ?? fileTypes); break;
             case 'file-tail': opFileTail(w, spec, where, errors, fileNames); break;
@@ -330,9 +333,12 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     if (errors.length > 0) return report(project, result, options);
 
     // ------------------------------------------------------------------ block notes: the key follows the block, and lives in the bank of the block's first byte
+    const filesAfter = fileEntries(w.files);
     const noteKeyBank = (key: string): number => {
         const g = groupOf(w, key);
-        return g === null ? (noteBankOf.get(key) ?? 0) : bankOfStart(minStart(w.blocks[g][key]));
+        if (g !== null) return bankOfStart(minStart(w.blocks[g][key]));
+        const file = filesAfter.get(key);   // a file's block note lives in the bank of its first byte too
+        return file ? bankOfStart(file[2].start) : (noteBankOf.get(key) ?? 0);
     };
 
     // ------------------------------------------------------------------ verification (scratch extract + rebuild, before and after)
@@ -409,12 +415,13 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         writes.set(p, withEol(serializeJson(next), noteEol(bank, 'blockNotes')));
         perFile.push([rel(p), Object.keys(next).length]);
     }
-    if (textMap.size > 0) {
+    if (textMap.size > 0 || w.movedPartNotes.size > 0) {
         for (const kind of ['partNotes', 'comments']) {
             for (const [bank, data] of loadNoteBanks(project, kind)) {
                 let n = 0;
                 const out: Record<string, string> = {};
                 for (const [k, v] of Object.entries(data)) {
+                    if (kind === 'partNotes' && w.movedPartNotes.has(k)) { n++; continue; }
                     const nk = kind === 'partNotes' ? (w.partRenames.get(k) ?? k) : k;
                     const nv = replaceWords(v, textMap);
                     if (nv !== v || nk !== k) n++;

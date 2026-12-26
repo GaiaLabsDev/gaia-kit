@@ -4,6 +4,34 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · rs1-R17 · audit --sanity, blocks
+A reference to the first byte of a part that prints as the part before it plus a distance (`field_tile_atlas_descriptors+2000, X`) comes from a rewrites.json entry at that offset, mostly one from before a `split-part` cut there. `audit --sanity` lists them as `rewrite-at-part`, and `split-part` at such an offset warns with the operation that removes it.
+Run: `npm run audit rs1 -- --sanity`. Expect: `rewrite-at-part` 3 (field_tile_attributes, scene_object_templates, ...). A `blocks` spec `[{ "op": "rewrites", "set": { "837632": null, "111037": null } }]` as a dry run: byte-exact, 10 labels read with the part's own name.
+
+## 2026-12-26 · rs1-R16 · string delimiters
+The rebuild takes what may follow a label, and what ends a symbol, from the delimiters of the region's string types instead of a fixed list of `` ` ``, `~` and `|`: a fourth string type with a delimiter such as `¦` assembles. A delimiter that means something else in the asm (`@`, `$`, `#`, `[`, a letter ...), or two types with the same one, stops the load with an error that names it (core guide 09, "delimiter"). The analysis commands read the delimiters from the region's `stringTypes.json` too (and `blocks` from a string type its spec adds), so notes, names, port and the label check of `blocks` see such a label.
+Run: the Case of rs1-R16 (`local/rs1/specs/r161-staff-roll.json` with `"delimiter": "¦"`). Expect: the dry run passes, with the byte-exact test, and no "named label(s) disappear: staff_roll_text".
+
+## 2026-12-26 · robotrek-R6 · rebuild of strings
+The rebuild writes a character that a `modifiers` byte makes (dakuten: `が`) as its base character and that byte, as the ROM has it; before, it dropped the character and everything after it moved. A character the string type cannot write now stops the rebuild with "'<c>' is in no layer of the type, and no modifier makes it" instead of vanishing.
+Run: the Case of robotrek-R6 (`local/robotrek/specs/jp-unk36-end.json` as a dry run). Expect: the kana grid at 01E71A rebuilt byte for byte; the byte-exact test no longer lists chunk_018000 from 01E787 (68 bytes differ instead of 5997, none of them in a string).
+
+## 2026-12-26 · terranigma-R14 · blocks
+A part named `binary_X`, `code_X` or `loc_X` takes the generated name of its own type when a `type` operation sets it, for every type now (`text_X`, `actor_header_X`), not only Code and Binary. `{ "op": "generated-names" }` does it for every such part of the region at once, without names entries.
+Run: `npm run blocks -- <spec with [{ "op": "generated-names" }]> --dry-run`. Expect: "N part(s) took the generated name of their type", the byte-exact test passing, and all labels identical apart from the renamed ones (terranigma eu: 3117).
+
+## 2026-12-26 · terranigma-R13 · blocks
+`to-file` makes the part note of the part the block note of the new file, in the bank of the file's first byte, and a `file` rename takes it along: no orphan part note for `merge --check` any more. Where the part also had a block note, the part note stays and the log says so.
+Run: a `to-file` dry run of a part with a part note. Expect: "note     the part note of <part> becomes the block note of the file" in the log, and afterwards `merge --check` without an orphan.
+
+## 2026-12-26 · blazer-R6 · metrics
+A string that ends in `[>]` and runs on into the next string, as core guide 09 describes, fits its range: it is no longer listed as "the text has no end of its own". One whose `[>]` runs into anything else still is.
+Run: `npm run metrics blazer jp`. Expect: "does not fit the type: 3", the [1A] and [FF] strings only.
+
+## 2026-12-26 · guide 10 · codecs of a game and how to check them
+A codec of a game stays in the game's code module and gives a view format (indexed-image, palette, tilemap) where it can, so that render draws it. Check every codec with your eyes, not only with the byte test: render for a view format, Board and encodePng of @gaialabs/view in a local script for a scene. No PNG encoders or renderers of your own.
+Run: `npm run render -- --game=<game> --region=<region> <a file whose view is a codec of the game>`. Expect: a PNG, or "render cannot draw" for a format of the game's own, which a script with Board draws.
+
 ## 2026-12-26 · audit · --unnamed
 `audit --unnamed` lists the labels that still have a numbered name (`code_00BA4B`, `trigger_list_0537FC`) and that something refers to, most references first, with the first lines of each; `--kind=<kind>` keeps one kind, `--json=<path>` writes all. It replaces game scripts that list unnamed labels.
 Run: `npm run audit -- --unnamed --top=10`. Expect: "N referenced label(s) with an automatic name", then ten labels with their references and first lines.

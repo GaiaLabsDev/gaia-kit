@@ -66,6 +66,10 @@ export class Assembler {
   public freedFiles = new Set<string>();
   public eof: boolean = false;
   public strDelimRegex: RegExp;
+  /** What ends a symbol: RomProcessingConstants.SYMBOL_SPACE and the delimiters of the region's string types */
+  public readonly symbolSpaceRegex: RegExp;
+  /** What may follow a label: RomProcessingConstants.LABEL_SPACE and the delimiters of the region's string types */
+  public readonly labelSpace: ReadonlySet<string>;
   public conditionFiles: string[];
   private conditionStack: Array<{ exit: boolean; parentFailing: boolean }> = [];
   private failCondition: boolean = false;
@@ -77,6 +81,8 @@ export class Assembler {
     this.lines = file.textData!.split(/\r?\n/);
     this.stringProcessor = new StringProcessor(this);
     this.strDelimRegex = new RegExp(`[${this.root.stringDelimiters.map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')}]`);
+    this.symbolSpaceRegex = RomProcessingConstants.symbolSpaceRegex(this.root.stringDelimiters);
+    this.labelSpace = new Set([...RomProcessingConstants.LABEL_SPACE, ...this.root.stringDelimiters]);
     this.conditionFiles = conditionFiles;
   }
 
@@ -364,7 +370,7 @@ export class Assembler {
     }
 
     let hex: string;
-    const symbolIx = this.lineBuffer.search(RomProcessingConstants.SYMBOL_SPACE_REGEX);
+    const symbolIx = this.lineBuffer.search(this.symbolSpaceRegex);
     if (symbolIx >= 0) {
       hex = this.lineBuffer.substring(0, symbolIx);
       this.lineBuffer = this.lineBuffer.substring(symbolIx).replace(/^[, \t]+/, '');

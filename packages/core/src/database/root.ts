@@ -7,6 +7,7 @@ import { DbStruct } from './structs';
 import { DbAddressingMode } from './addressingMode';
 import { DbStringType, DbStringCommand, DbStringDictionary } from './strings';
 import { CopDef } from './cop';
+import { RomProcessingConstants } from '../types/constants';
 import { listDirectory, readFileAsBinary, saveFileAsText, saveFileAsBinary, readFileAsText } from '../utils';
 import { DbPart } from './parts';
 import { DbTransform } from './transforms';
@@ -240,6 +241,9 @@ export class DbRootUtils {
       }, {} as Record<string, DbStringDictionary>);
       const st = new DbStringType({...stringType, name, commands, dictionaries});
       acc[name] = st;
+      if (typeof st.delimiter !== 'string' || [...st.delimiter].length !== 1 || RomProcessingConstants.NOT_A_DELIMITER.test(st.delimiter))
+        throw new Error(`stringTypes.json: the delimiter of ${name}, ${JSON.stringify(st.delimiter)}, must be one character that means nothing else in the asm (not a letter, digit, space or one of @ $ # & ^ * % ! [ ] { } < > ( ) : , ; + - . = ? ' " \\ /)`);
+      if (stringDelimiterLookup[st.delimiter]) throw new Error(`stringTypes.json: ${name} and ${stringDelimiterLookup[st.delimiter].name} have the same delimiter ${st.delimiter}`);
       stringDelimiterLookup[st.delimiter] = st;
       stringDelimiterList.push(st.delimiter);
       return acc;

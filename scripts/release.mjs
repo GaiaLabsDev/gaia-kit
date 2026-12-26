@@ -3,8 +3,10 @@
 //   npm run release <core|view|analysis> [patch|minor|major|x.y.z]   test, write the report, commit (-- --dry-run: change nothing)
 //   npm run release:check                                       what would be published, and what keeps it from it
 //
+// A release raises the range of the kit packages that depend on it and changed since their own last release (raiseDependents)
+//
 // On GitHub: `release.mjs stage` also sends what is ready to npm's staging area, where User approves it.
-// `release.mjs tag` adds the Git tag and GitHub release of versions that are on npm.
+// `release.mjs tag [--wait=<minutes>]` adds the Git tag and GitHub release of versions that are on npm.
 //
 // releases/<package>.json is the report: what was tested, and Git's ID of the tested folder. If a file of the package
 // changes later, the ID is another one and the report no longer counts. gaia-games has the same for its games.
@@ -12,6 +14,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 export const PACKAGES = ['core', 'view', 'analysis'];
@@ -111,6 +114,26 @@ function check(root, stage) {
     return !states.some(s => ['blocked', 'failed'].includes(s.state));
 }
 
+/**
+ * The kit packages that depend on `id` and changed since their own last release get `^<version>` as their range of it:
+ * their new code may use what this release adds, and an older install must not satisfy them. One that did not change
+ * keeps its range, and its version: what is on npm still works with the old one. Returns what was raised.
+ */
+export function raiseDependents(root, id, version) {
+    const { name } = readJson(join(root, 'packages', id, 'package.json')), raised = [];
+    for (const other of PACKAGES.filter(p => p !== id)) {
+        const path = join(root, 'packages', other, 'package.json'), text = readFileSync(path, 'utf-8'), pkg = JSON.parse(text);
+        const field = ['dependencies', 'peerDependencies'].find(f => pkg[f]?.[name] !== undefined);
+        if (!field || pkg[field][name] === `^${version}`) continue;
+        const report = existsSync(join(root, reportPath(other))) ? readJson(join(root, reportPath(other))) : null;
+        if (report?.folder === folderId(root, other)) continue;
+        const from = pkg[field][name], key = name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+        writeFileSync(path, text.replace(new RegExp(`("${key}":\\s*")[^"]*"`), (_, start) => `${start}^${version}"`));
+        raised.push({ id: other, field, from, to: `^${version}` });
+    }
+    return raised;
+}
+
 /** `## Unreleased` of CHANGELOG.md gets the version. Without that section, the commits since the last report are listed. */
 export function changelogWith(text, version, date, commits) {
     const heading = `## ${version} (${date})`, old = text ?? '# Changelog\n';
@@ -144,7 +167,7 @@ function release(root, id, step, dryRun) {
     if (npmVersions(name).includes(version)) throw new Error(`${name} ${version} is on npm already: npm run release ${id} patch (or minor, major)`);
 
     const temp = mkdtempSync(join(tmpdir(), 'gaia-release-'));
-    const files = [join(folder, 'package.json'), join(folder, 'CHANGELOG.md'), ...(id === 'core' ? [join(folder, 'src/version.ts')] : []), join(root, reportPath(id))];
+    const files = [join(folder, 'package.json'), join(folder, 'CHANGELOG.md'), ...(id === 'core' ? [join(folder, 'src/version.ts')] : []), join(root, reportPath(id)), ...PACKAGES.filter(p => p !== id).map(p => join(root, 'packages', p, 'package.json'))];
     const before = new Map(files.map(f => [f, existsSync(f) ? readFileSync(f) : null]));
     const run = (...args) => { if (npm(args, { cwd: root, stdio: 'inherit' }).status !== 0) throw new Error(`no release: npm ${args.join(' ')} failed`); };
     let done = false;
@@ -154,6 +177,8 @@ function release(root, id, step, dryRun) {
         const last = git(root, ['log', '-1', '--format=%H', '--', reportPath(id)]);
         const commits = last ? git(root, ['log', '--format=%s', '--no-merges', `${last}..HEAD`, '--', `packages/${id}`]).split('\n').filter(Boolean) : [];
         writeFileSync(log, changelogWith(existsSync(log) ? readFileSync(log, 'utf-8') : undefined, version, date, commits));
+        const raised = raiseDependents(root, id, version);
+        for (const r of raised) console.log(`${r.id} changed since its last release: its ${r.field} on ${name} goes from ${r.from} to ${r.to}`);
         run('run', 'build');   // also writes src/version.ts
         run('run', 'type-check');
         run('test');
@@ -166,9 +191,10 @@ function release(root, id, step, dryRun) {
         if (problems.length) throw new Error(`no release: ${problems.join('; ')}`);
         console.log(`\n${readFileSync(join(root, reportPath(id)), 'utf-8')}`);
         if (dryRun) { console.log(`Dry run: ${name} ${version} could be released. Nothing was changed.`); return true; }
-        git(root, ['add', '--', `packages/${id}`, reportPath(id)]);
+        git(root, ['add', '--', `packages/${id}`, reportPath(id), ...raised.map(r => `packages/${r.id}/package.json`)]);
         git(root, ['commit', '-m', `Release ${id} ${version}`]);
         done = true;
+        if (raised.length) console.log(`Raised in the same commit: ${raised.map(r => `${r.id} (${r.to})`).join(', ')}. Release ${raised.map(r => r.id).join(', ')} after this one, so that npm has the range too`);
         console.log(`Committed: Release ${id} ${version}\nNext: push dev, then open a pull request from dev to main. Merging it stages the package on npm.`);
         return true;
     } finally {
@@ -181,26 +207,61 @@ function release(root, id, step, dryRun) {
     }
 }
 
-/** For versions that are on npm and have no tag: npm shows a version only once User approved it */
-function tag(root) {
-    const tags = new Set(git(root, ['tag', '--list']).split('\n'));
-    for (const id of PACKAGES.filter(id => existsSync(join(root, reportPath(id))))) {
-        const { version } = readJson(join(root, reportPath(id))), { name } = readJson(join(root, 'packages', id, 'package.json')), label = `${id}-v${version}`;
-        if (tags.has(label) || !npmVersions(name).includes(version)) continue;
-        const commit = git(root, ['log', '-1', '--format=%H', '--', reportPath(id)]);
-        const log = git(root, ['show', `${commit}:packages/${id}/CHANGELOG.md`]), start = log.indexOf(`## ${version} (`), end = log.indexOf('\n## ', start + 1);
-        execFileSync('gh', ['release', 'create', label, '--target', commit, '--title', `${name} ${version}`, '--notes', start < 0 ? '' : log.slice(log.indexOf('\n', start), end < 0 ? undefined : end).trim()], { cwd: root, stdio: 'inherit' });
-        console.log(`Tagged ${label}`);
+/** Each version of a package that a commit of this branch released: [{ version, commit }], the oldest first */
+function releasedVersions(root, id) {
+    const found = new Map();
+    for (const commit of git(root, ['log', '--format=%H', '--', reportPath(id)]).split('\n').filter(Boolean)) {
+        let version;
+        try { ({ version } = JSON.parse(git(root, ['show', `${commit}:${reportPath(id)}`]))); } catch { continue; }   // the commit that removed it
+        if (version && !found.has(version)) found.set(version, commit);   // tested twice: the later one was published
     }
-    return true;
+    return [...found].map(([version, commit]) => ({ version, commit })).reverse();
+}
+
+const gh = (root, args) => execFileSync('gh', args, { cwd: root, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+/**
+ * Tag and GitHub release for every version that is on npm and has none, not only the newest: two versions can be released
+ * before this runs. npm shows a version only once User approved it, and tells nobody, so `wait` looks again every minute
+ * for that many minutes while the newest one is missing. GitHub refuses a new tag on a commit whose workflow files differ
+ * from those of main; then the error says how to push the tag by hand, and the next run adds the release to it.
+ */
+export async function tag(root, { wait = 0, versionsOf = npmVersions, github = gh, pause = 60_000, log: say = console.log } = {}) {
+    const ids = PACKAGES.filter(id => existsSync(join(root, reportPath(id)))), refused = new Set();
+    for (let minute = 0; ; minute++) {
+        const tags = new Set(git(root, ['tag', '--list']).split('\n')), releases = new Set(JSON.parse(github(root, ['release', 'list', '--limit', '1000', '--json', 'tagName'])).map(r => r.tagName)), missing = [];
+        for (const id of ids) {
+            const { name } = readJson(join(root, 'packages', id, 'package.json')), onNpm = versionsOf(name), all = releasedVersions(root, id), newest = all.at(-1)?.version;
+            if (newest && !onNpm.includes(newest)) missing.push(`${name} ${newest}`);
+            for (const { version, commit } of all) {
+                const label = `${id}-v${version}`;
+                if (releases.has(label) || refused.has(label) || !onNpm.includes(version)) continue;
+                const log = git(root, ['show', `${commit}:packages/${id}/CHANGELOG.md`]), start = log.indexOf(`## ${version} (`), end = log.indexOf('\n## ', start + 1);
+                const notes = start < 0 ? '' : log.slice(log.indexOf('\n', start), end < 0 ? undefined : end).trim();
+                try {
+                    github(root, ['release', 'create', label, ...(tags.has(label) ? ['--verify-tag'] : ['--target', commit]), ...(version === newest ? [] : ['--latest=false']), '--title', `${name} ${version}`, '--notes', notes]);
+                    say(`Released ${label}`);
+                } catch (error) {
+                    refused.add(label);
+                    say(`GitHub refused ${label}: ${`${error.stderr ?? ''}`.trim() || error.message}\n  To add the tag by hand: git push origin ${commit}:refs/tags/${label}`);
+                }
+            }
+        }
+        if (!missing.length || minute >= wait) {
+            if (missing.length) say(`Not on npm yet: ${missing.join(', ')}`);
+            return !refused.size;
+        }
+        if (!minute) say(`Waiting up to ${wait} minutes for the approval on npmjs.com: ${missing.join(', ')}`);
+        await sleep(pause);
+    }
 }
 
 if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
     const root = resolve(import.meta.dirname, '..'), [command, id, step] = process.argv.slice(2).filter(a => !a.startsWith('--'));
     try {
-        const run = { prepare: () => release(root, id, step, process.argv.includes('--dry-run')), check: () => check(root, false), stage: () => check(root, true), tag: () => tag(root) }[command];
+        const run = { prepare: () => release(root, id, step, process.argv.includes('--dry-run')), check: () => check(root, false), stage: () => check(root, true), tag: () => tag(root, { wait: Number(process.argv.find(a => a.startsWith('--wait='))?.slice(7) ?? 0) }) }[command];
         if (!run) throw new Error('usage: npm run release <core|view|analysis> [patch|minor|major|x.y.z], npm run release:check');
-        if (!run()) process.exitCode = 1;
+        if (!await run()) process.exitCode = 1;
     } catch (error) {
         console.error(`Error: ${error.message}${error.stderr ? `\n${error.stderr}` : ''}`);
         process.exitCode = 1;

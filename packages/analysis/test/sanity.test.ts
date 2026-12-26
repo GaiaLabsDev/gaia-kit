@@ -91,3 +91,10 @@ test('a range that becomes a file takes its types entries along', () => {
         assert.equal(edits.size - edits.idle, 1);
     } finally { p.cleanup(); }
 });
+
+test('a rewrite from the first byte of a part prints its references as another label plus a distance (rs1-R17)', () => {
+    const r = sanity('Main {\n    RTS ; {0}\n}\n', [part('Main', 0, 16, 'Code'), part('descriptors', 16, 32, 'Word'), part('attributes', 32, 48, 'Word')],
+        { rewrites: { 32: 16, 40: 32 } });
+    assert.deepEqual(hits(r, 'rewrite-at-part'), [32], 'one inside a part is the usual index base, not a hit');
+    assert.match(r.checks.find(c => c.id === 'rewrite-at-part')!.hits[0].text, /rewritten to descriptors\+10/);
+});
