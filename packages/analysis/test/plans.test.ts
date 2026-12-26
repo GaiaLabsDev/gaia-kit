@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addLines, appendEntry, nextId, parseMessages, parseRequests, planRegressions, setDone, setStatus, statusProblem, updatePlanFile } from '../src/plans/plans.ts';
+import { addLines, appendEntry, nextId, parseFeedback, parseMessages, parseRequests, planRegressions, setDone, setStatus, statusProblem, updatePlanFile } from '../src/plans/plans.ts';
 
 const REQUESTS = '# Requests\n\nIntro.\n\n- [ ] R1 {built tools/iog-r1 a1b2c3d} `blocks`: a\n  Case: x\n  Kit (2026-12-26, built): on the branch.\n\n- [x] R2 {declined} b\n- [ ] R3 c\n';
 
@@ -88,4 +88,12 @@ for (let i = 0; i < 15; i++) updatePlanFile(${JSON.stringify(path)}, t => addLin
         assert.equal(r2.body.length, 15);
         assert.equal(updatePlanFile(path, t => t), readFileSync(path, 'utf-8'));
     } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('feedback has its date, region, kind and title', () => {
+    assert.deepEqual(parseFeedback('# Feedback\n\n- [ ] F1 (2026-12-27, jp, pitfall) `blocks --dry-run`: a\n  What happened.\n- [x] F2 free text\n').map(f => [f.short, f.done, f.date, f.region, f.kind, f.title, f.body]), [
+        ['F1', false, '2026-12-27', 'jp', 'pitfall', '`blocks --dry-run`: a', ['What happened.']],
+        ['F2', true, null, null, null, 'F2 free text', []],
+    ]);
+    assert.deepEqual(planRegressions('- [ ] F1 (2026-12-27, jp, idea) a\n  Kit (2026-12-27, noted): b\n', '- [ ] F1 (2026-12-27, jp, idea) a\n', 'feedback'), ['F1 lost 1 line(s): "Kit (2026-12-27, noted): b"']);
 });

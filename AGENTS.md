@@ -78,6 +78,24 @@ For example `kit R4 accepted "analysis only (blocks-verify.ts)"`, `kit R4 built 
 | `{built <branch> <commit>}` | you | Committed and tested on your branch, waiting for User |
 | `{released <commit>}` | you | Merged into `dev` and in the build the mapping agents run. The asker retests and ticks `[x]` |
 
+### Feedback
+
+Mapping agents also write `local/<game>/plans/feedback.md` (format: AGENTS.md of gaia-games, "Feedback"): what works, what slows them down, their mistakes and ideas. `npm start` lists the open entries under the requests, oldest first. Read them at the start of a session, and answer each, in gaia-games:
+
+```powershell
+npm run feedback <game> -- kit F<n> <answer> "<what you did or will do>"
+```
+
+| Answer | Means | Entry |
+|---|---|---|
+| `planned` | A change on the plan; say which | Stays open |
+| `request` | Made into a request; name it | Stays open |
+| `done` | Changed in dev; name the commit or guide page | Closed |
+| `noted` | True, no change now; say why | Closed |
+| `no-change` | Not a problem of the tools; say what to do instead | Closed |
+
+A `pitfall` that two games report is a guide page to repair at the place the agent was reading, or a check. Never answer by changing the entry's text.
+
 ### Requests for GaiaMesen
 
 A request with the topic `mesen` is for the Mesen MCP server, not for these tools ([03](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#report-a-problem-or-ask-for-a-tool)). Triage it the same way, with the server: the asker's call again, `MCP_README.md` of GaiaMesen, the same thing done another way. A change is made in GaiaMesen, in the same way as here:

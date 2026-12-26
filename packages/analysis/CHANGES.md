@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · feedback · tell the tools agent how it works
+`npm run feedback` writes `plans/feedback.md`, which the tools agent reads at its start and answers: what saved you time (`works`), what slows you down (`friction`), a mistake of yours and how you found it (`pitfall`), an `idea`. At most one entry per session; say what it cost and what would have helped.
+Run: `npm run feedback <game> -- new works "<title>" "<what happened>"`. Expect: "F1: written in ..., and committed there".
+
 ## 2026-12-26 · requests, messages · one entry at a time
 `plans/requests.md` and `plans/messages.md` are changed with `npm run request` and `npm run message` of gaia-games (with its next tool update), never with an editor: an editor writes back the copy it read, and that reset statuses and lost `Kit` lines. Each call locks the file, changes one entry and commits that file in `local/<game>/` at once. `npm run commit` refuses a change to them that goes backwards: a status, a tick, or a `Kit`, `Retest`, `Note`, `Done` or `Withdrawn` line that is gone. Your own Case text may still change.
 Run: `npm run request <game>`. Expect: your open requests. Then, for a retest, `npm run request <game> -- done R<n>` or `-- reopen R<n> "<what you saw>"`; it says "changed ..., and committed there".
