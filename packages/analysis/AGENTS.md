@@ -37,7 +37,7 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | You want to | Use |
 |---|---|
 | See what is unmapped or undocumented, or who references a block | `audit` |
-| Give a label a real name | `names` |
+| Give a label a real name | `names`; which first: `audit --unnamed` |
 | Explain a block, a routine or a line | `merge` |
 | Find notes that no longer point at anything | `merge --check` |
 | Group routines into modules, cut or retype data, rename a block | `blocks` |
@@ -75,11 +75,11 @@ Read-only. Run it first to choose what to work on, and again to measure progress
 
 ```
 audit                    summary: coverage per group, most referenced labels, group matrix, findings
-audit --blocks           one row per block (add --group=<name>)
+audit --blocks           one row per block, with its group
 audit --block=<name>     one block: its labels, notes, includes and references
-audit --matrix           file-to-file references, sorted by count (--top=N)
 audit --suspects         every place that is likely wrong although the bytes are right
 audit --sanity           where the map contradicts itself or leaves out what it knows, with reasons and remedies
+audit --unnamed          labels that still have a numbered name, most referenced first (--kind=code for one kind)
 audit --json=<path>      the full report as JSON
 ```
 
@@ -230,6 +230,7 @@ merge --prune <orphans.json> [--dry-run]
 - A text is a string or an array of lines (strings only). `null` removes the entry.
 - `expect` is text that the instruction line must contain. Use it on every comment: it catches an offset that is off by one line.
 - To change part of a long note: `{ "edit": [ { "find": "old text", "with": "new text" } ] }`. `find` must occur exactly once. Add `"until": "..."` to replace everything from `find` up to that text.
+- To add to a note and keep what it says: `{ "add": "One more sentence." }` puts the text behind it, after a space; `{ "add": ["", "A new paragraph."] }` on lines of its own. Without a note, the text becomes the note. Text the note already holds is refused, so a spec run twice adds nothing. `edit` and `add` go together: the edits first.
 
 `--check` compares the stored notes with the extraction. It reports orphans (a note whose label or line is gone), duplicates and notes in the wrong bank file. `--prune` removes only keys that `--check` reports:
 

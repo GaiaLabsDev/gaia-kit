@@ -32,7 +32,7 @@
  *   }
  *
  * Partial edits: instead of the full text, a note may be { "edit": [ { "find": "...", "with": "..." } ] }
- * (optionally "until": "..." to replace a whole section); see applyEditOps.
+ * (optionally "until": "..." to replace a whole section), and { "add": "..." } to add to it; see applyEditOps.
  *
  * Where each entry lands:
  *   - block note  -> notes/blockNotes/bankNN.json, key = file name without .asm
@@ -180,24 +180,30 @@ function fmt(c: Counts): string {
  * (not including) the first `until` after it is replaced. `with` may be a string or an array of lines; "" deletes.
  */
 interface NoteTextEdit { find: string; until?: string; with: string | string[] }
-interface NoteEditOps { edit: NoteTextEdit[] }
+/** `add`: text after the note, behind a space (a string) or on lines of its own (an array); the note when there is none */
+interface NoteEditOps { edit?: NoteTextEdit[]; add?: string | string[] }
 
 /** What is wrong with a note value of the spec: null, a string, an array of strings, or `{ "edit": [...] }` */
 export function noteValueProblem(v: unknown): string | null {
     if (v === null || typeof v === 'string') return null;
     if (Array.isArray(v)) return v.every(l => typeof l === 'string') ? null : 'an array must hold lines of text (strings); to change part of a note use { "edit": [ { "find": ..., "with": ... } ] }';
-    if (isEditOps(v)) return v.edit.every(o => o && typeof o === 'object' && typeof (o as any).find === 'string' && (typeof (o as any).with === 'string' || Array.isArray((o as any).with))) ? null : 'each edit needs "find" (text) and "with" (text)';
-    return 'must be text, an array of lines, null, or { "edit": [...] }';
+    if (isEditOps(v)) {
+        if (v.add !== undefined && !(typeof v.add === 'string' && v.add !== '' || Array.isArray(v.add) && v.add.length && v.add.every(l => typeof l === 'string'))) return '"add" must be text or an array of lines';
+        if (v.edit === undefined) return null;
+        if (!Array.isArray(v.edit)) return '"edit" must be an array of { "find": ..., "with": ... }';
+    }
+    if (isEditOps(v)) return v.edit!.every(o => o && typeof o === 'object' && typeof (o as any).find === 'string' && (typeof (o as any).with === 'string' || Array.isArray((o as any).with))) ? null : 'each edit needs "find" (text) and "with" (text)';
+    return 'must be text, an array of lines, null, { "edit": [...] } or { "add": ... }';
 }
 
 function isEditOps(v: unknown): v is NoteEditOps {
-    return v !== null && typeof v === 'object' && !Array.isArray(v) && Array.isArray((v as NoteEditOps).edit);
+    return v !== null && typeof v === 'object' && !Array.isArray(v) && ('edit' in v || 'add' in v);
 }
 
 function applyEditOps(current: string | undefined, ops: NoteEditOps, what: string, err: (msg: string) => void): string | null {
-    if (current === undefined) { err(`${what}: has no existing note to edit; give the full text instead`); return null; }
-    let text = current;
-    for (const [i, op] of ops.edit.entries()) {
+    if (current === undefined && ops.edit?.length) { err(`${what}: has no existing note to edit; give the full text instead`); return null; }
+    let text = current ?? '';
+    for (const [i, op] of (ops.edit ?? []).entries()) {
         const where = `${what} edit #${i + 1}`;
         if (typeof op?.find !== 'string' || op.find === '') { err(`${where}: 'find' must be a non-empty string`); return null; }
         if (op.with === undefined) { err(`${where}: 'with' is missing`); return null; }
@@ -212,6 +218,11 @@ function applyEditOps(current: string | undefined, ops: NoteEditOps, what: strin
         }
         const repl = Array.isArray(op.with) ? op.with.join('\n') : op.with;
         text = text.slice(0, start) + repl + text.slice(end);
+    }
+    if (ops.add !== undefined) {
+        const lines = Array.isArray(ops.add), add = lines ? (ops.add as string[]).join('\n') : ops.add as string;
+        if (text.includes(add)) err(`${what}: the note already says ${JSON.stringify(add.slice(0, 60))}`);
+        else text = !text.trim() ? add : text.replace(/\s+$/, '') + (lines ? '\n' : ' ') + add;
     }
     return text;
 }
