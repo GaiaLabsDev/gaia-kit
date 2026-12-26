@@ -12,6 +12,14 @@ Run: `[{"op":"rename","block":"<a block that is its own origin>","to":"<new name
 The hint for a pointer target without a label names the pointer (`<label> in <file>`) of each target. A target inside a file of files.json gets its own line, with the file, and no `types` spec: no label can be there, so the bytes at the pointer are most often not a pointer. Every rebuild error of the new state was already listed.
 Run: the dry run of `local/robotrek/specs/jp-unk36-end.json`. Expect: "2 pointer target(s) lie inside a file of files.json ...: 0E7FD0 in file bitmap_0E6B45 (pointer: map_meta_030000 ...)", after the 9 rebuild errors.
 
+## 2026-12-26 · blazer-R4 · blocks file rename
+`{ "op": "file", "name": "<old>", "rename": "<new>" }` renames a file of files.json. The entry keeps its place; its block note, the references to it and the text that mentions it (docs, notes) follow, and the old name goes to aliases.json. A region that extends this one keeps its own files.json: run the same spec there.
+Run: `[{"op":"file","name":"graphics_04B000","rename":"title_logo_tiles"}]` (blazer us) with `--dry-run`. Expect: "file graphics_04B000 -> title_logo_tiles", every label text identical, the byte-exact test passing, the docs and notes that mention it listed.
+
+## 2026-12-26 · terranigma-R8 · blocks type
+A `type` operation that makes a `binary_X` part Code (or a `code_X` / `loc_X` part Binary), X its start, also gives it the generated name of its new type: `code_X` (or `binary_X`). Its part note and the text that mentions it follow; a name of its own in names/ stays. A `type` of the type a part already has does only the rename, so a part that an earlier retype left misnamed clears `name-type` without a name of its own.
+Run: `[{"op":"type","part":"binary_0081DA","type":"Code"}]` (terranigma eu) with `--dry-run`. Expect: "name binary_0081DA -> code_0081DA", every label text identical, the byte-exact test passing.
+
 ## 2026-12-26 · files.json, copdef.json · layout
 `blocks` writes files.json with one line per file and copdef.json with one line per command (its `conditions` one per line under it), as iog us has them, whatever layout the file had; keys keep their order. A file in another layout gets a warning, and `[]` rewrites blocks.json, files.json and copdef.json in that layout and changes nothing else. `json` adds a key next to one-line objects on one line.
 Run: `npm run blocks -- <a spec of []> --game=<game> --region=<region> --dry-run`. Expect: "format ... files.json: layout only, nothing else changed" (and copdef.json) where the layout differs; then without the dry run, the same JSON in one line per entry.
