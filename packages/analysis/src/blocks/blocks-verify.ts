@@ -526,7 +526,9 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (splitBack.length) for (const [label, text] of ta) ta.set(label, unsplit(text));
         // a part joined into the one before it: its old name reads as that part plus the distance, as the new text writes
         // it; the byte-exact test, which a join must pass, checks the bytes (brainlord-R4)
-        if (joined.size && exactAfter) { const back = joinBack(joined, partStart, after.blocks, after.files ?? db.files); for (const [label, text] of tb) tb.set(label, back(text)); }
+        // A joined name that is still a label (the start of a Code part that a reference reaches: blazer-R3) reads as itself
+        const joinedGone = new Set([...joined].filter(j => !a.tree.labels.has(j)));
+        if (joinedGone.size && exactAfter) { const back = joinBack(joinedGone, partStart, after.blocks, after.files ?? db.files); for (const [label, text] of tb) tb.set(label, back(text)); }
         const { fileOffset, longAddress, nearAddress } = addressing(project.memoryMode);
         const bankSize = 1 << project.bankShift;
         // (a field of the labelled data, `$@03F0C1` = label + 1: a few bytes back)
