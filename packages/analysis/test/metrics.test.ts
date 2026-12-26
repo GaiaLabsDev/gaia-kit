@@ -77,7 +77,7 @@ function evidence(asm: string, blocks: Record<string, [number, number, string]>,
     } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-describe('Verified', () => {
+describe('Accuracy', () => {
     test('from the vectors along the code, through a table, and no further', () => {
         const asm = 'Main {\n    JSR $&Sub ; {0}\n    JMP ($&table, X) ; {3}\n}\n\nSub {\n    RTS ; {16}\n    NOP ; {17}\n}\n\ntable [\n  &Far   ;00\n]\n\nFar {\n    RTS ; {48}\n}\n\nLost {\n    RTS ; {64}\n}\n';
         const e = evidence(asm, { Main: [0, 16, 'Code'], Sub: [16, 32, 'Code'], table: [32, 34, '&Code'], Far: [48, 64, 'Code'], Lost: [64, 80, 'Code'] }, { 0: [0x20], 3: [0x7C], 16: [0x60], 48: [0x60], 64: [0x60] });
@@ -267,6 +267,13 @@ describe('a whole region', () => {
         assert.deepEqual(JSON.parse(readFileSync(out, 'utf-8')).executed, [[0x10, 0x11]]);
         const r = await measureRegion(await load());
         assert.deepEqual([r.verified.byTrace, r.verified.byReference, r.traces], [1, 6, ['us-run.json']]);
+        // a trace of another dump must not stop the gate
+        writeFileSync(out, readFileSync(out, 'utf-8').replace(/"rom": "\w+"/, `"rom": "${'0'.repeat(40)}"`));
+        const { error } = console, said: string[] = [];
+        console.error = (text: string) => { said.push(text); };
+        const without = await measureRegion(await load()).finally(() => { console.error = error; });
+        assert.deepEqual([without.verified.byTrace, without.traces], [0, []]);
+        assert.match(said.join(), /us-run\.json is left out: it was made with another ROM/);
     }));
 });
 

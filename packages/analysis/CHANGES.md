@@ -4,9 +4,13 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · metrics · fewer false disputes
+`BRK` no longer makes code disputed in a game whose BRK vector leads to a handler (Robotrek, Terranigma, Evermore, Soul Blazer): it can run there. `audit --suspects` still lists it. The row "Verified" is called "Accuracy", as in the gate. A trace made with another ROM is left out with a warning, and no longer stops the gate.
+Run: `npm run metrics terranigma eu`. Expect: no "has a BRK" under Disputed, and a row "Accuracy".
+
 ## 2026-12-26 · metrics, review, trace
 Three new commands. `metrics` measures a region: how much is mapped, how much of that something supports, how much is named, with the places that hold each number back. `review` records what you read and checked, `trace` keeps what an emulator ran as evidence. gaia-games gets `npm run metrics`, the numbers in the gate and the reports in `metrics/` with its next tool update, which also ends the `unfinished` mark; until then nothing changes in your loop.
-Run: `npx gaia-analysis metrics --game=<game> --region=<region>`, after `npm test <game> <region>`. Expect: Mapped, Verified and Named in percent, then the lists "Disputed", "does not fit" and "nothing refers to", largest first.
+Run: `npm run metrics <game> <region>`. Expect: Mapped, Accuracy and Named in percent, then the lists "Disputed", "does not fit" and "nothing refers to", largest first.
 
 ## 2026-12-26 · terranigma-R11 · blocks file split
 The `file` operation takes `split` (`true` or `null`), for a HiROM record that goes on in the same half of the next bank; its overlap check counts only the halves it covers. The warning for a block removed with its last part now says how to move its note (`merge`, then `merge --check` and `--prune`).
