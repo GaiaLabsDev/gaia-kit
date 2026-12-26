@@ -130,6 +130,24 @@ describe('blocks: file and add-block', () => {
         try { assert.deepEqual(gone.errors, []); assert.equal(gone.plan!.w.files.gfx, undefined); } finally { gone.cleanup(); }
     });
 
+    test('a file takes a new name in its place (blazer-R4)', async () => {
+        const two = { gfx: { '': { a: { start: 1000, end: 2000, type: 'Bitmap' }, b: { start: 2000, end: 2100, type: 'Bitmap' } } } };
+        const r = await plan([{ op: 'file', name: 'a', rename: 'title_logo' }], two);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(Object.keys(r.plan!.w.files.gfx['']), ['title_logo', 'b']);
+            assert.deepEqual([...r.plan!.w.partRenames], [['a', 'title_logo']]);
+        } finally { r.cleanup(); }
+        for (const [ops, message] of [
+            [[{ op: 'file', name: 'a', rename: 'b' }], /already the name of a file, block or part/],
+            [[{ op: 'file', name: 'a', rename: 'c', end: 1500 }], /comes alone/],
+            [[{ op: 'file', name: 'x', rename: 'c' }], /does not exist/],
+        ] as [unknown[], RegExp][]) {
+            const q = await plan(ops, two);
+            try { assert.match(q.errors.join('\n'), message); } finally { q.cleanup(); }
+        }
+    });
+
     test('a file of an unknown type, or one that is not there, is refused', async () => {
         const r = await plan([{ op: 'file', name: 'b', group: 'gfx', scene: '', start: 1, end: 2, type: 'Song' }], files);
         try { assert.match(r.errors[0], /file type/); } finally { r.cleanup(); }

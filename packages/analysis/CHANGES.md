@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · blazer-R4 · blocks file rename
+`{ "op": "file", "name": "<old>", "rename": "<new>" }` renames a file of files.json. The entry keeps its place; its block note, the references to it and the text that mentions it (docs, notes) follow, and the old name goes to aliases.json. A region that extends this one keeps its own files.json: run the same spec there.
+Run: `[{"op":"file","name":"graphics_04B000","rename":"title_logo_tiles"}]` (blazer us) with `--dry-run`. Expect: "file graphics_04B000 -> title_logo_tiles", every label text identical, the byte-exact test passing, the docs and notes that mention it listed.
+
 ## 2026-12-26 · terranigma-R8 · blocks type
 A `type` operation that makes a `binary_X` part Code (or a `code_X` / `loc_X` part Binary), X its start, also gives it the generated name of its new type: `code_X` (or `binary_X`). Its part note and the text that mentions it follow; a name of its own in names/ stays. A `type` of the type a part already has does only the rename, so a part that an earlier retype left misnamed clears `name-type` without a name of its own.
 Run: `[{"op":"type","part":"binary_0081DA","type":"Code"}]` (terranigma eu) with `--dry-run`. Expect: "name binary_0081DA -> code_0081DA", every label text identical, the byte-exact test passing.

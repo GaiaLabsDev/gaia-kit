@@ -473,7 +473,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...toFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
         const renamedTo = new Set(partRenames.values());
         const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l) && !renamedTo.has(l));
-        if (partRenames.size) report.info.push(`labels: ${partRenames.size} part(s) take the generated name of their type: ${sample([...partRenames].map(([o, n]) => `${o} -> ${n}`))}`);
+        if (partRenames.size) report.info.push(`labels: ${partRenames.size} renamed part(s) or file(s), their references read with the new name: ${sample([...partRenames].map(([o, n]) => `${o} -> ${n}`))}`);
         const splitSources = new Set([...binarySplits.values(), ...retyped]);
         if (retyped.size && a.failure) report.errors.push('retyped parts need a rebuild to prove the bytes are unchanged');
         if (retyped.size) report.info.push(`retyped: ${retyped.size} part(s), their text changes and is checked by the byte-exact test`);

@@ -174,7 +174,7 @@ const ALLOWED: Record<string, string[]> = {
     'rewrites': ['op', 'set', 'row', 'note'],
     'json': ['op', ...JSON_OP_KEYS],
     'labels': ['op', 'set', 'row', 'note'],
-    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'chain', 'upper', 'view', 'remove', 'row', 'note'],
+    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'chain', 'upper', 'view', 'remove', 'rename', 'row', 'note'],
     'add-block': ['op', 'block', 'group', 'scene', 'movable', 'order', 'parts', 'createGroup', 'row', 'note'],
     'part': ['op', 'part', 'start', 'end', 'type', 'to', 'create', 'remove', 'row', 'note'],
 };
@@ -199,6 +199,8 @@ interface Work {
     joined: Set<string>;
     /** Parts whose generated name a type change replaced (`binary_X` -> `code_X` and back, terranigma-R8): old -> new. */
     partRenames: Map<string, string>;
+    /** Files a `file` operation renamed: their new names. */
+    renamedFiles: Set<string>;
     sortedGroups: Set<string>;
     /** types, overrides and copdef operations (src/blocks/database-edit.ts) */
     database: DatabaseEdits;
@@ -829,6 +831,30 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     if ('group' in spec && (typeof spec.group !== 'string' || !PATH_PART.test(spec.group))) { errors.push(`${where}: 'group' must be a folder name`); return; }
     if ('scene' in spec && (typeof spec.scene !== 'string' || (spec.scene !== '' && !PATH_PART.test(spec.scene)))) { errors.push(`${where}: 'scene' must be a folder name or ""`); return; }
     const found = fileEntries(w.files).get(name);
+    if (spec.rename !== undefined) {
+        // a new name for a file (blazer-R4): its entry keeps its place; its block note, the text that mentions it and the references follow
+        const to = spec.rename;
+        if (typeof to !== 'string' || !IDENT.test(to) || Object.keys(spec).some(k => !['op', 'name', 'rename', 'row', 'note'].includes(k))) { errors.push(`${where}: 'rename' must be a valid identifier and comes alone`); return; }
+        if (!found) {
+            if (fileEntries(w.files).has(to)) { w.log.push(`  =file     ${name} -> ${to} (already done)`); return; }
+            errors.push(`${where}: file '${name}' does not exist`); return;
+        }
+        if (to === name) { w.log.push(`  =file     ${name} (already so)`); return; }
+        if (fileNames.has(to) || groupOf(w, to) !== null || partOwner(w).has(to)) { errors.push(`${where}: '${to}' is already the name of a file, block or part`); return; }
+        const [g, sc] = found;
+        w.files[g][sc] = Object.fromEntries(Object.entries(w.files[g][sc]).map(([k, v]) => [k === name ? to : k, v]));
+        fileNames.delete(name); fileNames.add(to);
+        if (w.notes.has(name)) { w.notes.set(to, w.notes.get(name)!); w.notes.delete(name); }
+        let first = name;
+        for (const [o, n] of w.partRenames) if (n === name) first = o;
+        w.partRenames.delete(name);
+        w.partRenames.set(first, to);
+        w.renamedFiles.add(to);
+        recordNameChange(w, name, to);
+        w.changed = true;
+        w.log.push(`  file     ${name} -> ${to}`);
+        return;
+    }
     if (spec.remove !== undefined) {
         if (spec.remove !== true || Object.keys(spec).some(k => !['op', 'name', 'remove', 'row', 'note'].includes(k))) { errors.push(`${where}: 'remove' must be true and comes alone`); return; }
         if (!found) { w.log.push(`  =file     ${name} (already absent)`); return; }
@@ -1055,6 +1081,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         toFiles: new Set(),
         joined: new Set(),
         partRenames: new Map(),
+        renamedFiles: new Set(),
         sortedGroups: new Set(Object.entries(current).filter(([, m]) => isSorted(m)).map(([g]) => g)),
         database: new DatabaseEdits(project, db),
         json: new JsonEdits(project),
@@ -1230,6 +1257,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     // text that mentions a renamed block (names that are also labels are left alone)
     const textMap = new Map<string, string>();
     for (const [o, n] of w.renames) {
+        if (w.renamedFiles.has(n)) { textMap.set(o, n); continue; }   // a renamed file (blazer-R4): its name is recorded, its mentions follow
         if (verify.beforeLabels.has(o) || owners.has(o)) { warnings.push(`'${o}' is also a label of the code: text that mentions it was left unchanged (rename the label with npm run names)`); continue; }
         textMap.set(o, n);
     }
