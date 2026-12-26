@@ -30,7 +30,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DbGameRomModule } from '@gaialabs/core';
-import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree } from '../lib/asm-index.ts';
+import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree, replaceWords } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import { findOverruns, opcodeTable } from '../lib/overruns.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
@@ -398,7 +398,7 @@ export function joinBack(joined: ReadonlySet<string>, partStart: ReadonlyMap<str
  * `binarySplits` (new label -> the Binary part it was cut from): labels a `split-part` of raw data creates on purpose.
  * They may appear and their source part's hex text may shorten, but only if the byte-exact test passes.
  */
-export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false): Promise<VerifyReport> {
+export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false, partRenames: ReadonlyMap<string, string> = new Map()): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-blocks-'));
     try {
@@ -469,9 +469,11 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         };
         const dropped = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && unreferencedInRetyped(l));
         if (dropped.length) report.info.push(`labels: ${dropped.length} unreferenced generated label(s) inside retyped parts or new files gone: ${sample(dropped)}`);
-        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree) && !dropped.includes(l));
+        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree) && !dropped.includes(l) && !(partRenames.has(l) && a.tree.labels.has(partRenames.get(l)!)));
         if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...toFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
-        const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l));
+        const renamedTo = new Set(partRenames.values());
+        const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l) && !renamedTo.has(l));
+        if (partRenames.size) report.info.push(`labels: ${partRenames.size} part(s) take the generated name of their type: ${sample([...partRenames].map(([o, n]) => `${o} -> ${n}`))}`);
         const splitSources = new Set([...binarySplits.values(), ...retyped]);
         if (retyped.size && a.failure) report.errors.push('retyped parts need a rebuild to prove the bytes are unchanged');
         if (retyped.size) report.info.push(`retyped: ${retyped.size} part(s), their text changes and is checked by the byte-exact test`);
@@ -516,7 +518,9 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             return m;
         };
         const genKey = (m: Map<string, string>) => labelsMayAppear ? new Map([...m].map(([k, v]) => [k.replace(GEN, 'gen_$1'), v.replace(/\b(?:loc|code|sub)_([0-9A-F]{6})\b/g, 'gen_$1')])) : m;
-        const tb = genKey(textOf(b.tree)), ta = genKey(textOf(a.tree));
+        // a part that took the generated name of its type (terranigma-R8): the old text reads with the new name
+        const renameOld = (m: Map<string, string>) => partRenames.size ? new Map([...m].map(([k, v]) => [partRenames.get(k) ?? k, replaceWords(v, partRenames)])) : m;
+        const tb = genKey(renameOld(textOf(b.tree))), ta = genKey(textOf(a.tree));
         if (labelsMayAppear) for (const [l, u] of [...unitOf]) unitOf.set(l.replace(GEN, 'gen_$1'), u);
         // A Binary split gives the bytes at the cut a label, so a reference that read `source+N` now reads `name` (or
         // `name+M`): write such references back in the old form before comparing.

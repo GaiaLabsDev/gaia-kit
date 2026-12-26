@@ -366,6 +366,24 @@ describe('blocks: a block named like its only part', () => {
         } finally { r.cleanup(); }
     });
 
+    test('a type change gives a part with a generated name the generated name of its new type (terranigma-R8)', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'binary_009C72' },
+            { op: 'type', part: 'binary_009C72', type: 'Code' },
+            { op: 'split-part', part: 'code_009C72', at: 40060, name: 'binary_009C7C' },
+            { op: 'part', part: 'binary_009C7C', type: 'Code' },
+            { op: 'type', part: 'binary_009C7C', type: 'Code' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, []);
+            const parts = Object.values<any>(r.plan!.w.blocks.engine).flatMap(b => Object.keys(b.parts));
+            assert.ok(parts.includes('code_009C72') && !parts.includes('binary_009C72'));
+            // a part already Code takes its name with a type operation of the same type
+            assert.ok(parts.includes('code_009C7C') && !parts.includes('binary_009C7C'));
+            assert.deepEqual([...r.plan!.w.partRenames], [['binary_009C72', 'code_009C72'], ['binary_009C7C', 'code_009C7C']]);
+        } finally { r.cleanup(); }
+    });
+
     test('other clashes are still refused', async () => {
         for (const [ops, message] of [
             // the part is in another block

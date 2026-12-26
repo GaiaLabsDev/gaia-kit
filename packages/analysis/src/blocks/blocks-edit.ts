@@ -197,6 +197,8 @@ interface Work {
     toFiles: Set<string>;
     /** Parts a `join-parts` operation folded into the part before, and removed parts whose start another part or a file now starts at (rs1-R11): their labels may disappear, a reference to them reads as the label that holds their bytes now. */
     joined: Set<string>;
+    /** Parts whose generated name a type change replaced (`binary_X` -> `code_X` and back, terranigma-R8): old -> new. */
+    partRenames: Map<string, string>;
     sortedGroups: Set<string>;
     /** types, overrides and copdef operations (src/blocks/database-edit.ts) */
     database: DatabaseEdits;
@@ -629,7 +631,7 @@ function opType(w: Work, spec: Raw, where: string, errors: string[]): void {
     if (owner === undefined) { errors.push(`${where}: part '${part}' does not exist`); return; }
     const group = groupOf(w, owner)!;
     const p = w.blocks[group][owner].parts[part];
-    if (p.type === type) { w.log.push(`  =type     ${part} ${type} (already)`); return; }
+    if (p.type === type) { if (!renameGenerated(w, group, owner, part)) w.log.push(`  =type     ${part} ${type} (already)`); return; }
     w.log.push(`  type     ${part} ${p.type} -> ${type}`);
     if (spec.labels !== undefined && spec.labels !== 'new') { errors.push(`${where}: 'labels' must be "new"`); return; }
     p.type = type;
@@ -637,6 +639,32 @@ function opType(w: Work, spec: Raw, where: string, errors: string[]): void {
     if (spec.labels === 'new') w.labelsMayAppear = true;
     w.touched.add(group);
     w.changed = true;
+    const renamed = renameGenerated(w, group, owner, part);
+    if (renamed) w.retyped.add(renamed);
+}
+
+/**
+ * A part named `binary_X` that is Code, or `code_X` / `loc_X` that is Binary, X its start, takes the generated name of its type
+ * (terranigma-R8). Its references, its part note and the text that mentions it follow; a name of its own (names/) stays. Returns the new name.
+ */
+function renameGenerated(w: Work, group: string, owner: string, part: string): string | undefined {
+    const block = w.blocks[group][owner], p = block.parts[part];
+    const m = /^(binary|code|loc)_([0-9A-F]{6})$/.exec(part);
+    if (!m || parseInt(m[2], 16) !== p.start) return undefined;
+    const prefix = p.type === 'Code' ? 'code' : p.type === 'Binary' ? 'binary' : undefined;
+    if (prefix === undefined || (prefix === 'code') === (m[1] !== 'binary')) return undefined;
+    const to = `${prefix}_${m[2]}`;
+    if (partOwner(w).has(to) || groupOf(w, to) !== null || Object.values(w.files).some(s => Object.values(s).some(f => to in f))) { w.log.push(`  =name    ${part} keeps its name: ${to} is taken`); return undefined; }
+    block.parts = Object.fromEntries(Object.entries(block.parts).map(([k, v]) => [k === part ? to : k, v]));
+    if (owner === part && Object.keys(block.parts).length === 1) { w.blocks[group] = Object.fromEntries(Object.entries(w.blocks[group]).map(([k, v]) => [k === owner ? to : k, v])); recordNameChange(w, owner, to); }
+    let first = part;
+    for (const [o, n] of w.partRenames) if (n === part) first = o;
+    w.partRenames.delete(part);
+    w.partRenames.set(first, to);
+    w.touched.add(group);
+    w.changed = true;
+    w.log.push(`  name     ${part} -> ${to} (the generated name of a ${p.type} part)`);
+    return to;
 }
 
 /** Takes a Binary part out of its block for a file. The block keeps the parts on both sides of the hole: gaia-core places
@@ -1026,6 +1054,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         files: structuredClone(currentFiles),
         toFiles: new Set(),
         joined: new Set(),
+        partRenames: new Map(),
         sortedGroups: new Set(Object.entries(current).filter(([, m]) => isSorted(m)).map(([g]) => g)),
         database: new DatabaseEdits(project, db),
         json: new JsonEdits(project),
@@ -1071,7 +1100,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         for (const scenes of Object.values(w.files)) for (const members of Object.values(scenes)) for (const f of Object.values<any>(members)) starts.add(f.start);
         const owners = partOwner(w);
         for (const g of Object.values(current)) for (const blk of Object.values(g)) for (const [n, q] of Object.entries<any>(blk.parts)) {
-            if (owners.has(n) || w.joined.has(n) || w.toFiles.has(n) || w.renames.has(n) || !starts.has(q.start)) continue;
+            if (owners.has(n) || w.joined.has(n) || w.toFiles.has(n) || w.renames.has(n) || w.partRenames.has(n) || !starts.has(q.start)) continue;
             w.joined.add(n);
             w.labelsMayAppear = true;
             w.log.push(`  label    ${n} goes to the part or file that starts at ${q.start} now`);
@@ -1167,11 +1196,11 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         for (const k of gone) { console.log(`  name     ${data[k]} (${k}) dropped from names/${f}: the part there was joined or removed`); droppedNames.add(k); delete data[k]; }
         nameWrites.set(path, withEol(serializeJson(data), eolOf(readFileSync(path, 'utf-8'))));
     }
-    if (w.joined.size) for (const [, data] of loadNoteBanks(project, 'partNotes')) for (const j of w.joined) if (j in data) warnings.push(`partNotes has a note for ${j}, which was joined or removed: fold it into the note of the part that holds its bytes now`);
+    if (w.joined.size) for (const [, data] of loadNoteBanks(project, 'partNotes')) for (const j of w.joined) if (j in data && !w.partRenames.has(j)) warnings.push(`partNotes has a note for ${j}, which was joined or removed: fold it into the note of the part that holds its bytes now`);
     const moduleAfter = w.json.module(db);
     if (droppedNames.size) (moduleAfter as any).names = Object.fromEntries(Object.entries((db as any).names ?? {}).filter(([k]) => !droppedNames.has(k)));
     const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: moduleAfter };
-    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0);
+    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
     for (const e of verify.errors) errors.push(e);
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);
@@ -1209,6 +1238,8 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         const text = addAliases(project.aliasesPath, textMap);
         if (text !== null) writes.set(project.aliasesPath, text);
     }
+    // a generated part name that a type change replaced: its note moves, text that mentions it follows (not an alias: no name of its own)
+    for (const [o, n] of w.partRenames) { textMap.delete(o); textMap.set(o, n); }
 
     // notes/: block-note keys move with the block (and into the bank of its first byte); all three tiers get the text rewrite
     const noteEol = (bank: number, kind: string) => { const p = join(project.notesDir, kind, bankFileName(bank)); return existsSync(p) ? eolOf(readFileSync(p, 'utf-8')) : '\n'; };
@@ -1231,7 +1262,12 @@ export async function applyBlocks(project: Project, specPath: string, options: B
             for (const [bank, data] of loadNoteBanks(project, kind)) {
                 let n = 0;
                 const out: Record<string, string> = {};
-                for (const [k, v] of Object.entries(data)) { const nv = replaceWords(v, textMap); if (nv !== v) n++; out[k] = nv; }
+                for (const [k, v] of Object.entries(data)) {
+                    const nk = kind === 'partNotes' ? (w.partRenames.get(k) ?? k) : k;
+                    const nv = replaceWords(v, textMap);
+                    if (nv !== v || nk !== k) n++;
+                    out[nk] = nv;
+                }
                 if (n > 0) {
                     const p = join(project.notesDir, kind, bankFileName(bank));
                     writes.set(p, withEol(serializeJson(out), noteEol(bank, kind)));
