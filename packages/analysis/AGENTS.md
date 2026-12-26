@@ -95,6 +95,7 @@ The byte-exact test cannot see a wrong name or note, or data that is typed `Code
 | `name-type` | wrong | `binary_X` typed `Code`, `code_X` typed `Binary` |
 | `runs-on` | wrong | A table or list with code behind it in the same part. Records that can hold code are left out |
 | `binary-in-code` | read | A `Binary` entry of types.json inside a `Code` part, where the code before it does not end with RTS, RTL, RTI, JMP, JML, BRA, BRL, STP or WAI; the rest of a run of such hex counts too. Most are code a log did not see run; a BRK trap, inline arguments or a JSR that does not return stay data, with a note |
+| `rewrite-at-part` | wrong | rewrites.json entries from the first byte of a part: references to the part print as another label plus a distance (`table+2000, X`). Remove with `{ "op": "rewrites", "set": { "<offset>": null } }`; a `split-part` at such an offset warns with that operation |
 | `stale-types` | wrong | types.json entries at an offset with no label |
 | `orphan-types` | read | `Binary` entries that alone make a label in the middle of a `Binary` part |
 | `islands` | read | `Binary` parts between two `Code` parts |

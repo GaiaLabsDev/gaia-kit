@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · rs1-R17 · audit --sanity, blocks
+A reference to the first byte of a part that prints as the part before it plus a distance (`field_tile_atlas_descriptors+2000, X`) comes from a rewrites.json entry at that offset, mostly one from before a `split-part` cut there. `audit --sanity` lists them as `rewrite-at-part`, and `split-part` at such an offset warns with the operation that removes it.
+Run: `npm run audit rs1 -- --sanity`. Expect: `rewrite-at-part` 3 (field_tile_attributes, scene_object_templates, ...). A `blocks` spec `[{ "op": "rewrites", "set": { "837632": null, "111037": null } }]` as a dry run: byte-exact, 10 labels read with the part's own name.
+
 ## 2026-12-26 · terranigma-R14 · blocks
 A part named `binary_X`, `code_X` or `loc_X` takes the generated name of its own type when a `type` operation sets it, for every type now (`text_X`, `actor_header_X`), not only Code and Binary. `{ "op": "generated-names" }` does it for every such part of the region at once, without names entries.
 Run: `npm run blocks -- <spec with [{ "op": "generated-names" }]> --dry-run`. Expect: "N part(s) took the generated name of their type", the byte-exact test passing, and all labels identical apart from the renamed ones (terranigma eu: 3117).
