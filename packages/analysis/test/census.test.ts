@@ -169,6 +169,25 @@ describe('blocks: types, overrides and copdef', () => {
             assert.match(e2[0], /takes the copdef of the region it extends/);
         } finally { p.cleanup(); }
     });
+
+    test('copdef: an entry named by its hex id can be changed and removed, not added (robotrek-R1)', () => {
+        const p = makeProject();
+        try {
+            writeJson(p.root, 'db-us/copdef.json', { '59': { id: 89, parts: ['Word', 'Word'] } });
+            const edits = new DatabaseEdits(p.project, db({ copdef: { '59': { id: 89, parts: ['Word', 'Word'] } } }));
+            const errors: string[] = [];
+            edits.apply({ op: 'copdef', set: { '59': { id: 89, parts: ['Byte', '&Code'] } } }, '#1', errors);
+            assert.deepEqual(errors, []);
+            assert.deepEqual(JSON.parse(edits.writes().get(join(p.project.dbDir, 'copdef.json'))!)['59'].parts, ['Byte', '&Code']);
+            edits.apply({ op: 'copdef', set: { '5A': { id: 90, parts: [] } } }, '#2', errors);
+            assert.match(errors.join('\n'), /the name must be an identifier/);
+            const removed = new DatabaseEdits(p.project, db({ copdef: { '59': { id: 89, parts: [] } } }));
+            const e2: string[] = [];
+            removed.apply({ op: 'copdef', set: { '59': null, set_focus_bind: { id: 89, parts: ['Byte', '&Code'] } } }, '#1', e2);
+            removed.finish(e2);
+            assert.deepEqual(e2, []);
+        } finally { p.cleanup(); }
+    });
 });
 
 describe('census: code that executed code leads to', () => {

@@ -99,7 +99,8 @@ export class DatabaseEdits {
 
     private invalid(name: DatabaseFile, key: string, value: unknown): string | null {
         if (name === 'copdef') {
-            if (!IDENT.test(key)) return 'the name must be an identifier';
+            // an entry that exists keeps its name, whatever it is (`"59"` of a copdef brought over by its hex id: robotrek-R1)
+            if (!IDENT.test(key) && !(key in this.current(name))) return 'the name must be an identifier';
             if (value === null) return null;
             if (typeof value !== 'object' || Array.isArray(value)) return 'must be an object or null';
             try { new this.project.core.CopDef({ ...(value as object), name: key }); } catch (e) { return e instanceof Error ? e.message : String(e); }
