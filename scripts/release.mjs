@@ -62,8 +62,9 @@ export function reportProblems(root, id) {
     if (report.folder !== folderId(root, id)) problems.push(`has changed since it was tested; ${again}`);
     if (id === 'core') {
         const regions = Object.entries(report.games ?? {}).flatMap(([game, states]) => Object.entries(states).map(([region, state]) => [`${game} ${region}`, state]));
+        // "may fail": never passed so far. gaia-games said "unfinished" until 2026-12
         if (!regions.some(([, state]) => state === 'pass')) problems.push(`was not tested with any game; ${again}`);
-        for (const [region, state] of regions) if (!['pass', 'unfinished'].includes(state)) problems.push(`${region}: ${state}`);
+        for (const [region, state] of regions) if (!['pass', 'may fail', 'unfinished'].includes(state)) problems.push(`${region}: ${state}`);
     }
     return problems;
 }

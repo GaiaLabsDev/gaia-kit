@@ -1,0 +1,350 @@
+/**
+ * `metrics`: how much of a region is mapped, how much of that something supports, and how much of it is explained, as one
+ * report. The three are never added up: a map can have a type for every byte and be wrong, or be right and unexplained.
+ *
+ * The report holds offsets, counts and names, never bytes of the ROM, so it can go into the repository.
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import type { DbGameRomModule } from '@gaialabs/core';
+import { loadNotes } from '../audit/audit.ts';
+import { dataAsCode, unlikeTwins } from '../audit/suspects.ts';
+import { copOperandSize } from '../census/census.ts';
+import type { CopLists } from '../census/census.ts';
+import { AUTO_LABEL, loadAsmTree } from '../lib/asm-index.ts';
+import type { AsmTree } from '../lib/asm-index.ts';
+import { opcodeTable } from '../lib/overruns.ts';
+import type { Project } from '../project.ts';
+import { collectEvidence, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE } from './evidence.ts';
+import type { Finding } from './evidence.ts';
+import { checkFiles } from './files.ts';
+import { buildMap, hasStarted, isFiller, readMapInput } from './map.ts';
+import type { MapInput, RomMap } from './map.ts';
+import { currentReviews, readReviews } from './review.ts';
+import { readTraces } from './trace.ts';
+
+export const METRICS_FORMAT = 1;
+/** Bytes of one cell of the map picture (`cells`), and the longest list of data without a reference in a report */
+export const CELL = 512;
+const UNREFERENCED_MAX = 100, UNREFERENCED_FROM = 64;
+
+export interface GroupMetrics {
+    bytes: number; mapped: number; verified: number;
+    /** Top-level labels with a name of their own, of all */
+    named: number; of: number;
+    /** Routines (top-level code labels) with a part note, of all */
+    noted: number; routines: number;
+    /** Parts and files with a current review record, of all */
+    reviewed: number; parts: number;
+    /** References to labels that have no name yet: what a name would help most */
+    unnamedRefs: number;
+}
+
+export interface MetricsReport {
+    format: number;
+    game: string;
+    region: string;
+    /** YYYY-MM-DD */
+    date: string;
+    /** Git ID of the game folder that was measured, when the caller knows it */
+    folder: string | null;
+    core: { version: string | null; build: string | null };
+    rom: { sha1: string; size: number };
+    /** `setup`: the map says no more than the header. `started`: it does. Nobody sets this by hand */
+    stage: 'setup' | 'started';
+    /** Result of the byte-exact test, when the caller ran it */
+    test: 'pass' | 'fail' | null;
+    mapped: { bytes: number; of: number; binary: number };
+    /** `bytes` is the sum of the four `by` numbers. The accuracy is bytes / mapped.bytes */
+    verified: { bytes: number; byTrace: number; byReference: number; byCheck: number; byReview: number; disputed: number };
+    documented: {
+        named: { labels: number; of: number };
+        described: { blocks: number; ofBlocks: number; routines: number; ofRoutines: number };
+        /** Bytes of typed parts and files with a current review record; `people` and `agents` add up to `bytes` */
+        reviewed: { bytes: number; people: number; agents: number };
+    };
+    /** Names shared with the region this one extends, and those that mean something else there. Null: it extends none, or that one has no extract */
+    agreement: { with: string; shared: number; conflicts: number } | null;
+    groups: Record<string, GroupMetrics>;
+    lists: {
+        disputed: Finding[];
+        unfit: Finding[];
+        conflicts: { name: string; why: string }[];
+        /** The largest ones; `unreferenced` has the totals */
+        unreferencedData: Omit<Finding, 'why'>[];
+        /** Filler with more than one byte value, which counts as Binary */
+        mixedFillers: string[];
+    };
+    unreferenced: { places: number; bytes: number };
+    traces: string[];
+    /** One line for each 64 KiB, one letter for each 512 bytes: `v` verified, `t` typed, `d` disputed, `.` not mapped */
+    cells: string[];
+}
+
+const readJson = (path: string): any => existsSync(path) ? JSON.parse(readFileSync(path, 'utf-8').replace(/^\uFEFF/, '')) : {};
+
+/** Filler parts and files that hold more than one byte value */
+export function mixedFillers(map: RomMap, rom: Uint8Array): string[] {
+    const mixed: string[] = [];
+    for (const [i, e] of map.entries.entries()) {
+        if (!isFiller(e.type)) continue;
+        let value = -1;
+        // only the bytes that are its own: another entry inside its range has a type of its own
+        if (e.ranges.some(([s, t]) => { for (let at = s; at < t; at++) if (map.owner[at] === i + 1) { if (value < 0) value = rom[at]; else if (rom[at] !== value) return true; } return false; })) mixed.push(e.name);
+    }
+    return mixed.sort();
+}
+
+/** The map of a region. With the ROM, filler that is no filler counts as Binary; without it (null) every filler is believed. */
+export function mapOf(project: Project, rom: Uint8Array | null, size = rom?.length): RomMap & { mixed: string[] } {
+    let input: MapInput;
+    const length = size ?? romSizeOf(project);
+    if (project.game) input = readMapInput(project.game.folder, project.region, length);
+    else {
+        const read = (file: string) => readJson(join(project.dbDir, file)), names: number[] = [];
+        if (existsSync(project.namesDir)) for (const f of readdirSync(project.namesDir)) if (f.endsWith('.json')) for (const at of Object.keys(readJson(join(project.namesDir, f)))) if (/^\d+$/.test(at)) names.push(Number(at));
+        const config = read('config.json');
+        input = { memoryMode: project.memoryMode, size: length, blocks: read('blocks.json'), files: read('files.json'), types: read('types.json'), names, extendedHeader: config.developerId === 51 };
+    }
+    const map = buildMap(input), mixed = rom ? mixedFillers(map, rom) : [];
+    return { ...(mixed.length ? buildMap({ ...input, mixedFillers: new Set(mixed) }) : map), mixed };
+}
+
+/** Size of the ROM as game.json has it, else up to the last mapped byte */
+function romSizeOf(project: Project): number {
+    const known = project.game ? readJson(join(project.game.folder, 'game.json')).regions?.[project.region]?.rom?.size : undefined;
+    if (typeof known === 'number') return known;
+    let end = 0;
+    const walk = (value: any): void => { if (value && typeof value === 'object') { if (typeof value.end === 'number') end = Math.max(end, value.end); for (const v of Object.values(value)) walk(v); } };
+    walk(readJson(join(project.dbDir, 'blocks.json'))); walk(readJson(join(project.dbDir, 'files.json')));
+    return end;
+}
+
+/** `Mapped` of a region of a game folder, without a ROM: what CI compares a report with */
+export function mappedOf(gameFolder: string, region: string, report: Pick<MetricsReport, 'mapped' | 'lists'>): { bytes: number; binary: number; of: number } {
+    const { mapped, binary } = buildMap(readMapInput(gameFolder, region, report.mapped.of, report.lists.mixedFillers));
+    return { bytes: mapped, binary, of: report.mapped.of };
+}
+
+/** Bytes of one value of a type as gaia-core reads it, null when that depends on the data */
+export function typeSizer(structs: Record<string, any>, memberTypes: Record<string, { size: number }>, strings: Record<string, unknown>): (type: string) => number | null {
+    const known = new Map<string, number | null>(), parents = new Set(Object.values(structs).map(s => s?.parent).filter(Boolean));
+    const sizeOf = (type: string): number | null => {
+        const array = /^(.*)\[([0-9A-Fa-f]+)\]$/.exec(type);
+        if (array) { const one = sizeOf(array[1]); return one === null ? null : one * parseInt(array[2], 16); }
+        const name = type.replace(/^~/, '').replace(/!$/, ''), fixed = /^(.*)\(([0-9A-Fa-f]+)\)$/.exec(name);
+        if (fixed) return parseInt(fixed[2], 16) || null;
+        if (Object.hasOwn(memberTypes, name)) return memberTypes[name].size;
+        if (Object.hasOwn(strings, name)) return null;
+        const pointer = ({ '&': 2, '@': 3, '%': 3, '^': 1, '*': 2 } as Record<string, number>)[name[0]];
+        if (pointer !== undefined) return pointer;
+        if (name === 'Byte') return 1;
+        if (name === 'Word') return 2;
+        const struct = Object.hasOwn(structs, name) ? structs[name] : undefined;
+        if (!struct || !Array.isArray(struct.types) || parents.has(name) || ['parent', 'delimiter', 'discriminator', 'null', 'tail'].some(k => struct[k] !== undefined && struct[k] !== null)) return null;
+        if (known.has(name)) return known.get(name)!;
+        known.set(name, null);   // a struct that holds itself has no size
+        const sizes = struct.types.map(sizeOf) as (number | null)[], sum = sizes.some(n => n === null) ? null : (sizes as number[]).reduce((n, x) => n + x, 0) || null;
+        known.set(name, sum);
+        return sum;
+    };
+    return sizeOf;
+}
+
+/** Names that mean something else in the region this one extends: code there and data here, or other instructions */
+export function regionConflicts(tree: AsmTree, main: AsmTree, ownNotes: Readonly<Record<string, string>>): { shared: number; conflicts: { name: string; why: string }[] } {
+    const kinds = new Map<string, string>(), conflicts = new Map<string, string>();
+    for (const file of main.files.values()) for (const u of file.units) kinds.set(u.label, u.kind);
+    let shared = 0;
+    for (const file of tree.files.values()) for (const u of file.units) {
+        const there = kinds.get(u.label);
+        if (there === undefined || AUTO_LABEL.test(u.label)) continue;
+        shared++;
+        if ((there === 'code') !== (u.kind === 'code')) conflicts.set(u.label, `${u.kind === 'code' ? 'code' : 'data'} here, ${there === 'code' ? 'code' : 'data'} in the main region`);
+    }
+    for (const s of unlikeTwins(tree, main, ownNotes)) if (!conflicts.has(s.label)) conflicts.set(s.label, s.reason);
+    return { shared, conflicts: [...conflicts].map(([name, why]) => ({ name, why })).sort((a, b) => (a.name < b.name ? -1 : 1)) };
+}
+
+export interface MeasureOptions {
+    date?: string;
+    folder?: string | null;
+    /** Version and build of gaia-core, when the caller knows them */
+    core?: { version: string | null; build: string | null };
+    test?: 'pass' | 'fail' | null;
+    /** Folder with trace files, in place of metrics/<game>/traces */
+    traces?: string;
+}
+
+/** The map of a region with what supports it. Needs its ROM and a complete extract that is as new as the map. */
+export async function evidenceOf(project: Project, options: Pick<MeasureOptions, 'traces'> = {}) {
+    const { core } = project, rom = new Uint8Array(readFileSync(project.romPath())), sha1 = createHash('sha1').update(rom).digest('hex');
+    const state = core.readExtractState(project.extractedDir);
+    if (state?.status !== 'complete') throw new Error(`${project.extracted}/ is ${state ? 'incomplete' : 'missing'}: run ${project.commands.extractTagged}`);
+    const tree = loadAsmTree(project.extractedDir), module: DbGameRomModule = await project.loadDb();
+    // the evidence goes by address: without the tags every routine would count as not reached
+    const lines = [...tree.files.values()].flatMap(f => f.units).filter(u => u.instructions > 0);
+    if (lines.length && !lines.some(u => u.body.some(l => /;\s*\{\d+\}/.test(l)))) throw new Error(`${project.extracted}/ has no address tags: run ${project.commands.extractTagged}`);
+    const map = mapOf(project, rom), loRom = project.memoryMode === 'Lo';
+
+    const offsets = new Map<string, number>();
+    for (const e of map.entries) if (e.source === 'part') offsets.set(e.name, e.start);
+    for (const [at, name] of Object.entries<string>((module.names ?? {}) as any)) if (/^\d+$/.test(at)) offsets.set(name, Number(at));
+    const opcodes = opcodeTable(core.snes.addressingModes as any), copdef = (module.copdef ?? {}) as Record<string, any>;
+    const halting = new Set(Object.values(copdef).filter(d => d?.halt).map(d => Number(d.id)));
+    const strings = Object.values((module.strings ?? {}) as Record<string, any>).filter(s => typeof s?.delimiter === 'string').map(s => ({ delimiter: s.delimiter as string, hexCommands: new Set(Object.keys(s.commands ?? {}).filter(c => /^[0-9A-F]{2}$/.test(c))) }));
+    const chains = new Map<string, string[]>(), links = new Map<string, any[]>();
+    for (const scenes of Object.values(module.files ?? {})) for (const files of Object.values(scenes)) for (const [name, f] of Object.entries<any>(files)) if (f.chain) links.set(f.chain, [...(links.get(f.chain) ?? []), { name, start: f.start }]);
+    for (const list of links.values()) { list.sort((a, b) => a.start - b.start); list.forEach((f, i) => chains.set(f.name, list.slice(i + 1).map(x => x.name))); }
+
+    const impossible = new Map(dataAsCode(tree).map(s => [s.label, `${s.reason}, which no game runs`]));
+    const usesBrk = [...tree.files.values()].some(f => f.units.some(u => u.kind === 'code' && !impossible.has(u.label) && u.body.some(l => /^\s+BRK\b/.test(l))));
+    const traces = readTraces(project, sha1, options.traces === undefined ? undefined : resolve(options.traces));
+    const reviews = currentReviews(readReviews(project), map.entries);
+    const evidence = collectEvidence({
+        tree, rom, map, loRom, offsets, impossible, brk: usesBrk, strings, chains, files: checkFiles(core, module, rom), executed: traces.executed,
+        entryPoints: (module.config.entryPoints ?? []).map(e => e.location),
+        size(at) {
+            const n = opcodes[rom[at]];
+            if (typeof n === 'number') return 1 + n;
+            if (n !== 'c') return null;
+            const operands = copOperandSize(rom, at + 2, copdef as any, core as unknown as CopLists);
+            return operands === null ? null : 2 + operands;
+        },
+        halts: id => halting.has(id),
+        typeSize: typeSizer((project.structs ?? module.structs ?? {}) as Record<string, any>, module.memberTypes ?? {}, module.strings ?? {}),
+        reviewed: new Set([...reviews].filter(([, r]) => r.verified).map(([name]) => name)),
+    });
+
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files };
+}
+
+/** Measures one region: `evidenceOf`, counted */
+export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces } = await evidenceOf(project, options);
+
+    // ---- bytes, by evidence and by group
+    const by = [0, 0, 0, 0, 0, 0], groups: Record<string, GroupMetrics> = {};
+    const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0 };
+    const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
+    const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
+    // a types entry inside a part belongs to the review of the part
+    const partOf = map.entries.map(e => e.source === 'types' ? map.entries.find(p => p.source === 'part' && p.start <= e.start && e.start < p.end)?.name ?? '' : e.name);
+    let row = '';
+    for (let from = 0; from < rom.length; from += CELL) {
+        const seen = [0, 0, 0, 0];   // nothing, typed, verified, disputed
+        for (let at = from; at < Math.min(from + CELL, rom.length); at++) {
+            const owner = map.owner[at], entry = owner ? map.entries[owner - 1] : null, s = evidence.state[at];
+            const g = entry && entry.source !== 'header' ? group(entry.group) : null;
+            if (g) g.bytes++;
+            if (!map.typed[at]) { seen[0]++; continue; }
+            by[s]++;
+            if (g) { g.mapped++; if (s !== NOTHING && s !== DISPUTED) g.verified++; }
+            const kind = recordOf.get(partOf[owner - 1]);
+            if (kind) reviewedBytes[kind]++;
+            seen[s === DISPUTED ? 3 : s === NOTHING ? 1 : 2]++;
+        }
+        row += seen[3] ? 'd' : seen[0] >= seen[1] + seen[2] ? '.' : seen[2] >= seen[1] ? 'v' : 't';
+        if (row.length === 0x10000 / CELL) { cells.push(row); row = ''; }
+    }
+    if (row) cells.push(row);
+
+    // ---- names and notes. Labels inside a file of files.json are the game's data format, not something to name
+    const assets = new Set(map.entries.filter(e => e.source === 'file').map(e => e.name)), blockGroup = new Map(map.entries.filter(e => e.source === 'part').map(e => [e.owner, e.group]));
+    const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
+    const named = { labels: 0, of: 0 }, described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
+    for (const [block] of blockGroup) { described.ofBlocks++; if (blockNotes[block] !== undefined) described.blocks++; }
+    for (const file of tree.files.values()) {
+        if (assets.has(file.name)) continue;
+        const g = group(blockGroup.get(file.name) ?? file.group);
+        for (const u of file.units) {
+            named.of++; g.of++;
+            if (!AUTO_LABEL.test(u.label)) { named.labels++; g.named++; }
+            if (u.kind !== 'code') continue;
+            described.ofRoutines++; g.routines++;
+            if (partNotes[u.label] !== undefined) { described.routines++; g.noted++; }
+        }
+    }
+    for (const e of map.entries) if (e.source === 'part' || e.source === 'file') { const g = group(e.group); g.parts++; if (reviews.has(e.name)) g.reviewed++; }
+    for (const r of tree.refs) if (AUTO_LABEL.test(r.to) && !assets.has(r.toFile) && labelTop(tree, r.to) !== r.fromLabel) group(blockGroup.get(r.toFile) ?? '').unnamedRefs++;
+
+    // ---- the region this one extends
+    let agreement: MetricsReport['agreement'] = null, conflicts: { name: string; why: string }[] = [];
+    if (project.game && project.mainExtractedDir && core.readExtractState(project.mainExtractedDir)?.status === 'complete') {
+        const main = core.readGameManifest(project.game.folder).regions[project.region].extends!;
+        const found = regionConflicts(tree, loadAsmTree(project.mainExtractedDir), loadNotes(project, 'partNotes', false));
+        conflicts = found.conflicts;
+        agreement = { with: main, shared: found.shared, conflicts: conflicts.length };
+    }
+
+    return {
+        format: METRICS_FORMAT, game: project.game?.id ?? '', region: project.region, date: options.date ?? new Date().toISOString().slice(0, 10), folder: options.folder ?? null,
+        core: options.core ?? { version: null, build: null }, rom: { sha1, size: rom.length },
+        stage: hasStarted(map) ? 'started' : 'setup', test: options.test ?? null,
+        mapped: { bytes: map.mapped, of: rom.length, binary: map.binary },
+        verified: { bytes: by[TRACE] + by[REFERENCE] + by[CHECK] + by[REVIEW], byTrace: by[TRACE], byReference: by[REFERENCE], byCheck: by[CHECK], byReview: by[REVIEW], disputed: by[DISPUTED] },
+        documented: { named, described, reviewed: { bytes: reviewedBytes.person + reviewedBytes.agent, people: reviewedBytes.person, agents: reviewedBytes.agent } },
+        agreement,
+        groups: Object.fromEntries(Object.entries(groups).sort(([a], [b]) => (a < b ? -1 : 1))),
+        lists: {
+            disputed: evidence.disputed, unfit: evidence.unfit, conflicts,
+            unreferencedData: evidence.unreferenced.filter(f => f.bytes >= UNREFERENCED_FROM).slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
+            mixedFillers: map.mixed,
+        },
+        unreferenced: { places: evidence.unreferenced.length, bytes: evidence.unreferenced.reduce((n, f) => n + f.bytes, 0) },
+        traces, cells,
+    };
+}
+
+const labelTop = (tree: AsmTree, label: string) => tree.labels.get(label)?.top;
+
+/** A share as people read it. Never "100.0 %" or "0.0 %" for what is only close to it */
+export function percent(part: number, of: number): string {
+    if (of === 0) return '-';
+    const p = (100 * part) / of;
+    if (part > 0 && p < 0.05) return '<0.1 %';
+    if (part < of && p >= 99.95) return '99.9 %';
+    return `${p.toFixed(1)} %`;
+}
+
+/** The report in one line: what the gate prints */
+export function metricsLine(r: MetricsReport): string {
+    if (r.stage === 'setup') return 'Set up, mapping not started';
+    return `Mapped ${percent(r.mapped.bytes, r.mapped.of)}, accuracy ${percent(r.verified.bytes, r.mapped.bytes)}, named ${percent(r.documented.named.labels, r.documented.named.of)}${r.verified.disputed ? `, ${r.verified.disputed} bytes disputed` : ''}`;
+}
+
+export function printMetrics(r: MetricsReport, top = 10): string[] {
+    const v = r.verified, d = r.documented, out = [
+        `${r.game} ${r.region}: ${metricsLine(r)}`,
+        `  Mapped     ${percent(r.mapped.bytes, r.mapped.of).padStart(7)}  ${r.mapped.bytes} of ${r.mapped.of} bytes have a type that says what they are; ${r.mapped.binary} are Binary`,
+        `  Verified   ${percent(v.bytes, r.mapped.bytes).padStart(7)}  of those: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review; ${v.disputed} disputed`,
+        `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels`,
+        `  Described  ${percent(d.described.routines, d.described.ofRoutines).padStart(7)}  ${d.described.routines} of ${d.described.ofRoutines} routines have a note, and ${d.described.blocks} of ${d.described.ofBlocks} blocks`,
+        `  Reviewed   ${percent(d.reviewed.bytes, r.mapped.bytes).padStart(7)}  ${d.reviewed.people} bytes by people, ${d.reviewed.agents} by agents`,
+    ];
+    if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there`);
+    const list = (title: string, items: { name: string; at?: number; bytes?: number; why?: string }[], total = items.length) => {
+        if (!total) return;
+        out.push(`  ${title}: ${total}`);
+        for (const f of items.slice(0, top)) out.push(`    ${f.name}${f.at === undefined ? '' : ` (${f.at.toString(16).toUpperCase().padStart(6, '0')}, ${f.bytes} bytes)`}${f.why ? `: ${f.why}` : ''}`);
+        if (total > top) out.push(`    ... ${total - top} more (--top=N, --json=<path>)`);
+    };
+    list('Disputed: the bytes speak against the type', r.lists.disputed);
+    list('Reached, but the range does not fit the type', r.lists.unfit);
+    list('Names that mean something else in the other region', r.lists.conflicts);
+    list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes`, r.lists.unreferencedData, r.unreferenced.places);
+    list('Filler with more than one value, counted as Binary', r.lists.mixedFillers.map(name => ({ name })));
+    return out;
+}
+
+export async function runMetrics(project: Project, options: MeasureOptions & { json?: string; top?: number }): Promise<boolean> {
+    const report = await measureRegion(project, options);
+    console.log(printMetrics(report, options.top).join('\n'));
+    if (options.json) {
+        const path = resolve(options.json);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, 'utf-8');
+    }
+    return true;
+}

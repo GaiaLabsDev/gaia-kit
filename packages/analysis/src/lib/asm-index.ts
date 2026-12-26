@@ -199,7 +199,7 @@ function inString(code: string, at: number): boolean {
 }
 
 /** All label references of one unit body line that name a label of `labels`. */
-function refsOfLine(line: string, labels: ReadonlyMap<string, LabelInfo>, strip: boolean, stringUnit: boolean, emit: (label: string, form: RefForm, qualifier: string | null) => void): void {
+export function refsOfLine(line: string, labels: ReadonlyMap<string, LabelInfo>, strip: boolean, stringUnit: boolean, emit: (label: string, form: RefForm, qualifier: string | null) => void): void {
     const code = strip ? stripTail(line) : line;
     const mnem = mnemonicOf(code);
     IDENT_TOKEN.lastIndex = 0;

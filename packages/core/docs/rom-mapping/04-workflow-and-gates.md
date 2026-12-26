@@ -55,6 +55,13 @@ The command cannot see everything. **Every ten steps, and before you call a phas
 
 An answer you do not like is the next item of the plan, before new ground.
 
+### Mapped, accuracy, named
+
+The gate prints these for each region, with the change since the last report, and `npm run commit` keeps them in `metrics/`. `npm run metrics <game> [<region>]` lists the places behind them. How they are counted: `gaia-analysis help metrics`. Two things follow for the order of work:
+
+- **A missing link hides everything behind it.** Take the largest entries under "nothing refers to it" first: one pointer table that is still numbers can hold back half a ROM.
+- **Mapped up and accuracy down** means that the step claimed something it did not show. Read it again, or link it.
+
 ## Before each iteration: check the tools
 
 gaia-games runs the tools from the `dist` folders of the local gaia-kit, so a new build there changes them under your hands. `npm start <game>` says whether that happened since the last commit of your game. Run it at the start of each session and after a break.
@@ -141,9 +148,9 @@ If the test fails, these are the usual causes:
 
 A new project passes from its all-`Binary` baseline on, so add the test there and keep it passing.
 
-Which regions pass, and which are unfinished, is in each `game.json` of gaia-games (`unfinished`); `npm test` there runs all of them.
+`npm test` in gaia-games runs all regions. One that passed at its last commit or in a release must pass; one that never did may fail, and nobody marks that by hand.
 
-`pinnedLayout` in `config.json` is for the normal build, never for this test, which sets it by itself. An unfinished region may have it until its pointer tables are mapped: a build that moves data which nothing refers to does not boot. Take it out then. Romancing SaGa does not fit without it (`frozen_lake_01_map`).
+`pinnedLayout` in `config.json` is for the normal build, never for this test, which sets it by itself. A region may have it until its pointer tables are mapped: a build that moves data which nothing refers to does not boot. Take it out then. Romancing SaGa does not fit without it (`frozen_lake_01_map`).
 
 ## Baseline gate
 

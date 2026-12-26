@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · metrics, review, trace
+Three new commands. `metrics` measures a region: how much is mapped, how much of that something supports, how much is named, with the places that hold each number back. `review` records what you read and checked, `trace` keeps what an emulator ran as evidence. The gate of gaia-games prints the numbers, and `npm run commit` keeps them in `metrics/`. A region is no longer marked `unfinished`.
+Run: `npm run metrics <game> <region>`. Expect: Mapped, Verified and Named in percent, then the lists "Disputed", "does not fit" and "nothing refers to", largest first.
+
 ## 2026-12-26 · terranigma-R10 · blocks rename
 `rename` also rewrites an `origin` that names the renamed block, its own or that of another block, so a block that is its own origin can be renamed without a `set` after it.
 Run: `[{"op":"rename","block":"<a block that is its own origin>","to":"<new name>"}]` with `--dry-run`. Expect: no "origin ... is not the name of a file or block", and the byte-exact test passing.

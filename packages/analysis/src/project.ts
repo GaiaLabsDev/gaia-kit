@@ -61,6 +61,8 @@ export interface ProjectConfig {
 
 export interface Project {
     root: string;
+    /** The game folder the project was made from: its id and path. Null for a project with a gaia.config.ts. */
+    game: { id: string; folder: string } | null;
     region: string;
     core: GaiaCore;
     memoryMode: MemoryMode;
@@ -128,6 +130,7 @@ export function resolveProject(root: string, config: ProjectConfig, regionName?:
     const baserom = r.baserom ?? `baserom${suffix}`;
     return {
         root,
+        game: null,
         region,
         core: config.core,
         memoryMode,
@@ -248,7 +251,7 @@ export async function loadGameProject(folder: string, options: GameProjectOption
     const target = root === folder ? region : `${manifest.id} ${region}`;
     const byteExact = join(dbDir, 'byteExact.json');
     return {
-        root, region, core, memoryMode,
+        root, game: { id: manifest.id, folder }, region, core, memoryMode,
         bankShift: memoryMode === 'Lo' ? 15 : 16,
         db: show(dbDir), dbDir,
         namesDir: join(dbDir, 'names'),

@@ -6,7 +6,7 @@ The GaiaLabs tools for SNES ROMs. They turn a ROM into readable assembly and fil
 |---|---|
 | [`@gaialabs/core`](packages/core) | Extracts and rebuilds ROMs, loads game folders. Runs in Node.js and, except for file access, in the browser |
 | [`@gaialabs/view`](packages/view) | Shows what core decodes: pictures, scenes, text and sound, for the ROM explorer and editors. Its README says which code belongs in core, here, or in a game |
-| [`@gaialabs/analysis`](packages/analysis) | Commands with which people and AI agents map a ROM: `audit`, `names`, `merge`, `blocks`, `census`, `json` |
+| [`@gaialabs/analysis`](packages/analysis) | Commands with which people and AI agents map a ROM: `audit`, `names`, `merge`, `blocks`, `census`, `json`, `metrics` |
 
 The maps are in [gaia-games](https://github.com/GaiaLabsDev/gaia-games). Neither repository contains a ROM: you need your own copy of each game.
 

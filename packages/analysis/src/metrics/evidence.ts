@@ -1,0 +1,280 @@
+/**
+ * What supports the types of a map: the `Verified` metric. The byte-exact test passes whatever a byte is called, so it
+ * says nothing about that. Here a typed byte counts as verified when something independent leads to it:
+ *
+ *   trace      an emulator ran it (`traces`), and the map says Code
+ *   reference  code that is itself reached from the CPU vectors or from traced code leads to it: control flow for code,
+ *              an operand or a pointer table for data, text and files; and the range fits its type
+ *   check      the bytes prove it themselves: the header, and filler that is one value throughout
+ *   review     somebody read it and said why it is right although nothing leads to it (`review`)
+ *
+ * Disputed is the opposite: the bytes speak against the type. It counts as not verified, and nothing is followed from it.
+ */
+import { refsOfLine } from '../lib/asm-index.ts';
+import type { AsmTree, AsmUnit, LabelInfo, RefForm } from '../lib/asm-index.ts';
+import type { MapEntry, RomMap } from './map.ts';
+
+export const NOTHING = 0, TRACE = 1, REFERENCE = 2, CHECK = 3, REVIEW = 4, DISPUTED = 5;
+
+/** A place with a reason, for a reader. `at` is the file offset */
+export interface Finding { name: string; at: number; bytes: number; why: string }
+
+export interface EvidenceInput {
+    tree: AsmTree;
+    rom: Uint8Array;
+    map: RomMap;
+    loRom: boolean;
+    /** Label -> file offset, for labels whose name does not tell it */
+    offsets: ReadonlyMap<string, number>;
+    /** Offsets of the 2-byte vectors that config.json lists beside those of the CPU */
+    entryPoints: readonly number[];
+    /** Size of the instruction at an offset without looking at M and X: null when they decide it, or for an unknown COP */
+    size(at: number): number | null;
+    /** Whether the COP command with this id ends the code */
+    halts(id: number): boolean;
+    /** Bytes of one value of a type, null when it varies */
+    typeSize(type: string): number | null;
+    /** Marks around a string in the asm, with the names of its commands that look like an unknown byte (`[0A]`) */
+    strings: { delimiter: string; hexCommands: ReadonlySet<string> }[];
+    /** Executed ranges of the traces */
+    executed: readonly (readonly [number, number])[];
+    /** Files that do not decode or do not come out the same again, and files whose data ends elsewhere than their range */
+    files: { broken: ReadonlyMap<string, string>; loose: ReadonlyMap<string, string> };
+    /** Files that are read one after the other from the first one: file -> the files after it */
+    chains: ReadonlyMap<string, readonly string[]>;
+    /** Labels of code with an instruction no game runs, with the reason (`dataAsCode`) */
+    impossible: ReadonlyMap<string, string>;
+    /** The game uses BRK as a command, so code goes on after one */
+    brk: boolean;
+    /** Parts and files that a reviewer verified */
+    reviewed: ReadonlySet<string>;
+}
+
+export interface Evidence {
+    /** For each byte what supports its type; only typed bytes have a value */
+    state: Uint8Array;
+    disputed: Finding[];
+    /** Reached, but its range does not fit its type: not verified */
+    unfit: Finding[];
+    /** Typed data that nothing at all refers to */
+    unreferenced: Finding[];
+}
+
+interface Target { label: string; form: RefForm }
+interface Instruction { at: number; op: number; text: string; refs: Target[]; end: number; unit: number }
+interface Unit { label: string; file: string; start: number; end: number; code: boolean; refs: Target[]; first: number[]; strange: string | null; asset: string | null }
+
+const TAGGED = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/, SUB = /^\s{2}(\w+):\s*(?:;.*)?$/;
+/** BRA, BRL, JMP, JML, RTI, RTS, RTL, STP */
+const ENDS = new Set([0x80, 0x82, 0x4C, 0x5C, 0x6C, 0x7C, 0xDC, 0x40, 0x60, 0x6B, 0xDB]);
+const FLOW = new Set([0x80, 0x82, 0x4C, 0x5C, 0x6C, 0x7C, 0xDC, 0x20, 0x22, 0xFC, 0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xD0, 0xF0]);
+const COP = 0x02, BRK = 0x00, PEA = 0xF4, PEI = 0xD4, PER = 0x62;
+/** COP, BRK, ABORT, NMI, IRQ in native mode, and COP, ABORT, NMI, RESET, IRQ in emulation mode. The others are not wired */
+const VECTORS = [0xE4, 0xE6, 0xE8, 0xEA, 0xEE, 0xF4, 0xF8, 0xFA, 0xFC, 0xFE];
+
+/** The part of a unit's text that is not known text: a byte without a character (`[8F]`), or no end (`[>]`) */
+export function strangeText(body: readonly string[], strings: EvidenceInput['strings']): string | null {
+    let open: EvidenceInput['strings'][number] | null = null;
+    for (const line of body) for (let i = 0; i < line.length; i++) {
+        const c = line[i];
+        if (!open) {
+            if (c === ';') break;
+            open = strings.find(s => s.delimiter === c) ?? null;
+        } else if (c === open.delimiter) open = null;
+        else if (c === '[') {
+            if (line.startsWith('[>]', i)) return 'the text has no end of its own';
+            const m = /^\[([0-9A-F]{2})\]/.exec(line.slice(i, i + 4));
+            if (m && !open.hexCommands.has(m[1])) return `the text has a byte without a character, ${m[0]}`;
+        }
+    }
+    return null;
+}
+
+export function collectEvidence(input: EvidenceInput): Evidence {
+    const { tree, rom, map, loRom, offsets } = input, size = rom.length;
+    const state = new Uint8Array(size), disputed: Finding[] = [], unfit: Finding[] = [], unreferenced: Finding[] = [];
+    const assets = new Map<string, MapEntry>(map.entries.filter(e => e.source === 'file').map(e => [e.name, e]));
+
+    // labels of the asm, and the files of files.json, which references name too
+    const labels = new Map<string, LabelInfo>(tree.labels);
+    for (const e of map.entries) if (e.source === 'part' && !labels.has(e.name)) labels.set(e.name, { file: e.owner, top: e.name, sub: false, kind: 'data' });
+    for (const name of assets.keys()) if (!labels.has(name)) labels.set(name, { file: name, top: name, sub: false, kind: 'data' });
+
+    // ---- the asm as units (label to label) and instructions
+    const units: Unit[] = [], code = new Map<number, Instruction>(), unitOf = new Map<string, number>(), subAt = new Map<string, number>();
+    const assetRefs = new Map<string, Target[]>();
+    const read = (unit: AsmUnit, file: string) => {
+        const generated = /_([0-9A-F]{6})$/.exec(unit.label), asset = assets.has(file) ? file : null;
+        const start = asset ? -1 : offsets.get(unit.label) ?? (generated ? parseInt(generated[1], 16) : -1);
+        // a block that the game's postprocessor writes has labels without an offset: they are part of what stands before
+        if (!asset && start < 0) {
+            const host = units.at(-1)?.file === file && units.at(-1)!.start >= 0 ? units.length - 1 : -1, part = map.entries.find(e => e.source === 'part' && e.owner === file);
+            if (host >= 0 || part) {
+                const at = host >= 0 ? host : units.push({ label: part!.name, file, start: part!.start, end: part!.start, code: false, refs: [], first: [], strange: null, asset: null }) - 1;
+                unit.body.forEach((line, i) => refsOfLine(i === 0 ? line.slice(unit.label.length) : line, labels, i > 0, false, (label, form) => units[at].refs.push({ label, form })));
+                unitOf.set(unit.label, at);
+                if (part && !unitOf.has(part.name)) unitOf.set(part.name, at);
+                return;
+            }
+        }
+        const u: Unit = { label: unit.label, file, start, end: start, code: unit.kind === 'code', refs: [], first: [], strange: strangeText([unit.body[0].slice(unit.label.length), ...unit.body.slice(1)], input.strings), asset };
+        const index = units.length, text = unit.body[0].slice(unit.label.length).trimStart().startsWith('`');
+        const waiting: string[] = [];
+        let after = false;   // the line before was an instruction
+        unit.body.forEach((raw, i) => {
+            const line = i === 0 ? raw.slice(unit.label.length) : raw, sub = i > 0 ? SUB.exec(line) : null;
+            if (sub) { waiting.push(sub[1]); return; }
+            const m = i > 0 ? TAGGED.exec(line) : null, refs: Target[] = [];
+            refsOfLine(line, labels, i > 0, text, (label, form) => refs.push({ label, form }));
+            if (!m) { u.refs.push(...refs); if (line.trim() && !line.trim().startsWith(';')) after = false; return; }
+            const at = Number(m[3]);
+            if (at >= size) return;
+            code.set(at, { at, op: rom[at], text: m[2].trim(), refs, end: at + 1, unit: index });
+            for (const label of waiting.splice(0)) subAt.set(label, at);
+            if (!after) u.first.push(at);
+            after = true;
+        });
+        units.push(u);
+        if (!unitOf.has(unit.label)) unitOf.set(unit.label, index);
+        if (asset) assetRefs.set(asset, [...(assetRefs.get(asset) ?? []), ...u.refs]);
+    };
+    for (const file of tree.files.values()) for (const unit of file.units) read(unit, file.name);
+
+    // a unit ends at the next label, the end of its part or the start of a file
+    const parts = map.entries.filter(e => e.source === 'part');
+    const stops = [...new Set([...units.map(u => u.start), ...parts.flatMap(p => [p.start, p.end]), ...[...assets.values()].flatMap(f => f.ranges.map(r => r[0])), size])].filter(at => at >= 0).sort((a, b) => a - b);
+    const nextStop = (at: number) => { let lo = 0, hi = stops.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (stops[mid] <= at) lo = mid + 1; else hi = mid; } return stops[lo] ?? size; };
+    for (const u of units) if (u.start >= 0) u.end = nextStop(u.start);
+    const starts = [...code.keys()].sort((a, b) => a - b);
+    for (const [i, at] of starts.entries()) {
+        const known = input.size(at), next = starts[i + 1] ?? size;
+        // an immediate whose size M or X decides ends where the next line starts; the last one of a run is the shorter one
+        code.get(at)!.end = known !== null ? Math.min(at + known, next) : next - at <= 3 ? next : at + (/#\$?[\w&^@]*[0-9A-F]{4}|#\$?&/.test(code.get(at)!.text) ? 3 : 2);
+    }
+    const isCode = new Uint8Array(size);
+    for (const i of code.values()) isCode.fill(1, i.at, i.end);
+
+    // ---- what the bytes speak against
+    const mark = (from: number, to: number, value: number, only?: (at: number) => boolean) => {
+        let marked = 0;
+        for (let at = from; at < to; at++) if (map.typed[at] && state[at] !== DISPUTED && (value === DISPUTED || state[at] === NOTHING) && (!only || only(at))) { state[at] = value; marked++; }
+        return marked;
+    };
+    const badUnits = new Set<number>(), badFiles = new Set<string>();
+    for (const [label, why] of input.impossible) {
+        const index = unitOf.get(label), u = index === undefined ? undefined : units[index];
+        if (!u || u.start < 0) continue;
+        badUnits.add(index!);
+        const bytes = mark(u.start, u.end, DISPUTED);
+        if (bytes) disputed.push({ name: label, at: u.start, bytes, why });
+    }
+    for (const [name, why] of input.files.broken) {
+        const f = assets.get(name);
+        if (!f) continue;
+        badFiles.add(name);
+        const bytes = f.ranges.reduce((n, [s, e]) => n + mark(s, e, DISPUTED), 0);
+        if (bytes) disputed.push({ name, at: f.start, bytes, why });
+    }
+    const ran = new Uint8Array(size);
+    for (const [from, to] of input.executed) ran.fill(1, from, to);
+    const ranAsData = new Map<number, { at: number; bytes: number }>();
+    for (let at = 0; at < size; at++) if (ran[at] && map.typed[at] && !isCode[at] && map.entries[map.owner[at] - 1].source !== 'header') {
+        const found = ranAsData.get(map.owner[at]);
+        if (found) found.bytes++; else ranAsData.set(map.owner[at], { at, bytes: 1 });
+        state[at] = DISPUTED;
+    }
+    for (const [owner, { at, bytes }] of ranAsData) disputed.push({ name: map.entries[owner - 1].name, at, bytes, why: `a trace ran it, the map says ${map.entries[owner - 1].type}` });
+
+    // ---- follow what leads where
+    const queue: Instruction[] = [], seenCode = new Set<number>(), seenData = new Set<number>(), seenFiles = new Set<string>();
+    const runCode = (at: number | undefined) => {
+        const i = at === undefined ? undefined : code.get(at);
+        if (i && !seenCode.has(i.at) && !badUnits.has(i.unit) && state[i.at] !== DISPUTED) { seenCode.add(i.at); queue.push(i); }
+    };
+    const codeAt = (label: string): number | undefined => {
+        if (subAt.has(label)) return subAt.get(label);
+        const u = units[unitOf.get(label) ?? -1];
+        return u && code.has(u.start) ? u.start : undefined;
+    };
+    const pendingData: number[] = [], pendingFiles: string[] = [];
+    const reach = (label: string) => {
+        const info = labels.get(label)!, asset = assets.has(info.file) ? info.file : null;
+        if (asset) { if (!seenFiles.has(asset)) { seenFiles.add(asset); pendingFiles.push(asset); } return; }
+        const at = codeAt(label);
+        if (at !== undefined) return runCode(at);
+        const index = unitOf.get(label) ?? unitOf.get(info.top);
+        if (index !== undefined && !seenData.has(index)) { seenData.add(index); pendingData.push(index); }
+    };
+    const readData = (index: number) => {
+        const u = units[index];
+        if (u.start < 0 || badUnits.has(index)) return;
+        const entry = map.entries[(map.owner[u.start] || 1) - 1], own = map.owner[u.start] > 0 && entry.start === u.start && entry.source !== 'file';
+        const each = own ? input.typeSize(entry.type) : null;
+        const why = u.strange ?? (each !== null && (u.end - u.start) % each !== 0 ? `${u.end - u.start} bytes are no whole number of ${entry.type} (${each})` : null);
+        if (why) { if (map.typed[u.start]) unfit.push({ name: u.label, at: u.start, bytes: u.end - u.start, why }); return; }
+        // a Binary range that a typed pointer leads to is printed as what the pointer says, so its own pointers count,
+        // although the range is not mapped. Bytes printed as hex name nothing
+        mark(u.start, u.end, REFERENCE, at => !isCode[at]);
+        for (const r of u.refs) if (r.form !== 'bank') reach(r.label);
+        for (const at of u.first) runCode(at);
+    };
+    const readFile = (name: string) => {
+        const f = assets.get(name)!;
+        for (const next of input.chains.get(name) ?? []) if (!seenFiles.has(next)) { seenFiles.add(next); pendingFiles.push(next); }
+        if (badFiles.has(name)) return;
+        const loose = input.files.loose.get(name);
+        if (loose) { unfit.push({ name, at: f.start, bytes: f.ranges.reduce((n, [s, e]) => n + e - s, 0), why: loose }); return; }
+        for (const [s, e] of f.ranges) mark(s, e, REFERENCE);
+        for (const r of assetRefs.get(name) ?? []) if (r.form !== 'bank') reach(r.label);
+    };
+    const step = (i: Instruction) => {
+        mark(i.at, i.end, ran[i.at] ? TRACE : REFERENCE);
+        const ends = ENDS.has(i.op) || (i.op === COP && input.halts(rom[i.at + 1])) || (i.op === BRK && !input.brk);
+        if (!ends) runCode(i.end);
+        const through = /^[(\[]/.test(i.text), pushes = i.op === COP || i.op === PEA || i.op === PEI || i.op === PER || i.text.startsWith('#');
+        for (const { label, form } of i.refs) {
+            if (form === 'bank') continue;   // a bank byte alone says where, not what
+            const asCode = codeAt(label) !== undefined && !assets.has(labels.get(label)!.file);
+            if (FLOW.has(i.op) && !through) { if (asCode) reach(label); }   // a jump into data verifies neither side
+            else if (!asCode || pushes) reach(label);
+        }
+    };
+    const settle = () => {
+        for (;;) {
+            const i = queue.pop();
+            if (i) { step(i); continue; }
+            const data = pendingData.pop();
+            if (data !== undefined) { readData(data); continue; }
+            const file = pendingFiles.pop();
+            if (file === undefined) return;
+            readFile(file);
+        }
+    };
+    for (const at of starts) if (ran[at]) runCode(at);
+    settle();
+    const top = loRom ? 0x7F00 : 0xFF00;
+    if (top + 0x100 <= size) for (const at of new Set([...VECTORS.map(v => top + v), ...input.entryPoints])) {
+        const address = rom[at] | (rom[at + 1] << 8);
+        if (address >= 0x8000) runCode(loRom ? address - 0x8000 : address);
+    }
+    settle();
+
+    // ---- what proves itself, and what a reader settled
+    for (const e of map.entries) {
+        if (e.source === 'header' || /^Filler(?![\w-])/.test(e.type)) for (const [s, t] of e.ranges) mark(s, t, CHECK, at => map.entries[map.owner[at] - 1] === e);
+        if (input.reviewed.has(e.name)) for (const [s, t] of e.ranges) mark(s, t, REVIEW);
+    }
+
+    // ---- typed data that nothing refers to, not even code that is not reached itself
+    const named = new Set<string>();
+    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) named.add(to); } };
+    for (const u of units) note(u.asset ?? u.label, u.refs);
+    for (const i of code.values()) note(units[i.unit].asset ?? units[i.unit].label, i.refs);
+    for (const [first, rest] of input.chains) if (named.has(first)) for (const name of rest) named.add(name);
+    const open = (from: number, to: number) => { let n = 0; for (let at = from; at < to; at++) if (map.typed[at] && !isCode[at] && state[at] === NOTHING) n++; return n; };
+    for (const u of units) if (u.start >= 0 && !named.has(u.label)) { const bytes = open(u.start, u.end); if (bytes) unreferenced.push({ name: u.label, at: u.start, bytes, why: 'nothing refers to it' }); }
+    for (const f of assets.values()) if (!named.has(f.name)) { const bytes = f.ranges.reduce((n, [s, e]) => n + open(s, e), 0); if (bytes) unreferenced.push({ name: f.name, at: f.start, bytes, why: 'nothing refers to it' }); }
+    for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
+    unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
+    return { state, disputed, unfit, unreferenced };
+}
