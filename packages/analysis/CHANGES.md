@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · render · pictures of files and ROM ranges
+New command `render`: a PNG of each named file with its view (`--palette=<file>` for colors), or of ROM bytes with `--range=<start>-<end> --bpp=N`. No more PNG encoders in game scripts: a script that draws a scene uses `Board` and `encodePng` of @gaialabs/view.
+Run: `npm run render -- --game=<game> --region=<region> <a file with a view>`. Expect: one line per file ending in the path of a PNG under local/<game>/reports/render/<region>/, and the tiles in it.
+
 ## 2026-12-26 · metrics, npm start, npm run commit · by twin, trend, setbacks
 `metrics` of a region that extends another counts "by twin": a byte that nothing in this region supports is verified where `port` finds the same bytes or code in the base region, with the same type there, verified there. Robotrek JP goes from 2.7 % to about 60 % accuracy this way. With the next gaia-games update, `npm start <game>` shows the trend and `Next:` lines for each region, and "Port only" until the base region is ready (thresholds in metrics/settings.json); `npm run commit` refuses a metrics setback without a `- Metrics <region>: <why>` changelog line.
 Run: `npm run metrics <game> <region>` in a region that extends another. Expect: "... by the twin in <base>" in the Accuracy line, or "By twin: not counted" and why.

@@ -48,5 +48,8 @@
     "disassembly",
     "ai-agents"
   ],
-  "license": "GPL-3.0-or-later"
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "@gaialabs/view": "^0.1.0"
+  }
 }

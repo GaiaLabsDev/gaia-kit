@@ -69,7 +69,7 @@ From the requests, plans, revisit lists and session logs of all seven games (Dec
 | A contiguous file split to reach a pointer into its middle | Terranigma R12 | A rewrite: `&file+N` ([08](08-references-and-banks.md#rewritesjson)) |
 | One region tested after a change to what both share | Illusion of Gaia JP: a name broke the JP build for several commits | The gate runs every region: read each region's result, not the last line |
 | A spec written through shell quoting | Brain Lord, twice: quotes broke the JSON | Write the spec with a file tool, then run the command on the file |
-| Python for a quick image or table | Three sessions tried `PIL` | Node only; render tiles with a script like Brain Lord's `render-tiles.mjs` |
+| Python for a quick image or table | Three sessions tried `PIL` | Node only. Pictures: `npm run render` ([10](10-files-graphics-audio.md#views)); a scene of a game's own format: `Board` of `@gaialabs/view` in a script |
 | A name that says only a position (`Step7`, `TextFn5A`) | Brain Lord: 387 `…Step<n>` names | Name from behavior, or keep the generated name and put the doubt in `revisit.md` |
 
 Most items of the revisit lists were settled in the emulator, not by reading again: when a name depends on what the player sees, watch it ([03](03-emulator-and-tracing.md)).

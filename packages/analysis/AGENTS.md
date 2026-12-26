@@ -50,6 +50,7 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | Record that you read a part and what you checked | `review` |
 | Keep what an emulator ran as evidence for the map | `trace` |
 | Carry the map of the base region over to another region | `port` |
+| Look at graphics, a palette or a tile map, or try a view | `render` |
 
 `--region=<name>` selects another region of the project (pass it to the `--check` commands too), `--project=<dir>` another project folder.
 
@@ -163,6 +164,21 @@ Compares the base region (`--from`, by default the region that `--region` extend
 `--out` writes a `blocks` spec of the class `exact`: `split-part` of a raw data part where the other extract has labels at both ends, `type` of a raw part with the same range, `types` and `overrides` entries the other region does not have. `--names` writes a `names` spec: a name of the base where the other region has a generated label, and the name of a part with a name of its own. A name that ends in the base offset takes the other offset (`hdma_indirect_008C49` at $008C31 becomes `hdma_indirect_008C31`). Run both with `--dry-run` first; the dry run of `blocks` is the proof. Needs both ROMs and a tagged extract of the other region.
 
 `--diff` writes JSON for the site: `moved` (`[base start, other start, length]`, runs that moved by the same distance), `changed` and `onlyFrom` (`[start, end]` in the base). Offsets only, no bytes.
+
+## render
+
+Writes PNG files and nothing else. A picture of each file with its view (of the file, else of its file type, [core guide 10](../core/docs/rom-mapping/10-files-graphics-audio.md#views)), unpacked as extraction reads it; or of ROM bytes that no file holds yet.
+
+```
+render <file>...                    each file, with its view
+render --range=<start>-<end>        ROM file offsets in hex (074000-074800); snes-planar, 4bpp unless given
+--codec=<codec> --bpp=N --width=N   another view, or one for a file that has none: try a setting before you write it
+--palette=<file> [--row=N]          colors of a file whose view is bgr555, from palette row N (0); else greys
+--scale=N                           each pixel as N x N (2)
+--out=<folder or file.png>          else local/<game>/reports/render/<region>/
+```
+
+It prints one line per picture: `ending_bg3_tiles: snes-planar, 512 tiles, 2bpp -> ...png`. Open the PNG with your file reader. "bytes left over" means the size is not a whole number of tiles: the end or the codec is wrong. A palette shows 16 colors per row, a tile map a colored square per tile number. A format of the game's own codec (metatiles, a room map) is refused: draw it with `Board` of `@gaialabs/view` in a script of `local/<game>/scripts/`, and `encodePng` from the same package writes the PNG.
 
 ## names
 
