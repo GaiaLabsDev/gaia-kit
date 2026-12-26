@@ -1,10 +1,10 @@
 // The formats `blocks` reads and writes: one-part blocks, files.json layouts, type names with a bank suffix.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeBlocks, planBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors } from '../src/blocks/blocks-edit.ts';
+import { normalizeBlocks, planBlocks, applyBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson } from './helpers.ts';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const known = (b: any) => new Set(Object.values<any>(b).flatMap(m => Object.keys(m)));
@@ -23,22 +23,44 @@ describe('one-part blocks', () => {
         assert.deepEqual([...flat.keys()], ['a']);
     });
 
-    test('are written back as they were, in the file\'s own layout', () => {
+    test('a plain JSON.stringify file is written in the canonical layout, as the same JSON (iog-R4)', () => {
         const { blocks, flat } = normalizeBlocks(JSON.parse(text));
-        assert.equal(writeBlocks(blocks, flat, known(blocks), text), text);
+        const out = writeBlocks(blocks, flat, known(blocks));
+        assert.equal(out, serializeBlocks(JSON.parse(text)));
+        assert.deepEqual(JSON.parse(out), JSON.parse(text));
+    });
+
+    test('a spec of no operations rewrites only the layout, and then nothing (iog-R4)', async () => {
+        const p = makeProject();
+        const path = join(p.project.dbDir, 'blocks.json');
+        writeFileSync(path, text);
+        const spec = writeJson(p.root, 'empty.json', []);
+        const project = { ...p.project, fileTypes: {}, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const log = console.log, warn = console.warn; console.log = () => {}; console.warn = () => {};
+        try {
+            const dry = await applyBlocks(project, spec, { dryRun: true });
+            assert.deepEqual([dry.ok, dry.filesChanged.length], [true, 1]);
+            assert.equal(readFileSync(path, 'utf-8'), text);
+            const run = await applyBlocks(project, spec);
+            assert.deepEqual([run.ok, run.filesChanged.length], [true, 1]);
+            const after = readFileSync(path, 'utf-8');
+            assert.notEqual(after, text);
+            assert.deepEqual(JSON.parse(after), JSON.parse(text));
+            assert.deepEqual((await applyBlocks(project, spec)).filesChanged, []);
+        } finally { console.log = log; console.warn = warn; p.cleanup(); }
     });
 
     test('a new one-part block takes the short form where the file uses it', () => {
         const { blocks, flat } = normalizeBlocks(JSON.parse(text));
         const k = known(blocks);
         blocks.g.c = { parts: { c: { start: 9, end: 10, type: 'Binary' } } };
-        assert.deepEqual(JSON.parse(writeBlocks(blocks, flat, k, text)).g.c, { start: 9, end: 10, type: 'Binary' });
+        assert.deepEqual(JSON.parse(writeBlocks(blocks, flat, k)).g.c, { start: 9, end: 10, type: 'Binary' });
     });
 
     test('a file in the canonical layout keeps it', () => {
         const canon = serializeBlocks({ g: { b: { movable: true, parts: { p: { start: 0, end: 2 } } } } } as any);
         const { blocks, flat } = normalizeBlocks(JSON.parse(canon));
-        assert.equal(writeBlocks(blocks, flat, known(blocks), canon), canon);
+        assert.equal(writeBlocks(blocks, flat, known(blocks)), canon);
     });
 });
 
