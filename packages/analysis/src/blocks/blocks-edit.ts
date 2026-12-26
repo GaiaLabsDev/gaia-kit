@@ -1178,7 +1178,22 @@ export async function applyBlocks(project: Project, specPath: string, options: B
 
     // ------------------------------------------------------------------ verification (scratch extract + rebuild, before and after)
     const snap = (blocks: BlocksFile, transforms: Record<string, any>, notes: Map<string, string>, files: Snapshot['files']): Snapshot => ({ blocks, transforms, blockNotes: Object.fromEntries(notes), files });
-    const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: w.json.module(db) };
+    // names/: the start of a part joined into the one before it is no longer a label, so its name goes (brainlord-R4)
+    const joinedStarts = new Map<number, string>();
+    for (const g of Object.values(current)) for (const blk of Object.values(g)) for (const [n, q] of Object.entries<any>(blk.parts)) if (w.joined.has(n)) joinedStarts.set(q.start, n);
+    const nameWrites = new Map<string, string>(), droppedNames = new Set<string>();
+    if (joinedStarts.size && existsSync(project.namesDir)) for (const f of readdirSync(project.namesDir).filter(f => f.endsWith('.json'))) {
+        const path = join(project.namesDir, f);
+        const data = loadJsonFile(path) as Record<string, string>;
+        const gone = Object.keys(data).filter(k => joinedStarts.has(+k));
+        if (!gone.length) continue;
+        for (const k of gone) { console.log(`  name     ${data[k]} (${k}) dropped from names/${f}: the part there was joined into the one before it`); droppedNames.add(k); delete data[k]; }
+        nameWrites.set(path, withEol(serializeJson(data), eolOf(readFileSync(path, 'utf-8'))));
+    }
+    if (w.joined.size) for (const [, data] of loadNoteBanks(project, 'partNotes')) for (const j of w.joined) if (j in data) warnings.push(`partNotes has a note for ${j}, which was joined into the part before it: fold it into that part's note`);
+    const moduleAfter = w.json.module(db);
+    if (droppedNames.size) (moduleAfter as any).names = Object.fromEntries(Object.entries((db as any).names ?? {}).filter(([k]) => !droppedNames.has(k)));
+    const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: moduleAfter };
     const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0 || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0);
     for (const e of verify.errors) errors.push(e);
     for (const x of verify.warnings) warnings.push(x);
@@ -1204,6 +1219,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     if (JSON.stringify(w.transforms) !== JSON.stringify(currentTransforms)) writes.set(transformsPath, withEol(JSON.stringify(w.transforms, null, 4) + '\n', eolOf(transformsText)));
     for (const [p, text] of w.database.writes()) writes.set(p, text);
     for (const [p, , text] of w.json.writes()) writes.set(p, text);
+    for (const [p, text] of nameWrites) writes.set(p, text);
 
     // text that mentions a renamed block (names that are also labels are left alone)
     const textMap = new Map<string, string>();
