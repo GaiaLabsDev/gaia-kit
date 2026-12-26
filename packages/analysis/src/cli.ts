@@ -9,7 +9,7 @@ import type { Project } from './project.ts';
 import { merge } from './notes/merge.ts';
 import { mergeCheckCli, pruneNotes } from './notes/merge-check.ts';
 import { applyNames, checkNames } from './notes/names.ts';
-import { runAudit } from './audit/audit.ts';
+import { retiredAuditOptions, runAudit } from './audit/audit.ts';
 import { applyBlocks } from './blocks/blocks-edit.ts';
 import { runCensus } from './census/census.ts';
 import { applyJson } from './json/json-edit.ts';
@@ -39,6 +39,7 @@ const COMMANDS: Record<string, Command> = {
         run(project, args, v) {
             const top = v.top === undefined ? undefined : Number(v.top);
             if (args.length > 0 || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
+            for (const w of retiredAuditOptions(v)) console.error(w);
             const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, suspects: v.suspects === true, sanity: v.sanity === true, top, json: str(v.json) });
             return ok;
         },

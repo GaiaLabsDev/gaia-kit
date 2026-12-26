@@ -416,3 +416,11 @@ function formatTable(rows: string[][], left: number[]): string[] {
     lines.splice(1, 0, widths.map(w => '-'.repeat(w)).join('  '));
     return lines;
 }
+
+/** Options that go in the next release: a warning that names what to use instead. Nobody called them (phase 6 of the plan) */
+export function retiredAuditOptions(v: { matrix?: unknown; group?: unknown }): string[] {
+    const out: string[] = [];
+    if (v.matrix === true) out.push('audit --matrix goes in the next release: the references of one block are in audit --block=<name> ("referenced by"), all of them in audit --json=<path> (fanIn, groupMatrix)');
+    if (v.group !== undefined) out.push('audit --group goes in the next release: audit --blocks has a group column, audit --json=<path> the rows to filter');
+    return out;
+}

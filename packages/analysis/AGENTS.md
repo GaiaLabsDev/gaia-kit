@@ -75,9 +75,8 @@ Read-only. Run it first to choose what to work on, and again to measure progress
 
 ```
 audit                    summary: coverage per group, most referenced labels, group matrix, findings
-audit --blocks           one row per block (add --group=<name>)
+audit --blocks           one row per block, with its group
 audit --block=<name>     one block: its labels, notes, includes and references
-audit --matrix           file-to-file references, sorted by count (--top=N)
 audit --suspects         every place that is likely wrong although the bytes are right
 audit --sanity           where the map contradicts itself or leaves out what it knows, with reasons and remedies
 audit --json=<path>      the full report as JSON
