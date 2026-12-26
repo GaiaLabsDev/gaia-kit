@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
 import { addressing, bankPaired, joinBack, missingBinaryTargets, partStarts, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
+import { joinedNameStarts } from '../src/blocks/blocks-edit.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { bankFromDirective } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
@@ -301,6 +302,10 @@ describe('blocks verify: a join and a file cut (brainlord-R4)', () => {
         assert.equal(back('LDA #$&speeds_y'), 'LDA #$&speeds+2');
         assert.equal(back('LDA #$&speeds_y+4, X'), 'LDA #$&speeds+6, X');
         assert.equal(back('LDA #$&speeds_yz'), 'LDA #$&speeds_yz');
+    });
+    test('a joined Code part keeps its name in names/, a joined data part loses it (blazer-R3)', () => {
+        const current = { g: { b: { parts: { idle: { start: 10, end: 20, type: 'Code' }, walk: { start: 20, end: 30, type: 'Code' }, speeds: { start: 30, end: 40, type: 'Binary' }, speeds_y: { start: 40, end: 50, type: 'Binary' } } } } } as any;
+        assert.deepEqual([...joinedNameStarts(current, new Set(['walk', 'speeds_y']))], [[40, 'speeds_y']]);
     });
     test('a removed part whose bytes now start a file reads as that file (rs1-R11)', () => {
         const files = { gfx: { '': { tiles: { start: 200, end: 300 } } } } as any;

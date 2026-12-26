@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · blazer-R3 · blocks join-parts
+A joined Code part keeps its name in `names/`: a reference to its start (a pointer table, a JSR) still gets a label inside the routine, and that label keeps the name, as US prints `StartWalkUp` inside `StartIdleUp`. A joined data part loses its name as before, and references to it read `p+N`.
+Run: a dry run of `join-parts` of Code parts whose starts a pointer table names (blazer jp `jp-join-06.json`, without the joins already made). Expect: no "the text of N label(s) changes", the same number of labels before and after.
+
 ## 2026-12-26 · audit --sanity
 New: counts where a map contradicts itself or says less than it knows (code hidden by types.json, called routines printed as hex, tables that run on into code, entries that do nothing, unread gaps), each with its reason and remedy. The byte-exact test sees none of these. Core guide 04, "Byte-exact is not mapped", and 06, "Read the gaps", say what a good map looks like and how to read a gap.
 Run: `npm run audit -- --sanity --game=<game> --region=<region>`. Expect: a `wrong` list that must reach 0, before you map new ground.

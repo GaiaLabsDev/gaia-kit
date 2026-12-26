@@ -1134,6 +1134,16 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     return { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w };
 }
 
+/**
+ * names/ entries that a join drops: the start of a part joined into the one before it is no longer a label (brainlord-R4).
+ * The start of a Code part keeps its name: a reference to it still gets a label inside the routine (blazer-R3).
+ */
+export function joinedNameStarts(current: BlocksFile, joined: ReadonlySet<string>): Map<number, string> {
+    const out = new Map<number, string>();
+    for (const g of Object.values(current)) for (const blk of Object.values(g)) for (const [n, q] of Object.entries<any>(blk.parts)) if (joined.has(n) && q.type !== 'Code') out.set(q.start, n);
+    return out;
+}
+
 export async function applyBlocks(project: Project, specPath: string, options: BlocksOptions = {}): Promise<BlocksResult> {
     const result: BlocksResult = { ok: false, errors: [], warnings: [], filesChanged: [] };
     const errors = result.errors, warnings = result.warnings;
@@ -1183,9 +1193,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
 
     // ------------------------------------------------------------------ verification (scratch extract + rebuild, before and after)
     const snap = (blocks: BlocksFile, transforms: Record<string, any>, notes: Map<string, string>, files: Snapshot['files']): Snapshot => ({ blocks, transforms, blockNotes: Object.fromEntries(notes), files });
-    // names/: the start of a part joined into the one before it is no longer a label, so its name goes (brainlord-R4)
-    const joinedStarts = new Map<number, string>();
-    for (const g of Object.values(current)) for (const blk of Object.values(g)) for (const [n, q] of Object.entries<any>(blk.parts)) if (w.joined.has(n)) joinedStarts.set(q.start, n);
+    const joinedStarts = joinedNameStarts(current, w.joined);
     const nameWrites = new Map<string, string>(), droppedNames = new Set<string>();
     if (joinedStarts.size && existsSync(project.namesDir)) for (const f of readdirSync(project.namesDir).filter(f => f.endsWith('.json'))) {
         const path = join(project.namesDir, f);
