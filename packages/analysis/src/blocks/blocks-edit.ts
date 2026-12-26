@@ -137,7 +137,7 @@ import { join, resolve } from 'node:path';
 import { addAliases } from '../lib/aliases.ts';
 import { bankFileName, loadJsonFile, serializeJson } from '../lib/notes-common.ts';
 import { replaceWords } from '../lib/asm-index.ts';
-import { normalizeBlocks, verifyRegroup } from './blocks-verify.ts';
+import { denormalizeBlocks, normalizeBlocks, verifyRegroup } from './blocks-verify.ts';
 export { normalizeBlocks };
 import { DatabaseEdits, TYPE_NAME } from './database-edit.ts';
 import { JsonEdits, JSON_OP_KEYS } from '../json/json-edit.ts';
@@ -260,25 +260,6 @@ export function serializeBlocks(blocks: BlocksFile): string {
     });
     lines.push('}');
     return lines.join('\n') + '\n';
-}
-
-/** The blocks with the one-part form back where the file had it (and for a new block of one part named after it, when the file uses that form). */
-function denormalizeBlocks(blocks: BlocksFile, flat: ReadonlyMap<string, string[]>, known: ReadonlySet<string>): BlocksFile {
-    const out: BlocksFile = {};
-    for (const [g, members] of Object.entries(blocks)) {
-        out[g] = {};
-        for (const [name, b] of Object.entries<any>(members)) {
-            const parts = Object.entries<any>(b.parts);
-            const one = parts.length === 1 && parts[0][0] === name;
-            if (one && (flat.has(name) || (!known.has(name) && flat.size > 0))) {
-                const { parts: _, ...props } = b;
-                const merged: Record<string, any> = { ...parts[0][1], ...props }, order = flat.get(name) ?? [];
-                const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? order.length : i; };
-                out[g][name] = Object.fromEntries(Object.entries(merged).sort((x, y) => rank(x[0]) - rank(y[0])));
-            } else out[g][name] = b;
-        }
-    }
-    return out;
 }
 
 /** blocks.json as it will be written: a file that is plain `JSON.stringify` output stays so, any other gets the canonical format. */

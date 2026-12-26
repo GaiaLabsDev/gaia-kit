@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-25 · blocks, json · short form, patch graphics
+`blocks` and `json` could not check two kinds of region. One has patch graphics kept as deltas (`*.delta.json`): the scratch build did not unpack them. In the other a names file labels the first byte of a block written without `parts` (`{ "start", "end", "type" }`): the scratch extract gave that byte the name of the block, and the rebuild stopped with "Duplicate label" or "there is no such label". IoG US and Robotrek US had both.
+Run: your spec again with `--dry-run`. Expect: "byte-exact test: passes with the current and the new blocks" in place of "the current blocks do not rebuild".
+
 ## 2026-12-25 · views
 A file type (fileTypes.json) or a single file (files.json) may say how a program can show it: `"view": { "codec": "snes-planar", "bpp": 2 }`. Codecs: `snes-planar`, `mode7-tiles`, `mode7-map`, `bgr555`, `snes-tilemap`, and those that the game's own code exports as `codecs`. The ROM explorer reads it. Extraction and rebuild do not, so a view never changes a byte of a build. Set it with `json` on a type, and with the `file` operation of `blocks` on one file. Core guide 10, "Views".
 Run: `npm test <game>`. Expect: a line "Views: <n> files" for each region; a view that cannot give back the bytes of its file fails the test.

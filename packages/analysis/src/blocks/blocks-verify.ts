@@ -65,8 +65,9 @@ export type BlocksFile = Record<string, Record<string, any>>;
 export const BLOCK_KEYS = new Set(['scene', 'movable', 'order', 'base', 'origin', 'postProcess', 'group']);
 
 /**
- * gaia-core also reads a block of one part written without `parts` (`"name": { "start": 1, "end": 2, "type": "Code" }`,
- * the part named as the block). The tool works on the `parts` form; `flat` remembers which blocks were written so.
+ * gaia-core also reads a block of one part written without `parts` (`"name": { "start": 1, "end": 2, "type": "Code" }`).
+ * That part has no name of its own: a names file may label its first byte, otherwise it is named as the block. The tool
+ * works on the `parts` form, where the part has the name of the block, so an extraction needs the short form back (moduleOf); `flat` remembers which blocks were written so.
  */
 export function normalizeBlocks(raw: BlocksFile): { blocks: BlocksFile; flat: Map<string, string[]> } {
     const blocks: BlocksFile = {}, flat = new Map<string, string[]>();
@@ -86,6 +87,31 @@ export function normalizeBlocks(raw: BlocksFile): { blocks: BlocksFile; flat: Ma
         }
     }
     return { blocks, flat };
+}
+
+/** The blocks with the one-part form back where the file had it (and for a new block of one part named after it, when the file uses that form). */
+export function denormalizeBlocks(blocks: BlocksFile, flat: ReadonlyMap<string, string[]>, known: ReadonlySet<string>): BlocksFile {
+    const out: BlocksFile = {};
+    for (const [g, members] of Object.entries(blocks)) {
+        out[g] = {};
+        for (const [name, b] of Object.entries<any>(members)) {
+            const parts = Object.entries<any>(b.parts);
+            const one = parts.length === 1 && parts[0][0] === name;
+            if (one && (flat.has(name) || (!known.has(name) && flat.size > 0))) {
+                const { parts: _, ...props } = b;
+                const merged: Record<string, any> = { ...parts[0][1], ...props }, order = flat.get(name) ?? [];
+                const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? order.length : i; };
+                out[g][name] = Object.fromEntries(Object.entries(merged).sort((x, y) => rank(x[0]) - rank(y[0])));
+            } else out[g][name] = b;
+        }
+    }
+    return out;
+}
+
+/** The blocks as they will be written, for an extraction: `original` is the module's own blocks, which have the form of the file. */
+function asWritten(blocks: BlocksFile, original: BlocksFile): BlocksFile {
+    const flat = normalizeBlocks(original).flat;
+    return denormalizeBlocks(blocks, flat, new Set(Object.values(original).flatMap(m => Object.keys(m))));
 }
 
 export interface Snapshot {
@@ -172,7 +198,7 @@ export async function quiet<T>(fn: () => Promise<T>, logFile?: string): Promise<
 export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
     return {
         ...db,
-        blocks: structuredClone(s.blocks) as DbGameRomModule['blocks'],
+        blocks: structuredClone(asWritten(s.blocks, db.blocks as BlocksFile)) as DbGameRomModule['blocks'],
         transforms: structuredClone(s.transforms) as DbGameRomModule['transforms'],
         blockNotes: { ...s.blockNotes },
         files: structuredClone(s.files ?? db.files),
@@ -206,6 +232,9 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     try {
         const baserom = project.baseromDir;
         const inputs = existsSync(baserom) ? [extracted, baserom] : [extracted];
+        // patch graphics that are kept as deltas against the extracted files, as npm run rebuild adds them
+        const unpacked = join(dir, 'unpacked');
+        if (existsSync(baserom) && project.core.unpackPatchAssets?.(baserom, extracted, unpacked)) inputs.push(unpacked);
         const out = await quiet(async () => DbRootUtils.rebuildAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), inputs, join(dir, 'rebuilt.smc')), keep('rebuild'));
         rom = { sha1: createHash('sha1').update(out.romData).digest('hex'), size: out.romData.length };
     } catch (error) {
