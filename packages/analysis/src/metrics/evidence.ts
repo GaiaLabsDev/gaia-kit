@@ -7,6 +7,8 @@
  *              an operand or a pointer table for data, text and files; and the range fits its type
  *   check      the bytes prove it themselves: the header, and filler that is one value throughout
  *   review     somebody read it and said why it is right although nothing leads to it (`review`)
+ *   twin       the region it extends has the same bytes or the same code there, with the same type, and verified (`metrics`
+ *              marks these after the others, with `port`'s matching)
  *
  * Disputed is the opposite: the bytes speak against the type. It counts as not verified, and nothing is followed from it.
  */
@@ -14,7 +16,7 @@ import { refsOfLine } from '../lib/asm-index.ts';
 import type { AsmTree, AsmUnit, LabelInfo, RefForm } from '../lib/asm-index.ts';
 import type { MapEntry, RomMap } from './map.ts';
 
-export const NOTHING = 0, TRACE = 1, REFERENCE = 2, CHECK = 3, REVIEW = 4, DISPUTED = 5;
+export const NOTHING = 0, TRACE = 1, REFERENCE = 2, CHECK = 3, REVIEW = 4, DISPUTED = 5, TWIN = 6;
 
 /** A place with a reason, for a reader. `at` is the file offset */
 export interface Finding { name: string; at: number; bytes: number; why: string }

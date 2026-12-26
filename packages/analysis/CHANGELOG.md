@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.4 (2026-12-26)
+
+- blocks: split blocks-edit.ts by kind of operation
+- audit --unnamed: numbered names, most referenced first
+- merge: { "add": ... } adds to a note and keeps what it says
+- audit: --matrix and --group warn that they go in the next release
+- analysis: render, pictures of files and ROM ranges as PNG
+- metrics: by twin, accuracy carried over from the base region
+
 ## 0.2.3 (2026-12-26)
 
 - audit --sanity: hidden-type; guide 04: pitfalls seen so far

@@ -1,6 +1,6 @@
 {
   "name": "@gaialabs/analysis",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Tools for AI agents and people who map and audit SNES ROMs with GaiaLabs: notes, names, block regrouping, audit",
   "funding": [
     "https://github.com/sponsors/GaiaLabsDev",
@@ -48,5 +48,8 @@
     "disassembly",
     "ai-agents"
   ],
-  "license": "GPL-3.0-or-later"
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "@gaialabs/view": "^0.1.0"
+  }
 }

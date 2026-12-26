@@ -37,7 +37,7 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | You want to | Use |
 |---|---|
 | See what is unmapped or undocumented, or who references a block | `audit` |
-| Give a label a real name | `names` |
+| Give a label a real name | `names`; which first: `audit --unnamed` |
 | Explain a block, a routine or a line | `merge` |
 | Find notes that no longer point at anything | `merge --check` |
 | Group routines into modules, cut or retype data, rename a block | `blocks` |
@@ -50,6 +50,7 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | Record that you read a part and what you checked | `review` |
 | Keep what an emulator ran as evidence for the map | `trace` |
 | Carry the map of the base region over to another region | `port` |
+| Look at graphics, a palette or a tile map, or try a view | `render` |
 
 `--region=<name>` selects another region of the project (pass it to the `--check` commands too), `--project=<dir>` another project folder.
 
@@ -74,11 +75,11 @@ Read-only. Run it first to choose what to work on, and again to measure progress
 
 ```
 audit                    summary: coverage per group, most referenced labels, group matrix, findings
-audit --blocks           one row per block (add --group=<name>)
+audit --blocks           one row per block, with its group
 audit --block=<name>     one block: its labels, notes, includes and references
-audit --matrix           file-to-file references, sorted by count (--top=N)
 audit --suspects         every place that is likely wrong although the bytes are right
 audit --sanity           where the map contradicts itself or leaves out what it knows, with reasons and remedies
+audit --unnamed          labels that still have a numbered name, most referenced first (--kind=code for one kind)
 audit --json=<path>      the full report as JSON
 ```
 
@@ -120,7 +121,7 @@ metrics --traces=<dir>   other traces than metrics/<game>/traces
 | Number | Counts |
 |---|---|
 | **Mapped** | Bytes whose type says what they are, of all bytes of the ROM. The most specific entry decides: part, then types.json, then file. `Binary` and `Unknown` never count, nor does a table of pointers to `Binary`, which shares its part with what it points at. Filler counts when it is one value throughout |
-| **Accuracy** | Bytes that something independent supports, of the mapped ones. Code: reached from a CPU vector or from code a trace saw run, along branches, calls, COP operands and pointer tables. Data, text and files: something reached refers to them, and the range fits the type (a whole number of records; text without unknown bytes and with an end; a packed file that unpacks, packs and unpacks to the same) |
+| **Accuracy** | Bytes that something independent supports, of the mapped ones. Code: reached from a CPU vector or from code a trace saw run, along branches, calls, COP operands and pointer tables. Data, text and files: something reached refers to them, and the range fits the type (a whole number of records; text without unknown bytes and with an end; a packed file that unpacks, packs and unpacks to the same). **By twin**, in a region that extends another: a byte that nothing here supports counts when `port` finds its part or file in the base region (the same bytes, or the same code with other addresses), the type is the same in both, and the byte is verified there. It needs the base region's ROM and extract; without them the report says "By twin: not counted" and why |
 | **Named** | Top-level labels with a name of their own. **Described** and **Reviewed** are in the report too |
 
 Work from its lists; each one names the places:
@@ -163,6 +164,21 @@ Compares the base region (`--from`, by default the region that `--region` extend
 `--out` writes a `blocks` spec of the class `exact`: `split-part` of a raw data part where the other extract has labels at both ends, `type` of a raw part with the same range, `types` and `overrides` entries the other region does not have. `--names` writes a `names` spec: a name of the base where the other region has a generated label, and the name of a part with a name of its own. A name that ends in the base offset takes the other offset (`hdma_indirect_008C49` at $008C31 becomes `hdma_indirect_008C31`). Run both with `--dry-run` first; the dry run of `blocks` is the proof. Needs both ROMs and a tagged extract of the other region.
 
 `--diff` writes JSON for the site: `moved` (`[base start, other start, length]`, runs that moved by the same distance), `changed` and `onlyFrom` (`[start, end]` in the base). Offsets only, no bytes.
+
+## render
+
+Writes PNG files and nothing else. A picture of each file with its view (of the file, else of its file type, [core guide 10](../core/docs/rom-mapping/10-files-graphics-audio.md#views)), unpacked as extraction reads it; or of ROM bytes that no file holds yet.
+
+```
+render <file>...                    each file, with its view
+render --range=<start>-<end>        ROM file offsets in hex (074000-074800); snes-planar, 4bpp unless given
+--codec=<codec> --bpp=N --width=N   another view, or one for a file that has none: try a setting before you write it
+--palette=<file> [--row=N]          colors of a file whose view is bgr555, from palette row N (0); else greys
+--scale=N                           each pixel as N x N (2)
+--out=<folder or file.png>          else local/<game>/reports/render/<region>/
+```
+
+It prints one line per picture: `ending_bg3_tiles: snes-planar, 512 tiles, 2bpp -> ...png`. Open the PNG with your file reader. "bytes left over" means the size is not a whole number of tiles: the end or the codec is wrong. A palette shows 16 colors per row, a tile map a colored square per tile number. A format of the game's own codec (metatiles, a room map) is refused: draw it with `Board` of `@gaialabs/view` in a script of `local/<game>/scripts/`, and `encodePng` from the same package writes the PNG.
 
 ## names
 
@@ -214,6 +230,7 @@ merge --prune <orphans.json> [--dry-run]
 - A text is a string or an array of lines (strings only). `null` removes the entry.
 - `expect` is text that the instruction line must contain. Use it on every comment: it catches an offset that is off by one line.
 - To change part of a long note: `{ "edit": [ { "find": "old text", "with": "new text" } ] }`. `find` must occur exactly once. Add `"until": "..."` to replace everything from `find` up to that text.
+- To add to a note and keep what it says: `{ "add": "One more sentence." }` puts the text behind it, after a space; `{ "add": ["", "A new paragraph."] }` on lines of its own. Without a note, the text becomes the note. Text the note already holds is refused, so a spec run twice adds nothing. `edit` and `add` go together: the edits first.
 
 `--check` compares the stored notes with the extraction. It reports orphans (a note whose label or line is gone), duplicates and notes in the wrong bank file. `--prune` removes only keys that `--check` reports:
 

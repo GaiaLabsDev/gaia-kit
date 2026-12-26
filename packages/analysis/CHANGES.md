@@ -4,6 +4,26 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · audit · --unnamed
+`audit --unnamed` lists the labels that still have a numbered name (`code_00BA4B`, `trigger_list_0537FC`) and that something refers to, most references first, with the first lines of each; `--kind=<kind>` keeps one kind, `--json=<path>` writes all. It replaces game scripts that list unnamed labels.
+Run: `npm run audit -- --unnamed --top=10`. Expect: "N referenced label(s) with an automatic name", then ten labels with their references and first lines.
+
+## 2026-12-26 · merge · add to a note
+A note value `{ "add": "text" }` adds to the note instead of replacing it (an array of lines starts new lines); it makes the note where there is none, and refuses text the note already holds. Scripts that read a note to write it back with a sentence more are no longer needed.
+Run: `npm run merge -- <spec> --dry-run` with `"partNotes": { "<routine>": { "add": "One more sentence." } }`. Expect: the note of that routine changes, and what it said stays.
+
+## 2026-12-26 · audit · --matrix and --group retired
+`audit --matrix` and `audit --group` print a warning and go in the next release: no session used them. The references of one block are in `audit --block=<name>`, every list in `audit --json=<path>`.
+Run: `npm run audit -- --matrix`. Expect: a line "audit --matrix goes in the next release" that names what to use instead.
+
+## 2026-12-26 · render · pictures of files and ROM ranges
+New command `render`: a PNG of each named file with its view (`--palette=<file>` for colors), or of ROM bytes with `--range=<start>-<end> --bpp=N`. No more PNG encoders in game scripts: a script that draws a scene uses `Board` and `encodePng` of @gaialabs/view.
+Run: `npm run render -- --game=<game> --region=<region> <a file with a view>`. Expect: one line per file ending in the path of a PNG under local/<game>/reports/render/<region>/, and the tiles in it.
+
+## 2026-12-26 · metrics, npm start, npm run commit · by twin, trend, setbacks
+`metrics` of a region that extends another counts "by twin": a byte that nothing in this region supports is verified where `port` finds the same bytes or code in the base region, with the same type there, verified there. Robotrek JP goes from 2.7 % to about 60 % accuracy this way. With the next gaia-games update, `npm start <game>` shows the trend and `Next:` lines for each region, and "Port only" until the base region is ready (thresholds in metrics/settings.json); `npm run commit` refuses a metrics setback without a `- Metrics <region>: <why>` changelog line.
+Run: `npm run metrics <game> <region>` in a region that extends another. Expect: "... by the twin in <base>" in the Accuracy line, or "By twin: not counted" and why.
+
 ## 2026-12-26 · audit --sanity, guide 04 · hidden-type, pitfalls
 `audit --sanity` has a new `wrong` check, `hidden-type`: a typed part (a text, a struct) with a `Binary` entry of types.json at its start, which wins, so the part prints as hex. Terranigma EU has one today. Guide 04 has a table of the pitfalls that cost the most time so far, from all seven games.
 Run: `npm run audit -- --sanity --game=<game> --region=<region>`. Expect: a `hidden-type` line; at 0, or with the parts to correct. Then read guide 04, "Pitfalls seen so far".

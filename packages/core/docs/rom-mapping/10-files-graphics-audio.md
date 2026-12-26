@@ -67,6 +67,8 @@ A view says how to read the bytes of a file as pixels, colours or map cells, so 
 - 3 `bpp` is 16 bytes of planes 0 and 1, then 8 bytes of plane 2, as games store tiles that they widen to 4.
 - Find the number of bits with your eyes: with the wrong one, letters come out doubled or in stripes. Vertical stripes in every setting mean Mode 7 pixels.
 
+**Look at it** with `npm run render -- --game=<game> --region=<region> <file>` ([analysis AGENTS.md](../../../analysis/AGENTS.md#render)): a PNG of the file with its view, in `local/<game>/reports/render/<region>/`. Open the PNG with your file reader. Try a setting before you write it: `--bpp=2`, `--codec=mode7-tiles`, `--width=32`. Bytes that no file holds yet: `--range=074000-074800 --bpp=2`. Colors: `--palette=<palette file> --row=N`, else greys. A format of the game's own codec (metatiles, a room map) needs `Board` of `@gaialabs/view` in a script of `local/<game>/scripts/`.
+
 A format that only this game has is a codec in its code module, exported as `codecs` ([17](17-game-folders.md#code)). `npm test` reads every file that has a view and writes it back: the bytes must be the same. A codec only turns bytes into a view and back. Drawing, playing and other display belongs in `@gaialabs/view`, which a game never imports.
 
 Set the view of a type with `json`, and that of a single file with `blocks`:
@@ -80,7 +82,7 @@ Set the view of a type with `json`, and that of a single file with `blocks`:
 - **DMA.** Look for writes to `$43x2`–`$43x4` (source) and `$43x5` (size). `$43x1` tells the target: `$18` VRAM, `$22` palette, `$04` sprites. In Mesen, `get_dma_state` during a load shows it directly.
 - **Source in RAM** means the data was unpacked or assembled first. Follow the writer: it may be a decompressor, see [11](11-compression.md).
 - **The scene loader** names most assets, with their sizes. Type its tables first and take the file list from them.
-- **Raw data** shows as repeating 16- or 32-byte patterns (tiles), or words below `$8000` (palette). High entropy suggests packed data or samples.
+- **Raw data** shows as repeating 16- or 32-byte patterns (tiles), or words below `$8000` (palette). High entropy suggests packed data or samples. `render --range` shows tiles at once: try 2, 4 and 8 bpp.
 - **Gaps** between known files are the next candidates.
 
 Take the end from the loader's size or from the format, not from the start of the next asset. Bytes between are separate data: RS1 had extra bytes behind a world map, split off with `file-tail`.
