@@ -46,6 +46,8 @@ Tells core how to read **one** operand. The key is the decimal file offset of th
 
 A `PEA` with an entry reads its word as the address itself, as a 16-bit immediate: `""` gives `PEA $&map_layer_palette_init`. Without an entry core reads a `PEA` of a ROM address as a return address that an `RTS` or `RTL` goes on at (`PEA $&label-1`), and notes code there. So give an entry to every `PEA` that pushes the address of data, such as the source of a copy.
 
+A return address pushed another way (`LDA #$^target`, `PHA`, `LDA #$xxxx`, `PHA`, `RTL`) is the address of the target minus 1, and core reads the word as any other number: `"$0"` or `""` prints it as the label before it plus a distance (`&loc_002D13+2`), which the free build sends into the wrong place once the parts move apart. One `rewrites` entry per target fixes every push of it: `{ "op": "rewrites", "set": { "11541": 11542 } }` (the word, `code_002D16` - 1, to `code_002D16`) prints `&code_002D16-1`, which follows the target. For a single place, a labels.json value written as it is does the same: `"&code_002D16-1"`, with no block name. The byte-exact test checks both.
+
 A pointer that code builds from two numbers needs two entries:
 
 ```asm
