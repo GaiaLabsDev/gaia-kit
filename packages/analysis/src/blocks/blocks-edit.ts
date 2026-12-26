@@ -194,7 +194,7 @@ interface Work {
     files: Record<string, Record<string, Record<string, any>>>;
     /** Parts a `to-file` operation turned into files: their labels become file names. */
     toFiles: Set<string>;
-    /** Parts a `join-parts` operation folded into the part before: their labels may disappear. */
+    /** Parts a `join-parts` operation folded into the part before, and removed parts whose start another part or a file now starts at (rs1-R11): their labels may disappear, a reference to them reads as the label that holds their bytes now. */
     joined: Set<string>;
     sortedGroups: Set<string>;
     /** types, overrides and copdef operations (src/blocks/database-edit.ts) */
@@ -1106,6 +1106,19 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     w.database.finish(errors);
     if (w.database.size) w.changed = true;
     w.json.finish(errors, warnings);
+    // a removed part whose first byte is now the first byte of another part or a file: that label takes its references (rs1-R11)
+    {
+        const starts = new Set<number>();
+        for (const g of Object.values(w.blocks)) for (const blk of Object.values(g)) for (const q of Object.values<any>(blk.parts)) starts.add(q.start);
+        for (const scenes of Object.values(w.files)) for (const members of Object.values(scenes)) for (const f of Object.values<any>(members)) starts.add(f.start);
+        const owners = partOwner(w);
+        for (const g of Object.values(current)) for (const blk of Object.values(g)) for (const [n, q] of Object.entries<any>(blk.parts)) {
+            if (owners.has(n) || w.joined.has(n) || w.toFiles.has(n) || w.renames.has(n) || !starts.has(q.start)) continue;
+            w.joined.add(n);
+            w.labelsMayAppear = true;
+            w.log.push(`  label    ${n} goes to the part or file that starts at ${q.start} now`);
+        }
+    }
     if (w.json.size) w.changed = true;
     console.log(`Blocks: ${raw.length} operation(s)`);
     for (const l of w.log) console.log(l);
@@ -1179,10 +1192,10 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         const data = loadJsonFile(path) as Record<string, string>;
         const gone = Object.keys(data).filter(k => joinedStarts.has(+k));
         if (!gone.length) continue;
-        for (const k of gone) { console.log(`  name     ${data[k]} (${k}) dropped from names/${f}: the part there was joined into the one before it`); droppedNames.add(k); delete data[k]; }
+        for (const k of gone) { console.log(`  name     ${data[k]} (${k}) dropped from names/${f}: the part there was joined or removed`); droppedNames.add(k); delete data[k]; }
         nameWrites.set(path, withEol(serializeJson(data), eolOf(readFileSync(path, 'utf-8'))));
     }
-    if (w.joined.size) for (const [, data] of loadNoteBanks(project, 'partNotes')) for (const j of w.joined) if (j in data) warnings.push(`partNotes has a note for ${j}, which was joined into the part before it: fold it into that part's note`);
+    if (w.joined.size) for (const [, data] of loadNoteBanks(project, 'partNotes')) for (const j of w.joined) if (j in data) warnings.push(`partNotes has a note for ${j}, which was joined or removed: fold it into the note of the part that holds its bytes now`);
     const moduleAfter = w.json.module(db);
     if (droppedNames.size) (moduleAfter as any).names = Object.fromEntries(Object.entries((db as any).names ?? {}).filter(([k]) => !droppedNames.has(k)));
     const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: moduleAfter };

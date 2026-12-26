@@ -368,17 +368,21 @@ export function partStarts(before: Snapshot, after: Snapshot, moduleFiles?: Snap
     return partStart;
 }
 
-/** Old text to new: a reference to a part joined into the one before it (`with+2`) reads as that part plus the distance (`part+4`). */
-export function joinBack(joined: ReadonlySet<string>, partStart: ReadonlyMap<string, number>, afterBlocks: BlocksFile): (text: string) => string {
+/**
+ * Old text to new: a reference to a part joined into the one before it (`with+2`) reads as that part plus the distance
+ * (`part+4`); one to a removed part whose bytes now start another part or a file reads as that one (rs1-R11).
+ */
+export function joinBack(joined: ReadonlySet<string>, partStart: ReadonlyMap<string, number>, afterBlocks: BlocksFile, afterFiles?: Snapshot['files']): (text: string) => string {
     const afterParts: [string, number, number][] = [];
     for (const g of Object.values(afterBlocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) afterParts.push([n, q.start, q.end]);
+    for (const scenes of Object.values(afterFiles ?? {})) for (const members of Object.values(scenes)) for (const [n, f] of Object.entries<any>(members)) afterParts.push([n, f.start, f.end]);
     const rules: [RegExp, string, number][] = [];
     for (const j of joined) {
         const at = partStart.get(j);
-        const into = at === undefined ? undefined : afterParts.find(([, s, e]) => s < at && at < e);
+        const into = at === undefined ? undefined : afterParts.find(([n, s]) => n !== j && s === at) ?? afterParts.find(([, s, e]) => s < at && at < e);
         if (into) rules.push([new RegExp(`\\b${j}(?:\\+([0-9A-F]+))?\\b`, 'g'), into[0], at! - into[1]]);
     }
-    return text => rules.reduce((acc, [re, into, d]) => acc.replace(re, (_m, off) => `${into}+${(d + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), text);
+    return text => rules.reduce((acc, [re, into, d]) => acc.replace(re, (_m, off) => { const o = d + (off ? parseInt(off, 16) : 0); return o ? `${into}+${o.toString(16).toUpperCase()}` : into; }), text);
 }
 
 /**
@@ -435,7 +439,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         }
         if (!exactAfter && binarySplits.size) report.errors.push(`${binarySplits.size} Binary part split(s) must keep the byte-exact test passing`);
         if (!exactAfter && retyped.size) report.errors.push(`${retyped.size} retyped part(s) must keep the byte-exact test passing`);
-        if (!exactAfter && joined.size) report.errors.push(`${joined.size} joined part(s) must keep the byte-exact test passing`);
+        if (!exactAfter && joined.size) report.errors.push(`${joined.size} joined or removed part(s) must keep the byte-exact test passing`);
         if (!exactAfter && toFiles.size) report.errors.push(`${toFiles.size} part(s) that became files must keep the byte-exact test passing`);
         if (!exactAfter && databaseEdited) report.errors.push('changes to types, overrides or copdef must leave the byte-exact test passing');
 
@@ -517,7 +521,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (splitBack.length) for (const [label, text] of ta) ta.set(label, unsplit(text));
         // a part joined into the one before it: its old name reads as that part plus the distance, as the new text writes
         // it; the byte-exact test, which a join must pass, checks the bytes (brainlord-R4)
-        if (joined.size && exactAfter) { const back = joinBack(joined, partStart, after.blocks); for (const [label, text] of tb) tb.set(label, back(text)); }
+        if (joined.size && exactAfter) { const back = joinBack(joined, partStart, after.blocks, after.files ?? db.files); for (const [label, text] of tb) tb.set(label, back(text)); }
         const { fileOffset, longAddress, nearAddress } = addressing(project.memoryMode);
         const bankSize = 1 << project.bankShift;
         // (a field of the labelled data, `$@03F0C1` = label + 1: a few bytes back)
