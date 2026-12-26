@@ -16,6 +16,7 @@ A baserom project describes a ROM in a database folder (`us/`, `jp/`, ...). `@ga
 7. At the start of each session, find out whether the tools changed. In gaia-games `npm start <game>` says so, and prints what is new from `CHANGES.md` (next to this file) and which of your requests the tools now answer. If they changed, read what is new and run the gate once before your next change; if it passes, go on.
 8. A passing test is not a good map. `audit --sanity` says where the map contradicts itself; core guide 04, "Byte-exact is not mapped", says what good looks like and what to ask yourself every ten steps. Type a place for what its bytes are, never to satisfy a tool or because a log is silent.
 9. Watch each command as it runs and read its whole output, also when it exits with 0. A warning you cannot explain, a count or a changed file you did not expect, or behavior that differs from this guide is an issue: write a request with the command, the spec, what you expected and what happened. Do not work around it. Go on with work that does not depend on it, and stop only when nothing is left or data was lost.
+10. Keep a contiguous file whole. A pointer into its middle gets a `rewrites` entry to the start of the file and prints as `&file+N` (core guide 10, "A pointer into the middle of a file"). Split a file only when the bytes are another asset by their own evidence, never to give a pointer a label: each split adds files, names and constraints that the next reader must undo.
 
 The gate after each step:
 

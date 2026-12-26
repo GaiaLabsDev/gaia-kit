@@ -182,7 +182,8 @@ export function missingBinaryTargets(tree: AsmTree, failure: string | undefined 
             `Add them to types.json in the same spec, before the op that types the pointers: { "op": "types", "set": ${JSON.stringify(set)} } (pointers: ${inData.map(n => `${hex(n)} from ${at.get(n)}`).join(', ')})`);
     }
     if (inFile.length) out.push(`${inFile.length} pointer target(s) lie inside a file of files.json, where no label can be, so a types entry does not help: ${inFile.join(', ')}. ` +
-        'Read the bytes at the pointer: most often they are not a pointer, and its place needs another type (types, copdef or overrides).');
+        'Read the bytes at the pointer. If they are no pointer, its place needs another type (types, copdef or overrides). If it is one (a frame of a set of tiles), ' +
+        'a rewrites entry from the target to the start of the file prints it as &file+N; do not split the file.');
     return out.join('\n');
 }
 
