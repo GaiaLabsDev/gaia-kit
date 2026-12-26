@@ -1,10 +1,10 @@
 {
   "format": 1,
   "package": "core",
-  "version": "1.0.20",
+  "version": "1.0.21",
   "date": "2026-12-26",
-  "folder": "5f089fd3ced8c53b3f0930a64005176fba6deaa2",
-  "gamesCommit": "8596a7418dcc0db12a844ac12b617acc33cb4758",
+  "folder": "be6dc25322ffe102f5f4b3d00068b80fdaef9e3b",
+  "gamesCommit": "826857eab4421aa0fe3a6682e5192be577fd0858 with changes",
   "games": {
     "blazer": {
       "us": "pass",
@@ -23,7 +23,7 @@
     },
     "robotrek": {
       "us": "pass",
-      "jp": "unfinished"
+      "jp": "may fail"
     },
     "rs1": {
       "jp": "pass"
