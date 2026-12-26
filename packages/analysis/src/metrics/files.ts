@@ -41,7 +41,8 @@ export function checkFiles(core: GaiaCore, module: DbGameRomModule, rom: Uint8Ar
             broken.set(file.name, `${file.type}: ${(error as Error).message}`);
         }
     }
-    for (const line of core.checkViews(module, rom).errors) {
+    // gaia-core has views since 1.0.20
+    for (const line of core.checkViews?.(module, rom).errors ?? []) {
         const at = line.indexOf(': ');
         if (!broken.has(line.slice(0, at))) broken.set(line.slice(0, at), line.slice(at + 2));
     }

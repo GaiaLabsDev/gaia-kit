@@ -40,6 +40,7 @@
  *     to `<new>_value`; that label is derived by the extractor, so it follows its record
  *   - a missing bankNN.json is created and imported in the names index file (src/names.ts), if the project has one
  *   - in a game folder, each rename is recorded in aliases.json
+ *   - notes/reviews.json: a record moves with its part or file
  *   - notes/{blockNotes,partNotes,comments}: part-note / block-note keys and note text are rewritten (keys stay in their bank)
  *   - <db>/*.json (blocks, files, transforms, overrides...), the `textDirs` of the project config (baserom/ and docs/)
  *     and, unless --local-only, its `relatedDirs`: whole-word replacement
@@ -58,6 +59,7 @@ import { writeFileAtomic } from '../lib/write-file.ts';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { loadJsonFile, serializeJson, bankFileName, TOP_LABEL, SUB_LABEL } from '../lib/notes-common.ts';
 import { addAliases } from '../lib/aliases.ts';
+import { renamedReviews } from '../metrics/review.ts';
 import { relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 
@@ -499,6 +501,9 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
             }
         }
     }
+
+    const reviews = byOld.size > 0 && result.errors.length === 0 ? renamedReviews(project, byOld) : null;
+    if (reviews) { writes.set(reviews.path, reviews.text); perFile.push([relPath(project, reviews.path), reviews.count]); }
 
     // ---------------------------------------------------------------- report / write
     const counts = { add: 0, rename: 0, unchanged: 0 };

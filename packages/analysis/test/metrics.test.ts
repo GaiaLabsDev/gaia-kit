@@ -13,7 +13,8 @@ import { checkFiles } from '../src/metrics/files.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import type { MapInput } from '../src/metrics/map.ts';
 import { mappedOf, measureRegion, metricsLine, mixedFillers, percent, regionConflicts, typeSizer } from '../src/metrics/metrics.ts';
-import { runReview } from '../src/metrics/review.ts';
+import { renamedReviews, runReview } from '../src/metrics/review.ts';
+import { applyNames } from '../src/notes/names.ts';
 import { executedRanges, runTrace } from '../src/metrics/trace.ts';
 import { loadGameProject } from '../src/project.ts';
 import { quiet, writeJson } from './helpers.ts';
@@ -222,11 +223,33 @@ describe('a whole region', () => {
         assert.equal((await review(['rest'], { by: 'User', person: true, verified: 'Read in a hex viewer: it is the noise table.' })).value, true);
         const r = await measureRegion(await load());
         assert.deepEqual([r.verified.byReview, r.documented.reviewed], [0x7FC0 - 0x20, { bytes: 0x7FC0, people: 0x7FC0 - 0x20, agents: 0x20 }]);
+        // read with the types inside it, but not with a file in its range
+        writeJson(root, 'games/toy/regions/us/files.json', { g: { '': { pic: { start: 0x100, end: 0x200, type: 'Assembly' } } } });
+        assert.equal((await measureRegion(await load())).verified.byReview, 0x7FC0 - 0x20 - 0x100);
+        rmSync(join(root, 'games/toy/regions/us/files.json'));
+        writeJson(root, 'games/toy/regions/us/types.json', { [0x400]: 'Word' });
+        assert.equal((await measureRegion(await load())).verified.byReview, 0, 'nobody read the type inside it');
+        rmSync(join(root, 'games/toy/regions/us/types.json'));
+        const moved = renamedReviews(await load(), new Map([['rest', 'noise_table'], ['other', 'x']]))!;
+        assert.deepEqual([moved.count, Object.keys(JSON.parse(moved.text))], [1, ['main', 'noise_table']]);
+        assert.equal(renamedReviews(await load(), new Map([['other', 'x']])), null);
         writeJson(root, 'games/toy/regions/us/blocks.json', { g: { a: { parts: { main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Word' } } } } });
         assert.equal((await measureRegion(await load())).verified.byReview, 0);
         assert.match((await review([], { list: true })).out, /rest .*VOID/);
         assert.equal((await review(['rest'], { remove: true })).value, true);
         assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(folder, 'notes/us/reviews.json'), 'utf-8'))), ['main']);
+    }));
+
+    test('names takes the record of a part along', () => withGame({ g: { a: { parts: { a: { start: 0, end: 0x20, type: 'Code' }, byte_008020: { start: 0x20, end: 0x7FC0, type: 'Byte' } } } } }, async ({ root, folder, load, extract }) => {
+        const list = async () => quiet(await load().then(p => () => runReview(p, [], { list: true }))).out;
+        quiet(await load().then(p => () => runReview(p, ['byte_008020'], { by: 'agent-1', verified: 'Read in a hex viewer: it is the noise table.' })));
+        const spec = writeJson(root, 'local/spec.json', [{ address: 0x20, old: 'byte_008020', new: 'noise_table' }]), project = await load();
+        const { value } = quiet(() => applyNames(project, spec));
+        assert.deepEqual(value.errors, []);
+        assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(folder, 'notes/us/reviews.json'), 'utf-8'))), ['noise_table']);
+        assert.match(await list(), /1 record\(s\), 1 current/);
+        await extract();
+        assert.equal((await measureRegion(await load())).verified.byReview, 0x7FC0 - 0x20);
     }));
 
     test('a trace is kept as ranges, only from the right ROM, and is evidence', () => withGame({ g: { all: { start: 0, end: 0x7FC0, type: 'Code' } } }, async ({ root, rom, load }) => {

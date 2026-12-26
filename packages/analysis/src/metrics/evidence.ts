@@ -262,7 +262,8 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     // ---- what proves itself, and what a reader settled
     for (const e of map.entries) {
         if (e.source === 'header' || /^Filler(?![\w-])/.test(e.type)) for (const [s, t] of e.ranges) mark(s, t, CHECK, at => map.entries[map.owner[at] - 1] === e);
-        if (input.reviewed.has(e.name)) for (const [s, t] of e.ranges) mark(s, t, REVIEW);
+        // a part is read with the entries of types.json inside it; a file in its range has a record of its own
+        if ((e.source === 'part' || e.source === 'file') && input.reviewed.has(e.name)) for (const [s, t] of e.ranges) mark(s, t, REVIEW, at => { const o = map.entries[map.owner[at] - 1]; return o === e || (e.source === 'part' && o?.source === 'types'); });
     }
 
     // ---- typed data that nothing refers to, not even code that is not reached itself
