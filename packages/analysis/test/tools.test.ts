@@ -170,6 +170,8 @@ describe('RAM names', () => {
         writeJson(root, 'db-us/mnemonics.json', { '4624': 'old_seed' });
         const prefixed = writeJson(root, 'prefixed.json', [{ ram: '$1211', old: null, new: 'D_step' }]);
         assert.match(quiet(() => applyNames(project, prefixed)).value.errors.join('\n'), /starts with D_, F_ or FL_/);
+        const hexy = writeJson(root, 'hexy.json', [{ ram: '$1211', old: null, new: 'BEEF' }]);
+        assert.match(quiet(() => applyNames(project, hexy)).value.errors.join('\n'), /made only of hex digits/);
 
         const ok = writeJson(root, 'ok.json', [
             { ram: '$1207', old: null, new: 'random_min' },

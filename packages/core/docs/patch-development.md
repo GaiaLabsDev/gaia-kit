@@ -214,12 +214,14 @@ Maps WRAM addresses and hardware registers to human-readable names. Format: `{ "
 ```
 
 **`vectors.json`** (platform-level, in `gaia-core/snes/`):
-Maps SNES hardware register addresses to standard names (e.g., `INIDISP`, `VMADDL`). These are defined at the platform level but are **not** automatically loaded into the assembler's mnemonic lookup during rebuild. To use SNES register names in patches, declare them as file-local tags:
+Maps SNES hardware register addresses to standard names (e.g., `INIDISP`, `VMADDL`). They are merged into the mnemonic lookup with the game's own `mnemonics.json` (the game's names win), so patches and extracts can use them without a tag. A file-local tag still works and wins over both:
 
 ```asm
 !VMADDL                         2116
 !A1T0L                          4302
 ```
+
+No mnemonic may be made only of hex digit pairs: a Binary line (`#A1B1`) and an operand (`STA $A1B1`) look a word up as a name before they read it as hex, so such a name turns bytes into an address. The DMA source bank registers are therefore `A1B0_` to `A1B7_` (`$4304`-`$4374`), with a trailing underscore; `npm run names` refuses a RAM name like `BEEF`.
 
 **Disassembler output:** The disassembler automatically generates both `?INCLUDE` and `!tag` declarations in extracted `.asm` files for all referenced blocks and mnemonics. These serve as documentation and can be copied into patch files, but are optional since references are resolved globally.
 
