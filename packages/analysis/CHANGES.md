@@ -8,6 +8,10 @@ This is not the release changelog (`CHANGELOG.md`): an entry is written in the c
 `rename` also rewrites an `origin` that names the renamed block, its own or that of another block, so a block that is its own origin can be renamed without a `set` after it.
 Run: `[{"op":"rename","block":"<a block that is its own origin>","to":"<new name>"}]` with `--dry-run`. Expect: no "origin ... is not the name of a file or block", and the byte-exact test passing.
 
+## 2026-12-26 · robotrek-R4 · blocks pointer targets
+The hint for a pointer target without a label names the pointer (`<label> in <file>`) of each target. A target inside a file of files.json gets its own line, with the file, and no `types` spec: no label can be there, so the bytes at the pointer are most often not a pointer. Every rebuild error of the new state was already listed.
+Run: the dry run of `local/robotrek/specs/jp-unk36-end.json`. Expect: "2 pointer target(s) lie inside a file of files.json ...: 0E7FD0 in file bitmap_0E6B45 (pointer: map_meta_030000 ...)", after the 9 rebuild errors.
+
 ## 2026-12-26 · files.json, copdef.json · layout
 `blocks` writes files.json with one line per file and copdef.json with one line per command (its `conditions` one per line under it), as iog us has them, whatever layout the file had; keys keep their order. A file in another layout gets a warning, and `[]` rewrites blocks.json, files.json and copdef.json in that layout and changes nothing else. `json` adds a key next to one-line objects on one line.
 Run: `npm run blocks -- <a spec of []> --game=<game> --region=<region> --dry-run`. Expect: "format ... files.json: layout only, nothing else changed" (and copdef.json) where the layout differs; then without the dry run, the same JSON in one line per entry.

@@ -246,7 +246,11 @@ describe('asm index and audit', () => {
         const tree = loadAsmTree(join(root, 'tree'));
         const hint = missingBinaryTargets(tree, "Unknown label '!binary_00BBFD' in tbl");
         assert.match(hint!, /^2 pointer target\(s\) inside Binary data have no label/);
-        assert.match(hint!, /\{ "op": "types", "set": \{"48125":"Binary","2075371":"Binary"\} \}$/);
+        assert.match(hint!, /\{ "op": "types", "set": \{"48125":"Binary","2075371":"Binary"\} \} \(pointers: 00BBFD from tbl in a, 1FAAEB from tbl in a\)$/);
+        // a target inside a file of files.json gets no types spec, and names the file and the pointer (robotrek-R4)
+        const inFile = missingBinaryTargets(tree, "Unknown label '!binary_00BBFD' in tbl", { gfx: { '': { bitmap_00BB80: { start: 0xBB80, end: 0xBC00 } } } });
+        assert.match(inFile!, /^1 pointer target\(s\) inside Binary data have no label.*"2075371":"Binary"/);
+        assert.match(inFile!, /\n1 pointer target\(s\) lie inside a file of files.json.*: 00BBFD in file bitmap_00BB80 \(pointer: tbl in a\)\./);
         assert.equal(missingBinaryTargets(tree, "Unknown label '!code_008000' in x"), undefined);
         assert.equal(missingBinaryTargets(tree, null), undefined);
     }));
