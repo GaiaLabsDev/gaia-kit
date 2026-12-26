@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · rs1-R16 · string delimiters
+The rebuild takes what may follow a label, and what ends a symbol, from the delimiters of the region's string types instead of a fixed list of `` ` ``, `~` and `|`: a fourth string type with a delimiter such as `¦` assembles. A delimiter that means something else in the asm (`@`, `$`, `#`, `[`, a letter ...), or two types with the same one, stops the load with an error that names it (core guide 09, "delimiter"). The analysis commands that read labels (notes, names, port, overruns) still know only the three: a label after a fourth delimiter is not yet seen by them.
+Run: the Case of rs1-R16 (`local/rs1/specs/r161-staff-roll.json` with `"delimiter": "¦"`). Expect: the extract and the rebuild pass, no "Unknown instruction" for staff_roll_text.
+
 ## 2026-12-26 · terranigma-R14 · blocks
 A part named `binary_X`, `code_X` or `loc_X` takes the generated name of its own type when a `type` operation sets it, for every type now (`text_X`, `actor_header_X`), not only Code and Binary. `{ "op": "generated-names" }` does it for every such part of the region at once, without names entries.
 Run: `npm run blocks -- <spec with [{ "op": "generated-names" }]> --dry-run`. Expect: "N part(s) took the generated name of their type", the byte-exact test passing, and all labels identical apart from the renamed ones (terranigma eu: 3117).
