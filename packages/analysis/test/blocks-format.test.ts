@@ -221,6 +221,21 @@ describe('chains', () => {
         try { assert.deepEqual(off.errors, []); assert.deepEqual(off.plan!.w.files.sfx[''].sfx13, { start: 357364, end: 395201, type: 'Sound', split: true }); } finally { off.cleanup(); }
     });
 
+    test('the file op adds a split record across a bank, and sets and removes split (terranigma-R11)', async () => {
+        const add = { op: 'file', name: 'sfx15', group: 'sfx', start: 396000, end: 460768, type: 'Sound', split: true, chain: 'sfx', upper: false };
+        const r = await plan([add], sfx({ chain: 'sfx', upper: false }));
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.files.sfx[''].sfx15, { start: 396000, end: 460768, type: 'Sound', upper: false, split: true, chain: 'sfx' });
+            assert.deepEqual(fileRanges(r.plan!.w.files.sfx[''].sfx15), [[396000, 425984], [458752, 460768]]);
+            assert.deepEqual(chainErrors(r.plan!.w.files, 16), []);
+        } finally { r.cleanup(); }
+        const off = await plan([{ op: 'file', name: 'sfx13', split: null }], sfx());
+        try { assert.deepEqual(off.errors, []); assert.equal('split' in off.plan!.w.files.sfx[''].sfx13, false); } finally { off.cleanup(); }
+        const bad = await plan([{ op: 'file', name: 'sfx12', split: false }], sfx());
+        try { assert.match(bad.errors[0], /'split' must be true or null/); } finally { bad.cleanup(); }
+    });
+
     test('a file already in its chain is left as it is', async () => {
         const r = await plan([{ op: 'file', name: 'sfx12', chain: 'sfx', upper: false }], sfx({ chain: 'sfx', upper: false }));
         try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.changed, false); } finally { r.cleanup(); }
