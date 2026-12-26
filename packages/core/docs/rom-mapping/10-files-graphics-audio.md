@@ -67,7 +67,7 @@ A view says how to read the bytes of a file as pixels, colours or map cells, so 
 - 3 `bpp` is 16 bytes of planes 0 and 1, then 8 bytes of plane 2, as games store tiles that they widen to 4.
 - Find the number of bits with your eyes: with the wrong one, letters come out doubled or in stripes. Vertical stripes in every setting mean Mode 7 pixels.
 
-A format that only this game has is a codec in its code module, exported as `codecs` ([17](17-game-folders.md#code)). `npm test` reads every file that has a view and writes it back: the bytes must be the same.
+A format that only this game has is a codec in its code module, exported as `codecs` ([17](17-game-folders.md#code)). `npm test` reads every file that has a view and writes it back: the bytes must be the same. A codec only turns bytes into a view and back. Drawing, playing and other display belongs in `@gaialabs/view`, which a game never imports.
 
 Set the view of a type with `json`, and that of a single file with `blocks`:
 
