@@ -57,6 +57,10 @@ export interface Work {
     files: Record<string, Record<string, Record<string, any>>>;
     /** Parts a `to-file` operation turned into files: their labels become file names. */
     toFiles: Set<string>;
+    /** Part notes by label, as they are before the spec */
+    partNotes: Map<string, string>;
+    /** Part notes that a `to-file` made the block note of the new file (terranigma-R13): they leave partNotes */
+    movedPartNotes: Set<string>;
     /** Parts a `join-parts` operation folded into the part before, and removed parts whose start another part or a file now starts at (rs1-R11): their labels may disappear, a reference to them reads as the label that holds their bytes now. */
     joined: Set<string>;
     /** Parts whose generated name a type change replaced (`binary_X` -> `code_X` and back, terranigma-R8): old -> new. */
