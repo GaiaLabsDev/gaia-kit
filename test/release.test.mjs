@@ -80,6 +80,7 @@ test('every version on npm gets a tag and a release, also one that was replaced 
     assert.equal(await tag(root, { versionsOf: () => npm, github: refusing, log: text => said.push(text) }), false);
     assert.deepEqual(done, ['core-v1.1.0', 'core-v1.2.0', 'core-v1.3.0']);
     assert.ok(said[0].includes(`HTTP 403\n  To add the tag by hand: git push origin ${commits[0]}:refs/tags/core-v1.0.0`));
+});
 
 test('a release raises the range of the kit packages that depend on it and changed since their own release', t => {
     const root = mkdtempSync(join(tmpdir(), 'gaia-kit-test-'));
