@@ -154,7 +154,7 @@ import type { Project } from '../project.ts';
 
 import { bankOfStart, check, eolOf, groupOf, isSorted, loadNoteBanks, minStart, partOwner, validateStructure, walk, withEol, writeBlocks } from './blocks-work.ts';
 import type { BlocksOptions, BlocksResult, Raw, Work } from './blocks-work.ts';
-import { opAddBlock, opMerge, opMovePart, opRename, opSet, opType } from './ops-blocks.ts';
+import { opAddBlock, opGeneratedNames, opMerge, opMovePart, opRename, opSet, opType } from './ops-blocks.ts';
 import { chainErrors, fileEntries, fileOverlaps, opFile, opFileTail, opToFile, serializeFiles } from './ops-files.ts';
 import { opJoinParts, opPart, opSplitPart } from './ops-parts.ts';
 export { serializeBlocks, writeBlocks } from './blocks-work.ts';
@@ -233,6 +233,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
             case 'split-part': opSplitPart(w, spec, where, errors, warnings, fileNames); break;
             case 'join-parts': opJoinParts(w, spec, where, errors); break;
             case 'type': opType(w, spec, where, errors); break;
+            case 'generated-names': opGeneratedNames(w); break;
             // a file type that an earlier json operation of this spec adds counts
             case 'to-file': opToFile(w, spec, where, errors, fileNames, w.json.current('fileTypes') ?? fileTypes); break;
             case 'file-tail': opFileTail(w, spec, where, errors, fileNames); break;

@@ -455,6 +455,25 @@ describe('blocks: a block named like its only part', () => {
         } finally { r.cleanup(); }
     });
 
+    test('every type has its generated name: a type change, and generated-names for parts typed long ago (terranigma-R14)', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'binary_009C72' },
+            { op: 'split-part', part: 'binary_009C72', at: 40060, name: 'binary_009C7C' },
+            { op: 'split-part', part: 'binary_009C7C', at: 40070, name: 'loc_009C86' },
+            { op: 'type', part: 'binary_009C72', type: 'Text' },
+            { op: 'type', part: 'text_009C72', type: 'actor-header' },
+            { op: 'generated-names' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, []);
+            const parts = Object.values<any>(r.plan!.w.blocks.engine).flatMap(b => Object.keys(b.parts));
+            assert.ok(parts.includes('actor_header_009C72'), 'binary_ -> text_ -> actor_header_, as the type changes');
+            assert.ok(parts.includes('thinker_def_009C7C') && parts.includes('thinker_def_009C86'), 'split parts keep the type of diary_like');
+            assert.ok(parts.includes('diary_like'), 'a name of its own stays');
+            assert.match(r.plan!.w.log.join('\n'), /2 part\(s\) took the generated name of their type/);
+        } finally { r.cleanup(); }
+    });
+
     test('other clashes are still refused', async () => {
         for (const [ops, message] of [
             // the part is in another block

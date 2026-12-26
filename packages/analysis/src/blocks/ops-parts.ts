@@ -4,16 +4,22 @@ import { IDENT, groupOf, partOwner } from './blocks-work.ts';
 import type { Raw, Work } from './blocks-work.ts';
 import { opMovePart, recordNameChange } from './ops-blocks.ts';
 
+/** The name core gives a label of a type at offset X: `<type>_X`, as the extraction writes it (`actor-header` -> `actor_header`) */
+export const generatedPrefix = (type: string): string => type.replaceAll('-', '_').replace(/!$/, '').toLowerCase();
+
 /**
- * A part named `binary_X` that is Code, or `code_X` / `loc_X` that is Binary, X its start, takes the generated name of its type
- * (terranigma-R8). Its references, its part note and the text that mentions it follow; a name of its own (names/) stays. Returns the new name.
+ * A part whose name is the generated name of another type than its own, X its start, takes the generated name of its type:
+ * `binary_X` typed Code becomes `code_X` (terranigma-R8), `binary_X` typed Text `text_X` (terranigma-R14). Generated
+ * are `binary_`, `code_`, `loc_` and the prefix of `oldType`, the type a `type` operation replaced; `loc_X` stays for Code.
+ * Its references, its part note and the text that mentions it follow; a name of its own (names/) stays. Returns the new name.
  */
-export function renameGenerated(w: Work, group: string, owner: string, part: string): string | undefined {
+export function renameGenerated(w: Work, group: string, owner: string, part: string, oldType?: string): string | undefined {
     const block = w.blocks[group][owner], p = block.parts[part];
-    const m = /^(binary|code|loc)_([0-9A-F]{6})$/.exec(part);
+    const m = /^([a-z][a-z0-9_]*)_([0-9A-F]{6})$/.exec(part);
     if (!m || parseInt(m[2], 16) !== p.start) return undefined;
-    const prefix = p.type === 'Code' ? 'code' : p.type === 'Binary' ? 'binary' : undefined;
-    if (prefix === undefined || (prefix === 'code') === (m[1] !== 'binary')) return undefined;
+    const prefix = generatedPrefix(p.type);
+    if (!/^[a-z][a-z0-9_]*$/.test(prefix) || m[1] === prefix || (m[1] === 'loc' && prefix === 'code')) return undefined;
+    if (!['binary', 'code', 'loc'].includes(m[1]) && (oldType === undefined || m[1] !== generatedPrefix(oldType))) return undefined;
     const to = `${prefix}_${m[2]}`;
     if (partOwner(w).has(to) || groupOf(w, to) !== null || Object.values(w.files).some(s => Object.values(s).some(f => to in f))) { w.log.push(`  =name    ${part} keeps its name: ${to} is taken`); return undefined; }
     block.parts = Object.fromEntries(Object.entries(block.parts).map(([k, v]) => [k === part ? to : k, v]));

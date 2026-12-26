@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · terranigma-R14 · blocks
+A part named `binary_X`, `code_X` or `loc_X` takes the generated name of its own type when a `type` operation sets it, for every type now (`text_X`, `actor_header_X`), not only Code and Binary. `{ "op": "generated-names" }` does it for every such part of the region at once, without names entries.
+Run: `npm run blocks -- <spec with [{ "op": "generated-names" }]> --dry-run`. Expect: "N part(s) took the generated name of their type", the byte-exact test passing, and all labels identical apart from the renamed ones (terranigma eu: 3117).
+
 ## 2026-12-26 · terranigma-R13 · blocks
 `to-file` makes the part note of the part the block note of the new file, in the bank of the file's first byte, and a `file` rename takes it along: no orphan part note for `merge --check` any more. Where the part also had a block note, the part note stays and the log says so.
 Run: a `to-file` dry run of a part with a part note. Expect: "note     the part note of <part> becomes the block note of the file" in the log, and afterwards `merge --check` without an orphan.
