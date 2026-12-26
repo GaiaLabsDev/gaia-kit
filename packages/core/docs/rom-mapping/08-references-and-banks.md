@@ -44,6 +44,8 @@ Tells core how to read **one** operand. The key is the decimal file offset of th
 
 `^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address.
 
+A `PEA` with an entry reads its word as the address itself, as a 16-bit immediate: `""` gives `PEA $&map_layer_palette_init`. Without an entry core reads a `PEA` of a ROM address as a return address that an `RTS` or `RTL` goes on at (`PEA $&label-1`), and notes code there. So give an entry to every `PEA` that pushes the address of data, such as the source of a copy.
+
 A pointer that code builds from two numbers needs two entries:
 
 ```asm
