@@ -84,7 +84,7 @@ The byte-exact test cannot see a wrong name or note, or data that is typed `Code
 | Check | Level | Finds |
 |---|---|---|
 | `hidden-code` | wrong | A part typed `Code` with a `Binary` entry in types.json: it prints as hex |
-| `called-hex` | wrong | A label that code calls, jumps or branches to, printed as hex |
+| `called-hex` | wrong | A label that code calls, jumps or branches to, printed as hex. A lone `#00` is left out: a `BRK` trap that a failed check branches to, which the assembler cannot write as one byte; keep it a 1-byte Binary part with a note |
 | `name-type` | wrong | `binary_X` typed `Code`, `code_X` typed `Binary` |
 | `runs-on` | wrong | A table or list with code behind it in the same part. Records that can hold code are left out |
 | `stale-types` | wrong | types.json entries at an offset with no label |

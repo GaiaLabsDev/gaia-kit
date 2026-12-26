@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · evermore-R6 · audit --sanity
+`called-hex` leaves out a lone `#00` that code branches to: a `BRK` trap that the game stops at when a check fails. The assembler writes `BRK` with its signature byte, so the trap cannot be a 1-byte Code part; keep it a 1-byte Binary part with a note.
+Run: `npm run audit -- --sanity --game=evermore --region=us`. Expect: `binary_0F9E76`, `binary_0FB2AB` and `binary_0FB2DD` no longer under called-hex.
+
 ## 2026-12-26 · audit --sanity
 New: counts where a map contradicts itself or says less than it knows (code hidden by types.json, called routines printed as hex, tables that run on into code, entries that do nothing, unread gaps), each with its reason and remedy. The byte-exact test sees none of these. Core guide 04, "Byte-exact is not mapped", and 06, "Read the gaps", say what a good map looks like and how to read a gap.
 Run: `npm run audit -- --sanity --game=<game> --region=<region>`. Expect: a `wrong` list that must reach 0, before you map new ground.

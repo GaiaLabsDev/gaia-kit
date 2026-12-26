@@ -65,7 +65,9 @@ export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, ex
         const own = offsetOf(unit.label);
         if (own !== undefined && i > 0 && hexUnits.has(file.units[i - 1].label)) afterHex.add(own);
         for (const label of [unit.label, ...unit.subLabels]) { const at = offsetOf(label); if (at !== undefined) labelled.add(at); }
-        if (/^\w+\s+#[0-9A-F]*/.test(unit.body[0])) hexUnits.add(unit.label);
+        // one $00 byte alone is a BRK trap that a failed check branches to: code, which the assembler cannot write as
+        // one byte, so it stays a 1-byte Binary part (evermore-R6)
+        if (/^\w+\s+#[0-9A-F]*/.test(unit.body[0]) && !(/^\w+\s+#00\s*(?:;.*)?$/.test(unit.body[0]) && unit.body.filter(l => l.trim() && !l.trim().startsWith(';')).length === 1)) hexUnits.add(unit.label);
     }
 
     const referenced = new Set<number>();
