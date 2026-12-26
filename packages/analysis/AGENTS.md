@@ -229,6 +229,7 @@ merge --prune <orphans.json> [--dry-run]
 - A text is a string or an array of lines (strings only). `null` removes the entry.
 - `expect` is text that the instruction line must contain. Use it on every comment: it catches an offset that is off by one line.
 - To change part of a long note: `{ "edit": [ { "find": "old text", "with": "new text" } ] }`. `find` must occur exactly once. Add `"until": "..."` to replace everything from `find` up to that text.
+- To add to a note and keep what it says: `{ "add": "One more sentence." }` puts the text behind it, after a space; `{ "add": ["", "A new paragraph."] }` on lines of its own. Without a note, the text becomes the note. Text the note already holds is refused, so a spec run twice adds nothing. `edit` and `add` go together: the edits first.
 
 `--check` compares the stored notes with the extraction. It reports orphans (a note whose label or line is gone), duplicates and notes in the wrong bank file. `--prune` removes only keys that `--check` reports:
 

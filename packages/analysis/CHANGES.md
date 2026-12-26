@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · merge · add to a note
+A note value `{ "add": "text" }` adds to the note instead of replacing it (an array of lines starts new lines); it makes the note where there is none, and refuses text the note already holds. Scripts that read a note to write it back with a sentence more are no longer needed.
+Run: `npm run merge -- <spec> --dry-run` with `"partNotes": { "<routine>": { "add": "One more sentence." } }`. Expect: the note of that routine changes, and what it said stays.
+
 ## 2026-12-26 · audit · --matrix and --group retired
 `audit --matrix` and `audit --group` print a warning and go in the next release: no session used them. The references of one block are in `audit --block=<name>`, every list in `audit --json=<path>`.
 Run: `npm run audit -- --matrix`. Expect: a line "audit --matrix goes in the next release" that names what to use instead.
