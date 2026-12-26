@@ -55,6 +55,25 @@ The command cannot see everything. **Every ten steps, and before you call a phas
 
 An answer you do not like is the next item of the plan, before new ground.
 
+### Pitfalls seen so far
+
+From the requests, plans, revisit lists and session logs of all seven games (December 2026), the mistakes that cost the most time, most frequent first:
+
+| Pitfall | Seen | Instead |
+|---|---|---|
+| A request for a feature that exists, or a wrong premise | 10 of the first 58 requests needed no code | Test the premise and search [13](13-core-changes-and-regression.md#before-you-ask-for-a-feature) before you write the request |
+| Two regions mapped at the same time | Blazer: 76 JP commits and 3 US; Robotrek repeats each struct rename for a JP map that does not rebuild | The base region to the end, then `port` ([Second region](#second-region)) |
+| A `Binary` entry of types.json left at the start of a typed part: it wins, and the part prints as hex | Brain Lord: 219 entries hid 980 instructions; Terranigma: six texts read as hex | `audit --sanity`: `hidden-code`, `hidden-type`, `stale-types` |
+| A cut of code where the twin region has one, not where this ROM has a unit | Blazer parked 9 regroup operations that `blocks` refused | Cut where this ROM's code starts something: an entry, a label that is referenced |
+| "The text of N labels changes" read as harmless | Terranigma R3, R5 | A changed or lost label in a part you did not touch is a fault of the step. Read the lost labels first |
+| A contiguous file split to reach a pointer into its middle | Terranigma R12 | A rewrite: `&file+N` ([08](08-references-and-banks.md#rewritesjson)) |
+| One region tested after a change to what both share | Illusion of Gaia JP: a name broke the JP build for several commits | The gate runs every region: read each region's result, not the last line |
+| A spec written through shell quoting | Brain Lord, twice: quotes broke the JSON | Write the spec with a file tool, then run the command on the file |
+| Python for a quick image or table | Three sessions tried `PIL` | Node only; render tiles with a script like Brain Lord's `render-tiles.mjs` |
+| A name that says only a position (`Step7`, `TextFn5A`) | Brain Lord: 387 `…Step<n>` names | Name from behavior, or keep the generated name and put the doubt in `revisit.md` |
+
+Most items of the revisit lists were settled in the emulator, not by reading again: when a name depends on what the player sees, watch it ([03](03-emulator-and-tracing.md)).
+
 ### Mapped, accuracy, named
 
 The gate prints these for each region, with the change since the last report, and `npm run commit` keeps them in `metrics/`. `npm run metrics <game> [<region>]` lists the places behind them. How they are counted: `gaia-analysis help metrics`. Two things follow for the order of work:

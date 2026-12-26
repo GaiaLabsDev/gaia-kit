@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · audit --sanity, guide 04 · hidden-type, pitfalls
+`audit --sanity` has a new `wrong` check, `hidden-type`: a typed part (a text, a struct) with a `Binary` entry of types.json at its start, which wins, so the part prints as hex. Terranigma EU has one today. Guide 04 has a table of the pitfalls that cost the most time so far, from all seven games.
+Run: `npm run audit -- --sanity --game=<game> --region=<region>`. Expect: a `hidden-type` line; at 0, or with the parts to correct. Then read guide 04, "Pitfalls seen so far".
+
 ## 2026-12-26 · port · second region from the base
 Map the base region (the one the others extend, usually us) to the end first. Then `port` finds each of its parts and files in the other region, by bytes or as the same code with other addresses, and writes a `blocks` spec and a `names` spec of what matches for certain. Everything else is listed by class for you to read: conflict, similar, missing.
 Run: `npm run port -- --game=<game> --region=jp --out=<spec> --names=<spec>`, then both specs with `--dry-run`. Expect: "Exact: the spec takes these", and a dry run that stays byte-exact.

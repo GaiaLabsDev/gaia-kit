@@ -90,10 +90,11 @@ export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, ex
     for (const r of tree.refs) if (r.to !== r.fromLabel) { const at = offsetOf(r.to); if (at !== undefined) referenced.add(at); }
     const named = new Set(offsets.values());
 
-    const hidden: SanityHit[] = [], stale: SanityHit[] = [], orphans: SanityHit[] = [];
+    const hidden: SanityHit[] = [], hiddenType: SanityHit[] = [], stale: SanityHit[] = [], orphans: SanityHit[] = [];
     for (const [key, type] of Object.entries(types)) {
         const at = Number(key), part = byStart.get(at);
         if (type === 'Binary' && part?.type === 'Code') hidden.push({ at, label: part.name, text: `Code in blocks.json, Binary in types.json, which wins` });
+        else if (type === 'Binary' && part && part.type !== 'Binary' && part.type !== 'Unknown') hiddenType.push({ at, label: part.name, text: `${part.type} in blocks.json, Binary in types.json, which wins` });
         else if (part) continue;
         else if (!labelled.has(at)) stale.push({ at, label: hex(at), text: `${type}, no label there` });
         else if (type === 'Binary' && partAt(at)?.type === 'Binary' && !referenced.has(at) && !named.has(at) && afterHex.has(at)) orphans.push({ at, label: hex(at), text: `nothing refers to it, in ${partAt(at)!.name}` });
@@ -137,6 +138,9 @@ export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, ex
         { id: 'hidden-code', level: 'wrong', what: 'Code part(s) that types.json turns back into Binary', hits: hidden,
             why: 'One of the two is false. The extract prints the routine as hex, so nobody reads, names or checks it.',
             fix: 'Read the bytes. Code: a `types` operation of `blocks` that sets the offset to null. Data: retype the part.' },
+        { id: 'hidden-type', level: 'wrong', what: 'typed data part(s) that types.json turns back into Binary', hits: hiddenType,
+            why: 'The extract prints the part as hex: its text, struct or pointers are not read, and its type is a claim nobody sees.',
+            fix: 'A `types` operation of `blocks` that sets the offset to null, then read the part as its type. If the type is wrong, retype the part instead.' },
         { id: 'called-hex', level: 'wrong', what: 'label(s) that code jumps to or calls, printed as hex', hits: [...called.values()],
             why: 'What a JSR, JSL, JMP or branch lands on is code, whether or not a log saw it run. If it is not, the caller is no code either.',
             fix: 'Read the caller, then the target. Type the target Code (remove its types entry, or a `part` operation), or the caller data.' },
