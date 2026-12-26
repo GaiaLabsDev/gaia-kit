@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · guide 10 · codecs of a game and how to check them
+A codec of a game stays in the game's code module and gives a view format (indexed-image, palette, tilemap) where it can, so that render draws it. Check every codec with your eyes, not only with the byte test: render for a view format, Board and encodePng of @gaialabs/view in a local script for a scene. No PNG encoders or renderers of your own.
+Run: `npm run render -- --game=<game> --region=<region> <a file whose view is a codec of the game>`. Expect: a PNG, or "render cannot draw" for a format of the game's own, which a script with Board draws.
+
 ## 2026-12-26 · audit · --unnamed
 `audit --unnamed` lists the labels that still have a numbered name (`code_00BA4B`, `trigger_list_0537FC`) and that something refers to, most references first, with the first lines of each; `--kind=<kind>` keeps one kind, `--json=<path>` writes all. It replaces game scripts that list unnamed labels.
 Run: `npm run audit -- --unnamed --top=10`. Expect: "N referenced label(s) with an automatic name", then ten labels with their references and first lines.
