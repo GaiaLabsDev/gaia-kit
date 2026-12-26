@@ -123,7 +123,7 @@ metrics --traces=<dir>   other traces than metrics/<game>/traces
 
 Work from its lists; each one names the places:
 
-- **Disputed:** the bytes speak against the type. A trace ran bytes typed as data, code holds a `BRK`, `WDM` or `STP`, or a file does not unpack. Settle these first.
+- **Disputed:** the bytes speak against the type. A trace ran bytes typed as data, code holds a `WDM` or `STP`, or a `BRK` in a game whose BRK vector leads nowhere, or a file does not unpack. Settle these first.
 - **Does not fit:** reached, but the end or the type is wrong. Most are one record too long or too short.
 - **Nothing refers to it:** typed data without a reference. Mostly the map lacks a link, not the data a use: a pointer that is still a number (`labels`, `rewrites`, a pointer type in a struct), or a `chain`. Whole areas behind one missing link stay unverified, so the largest places come first.
 

@@ -1,5 +1,5 @@
 /**
- * Whether the packed files of a region are what files.json says, for the `Verified` metric. A codec that throws, or whose
+ * Whether the packed files of a region are what files.json says, for the accuracy of a map. A codec that throws, or whose
  * own output does not unpack to the same data, was given something else than its data: `broken`. Data that ends before the
  * range does, or needs bytes after it, makes the range wrong: `loose`. That the packer writes other bytes than the
  * original one is no finding: many orders of the same data unpack to the same file.

@@ -9,7 +9,7 @@
 // releases/<package>.json is the report: what was tested, and Git's ID of the tested folder. If a file of the package
 // changes later, the ID is another one and the report no longer counts. gaia-games has the same for its games.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -29,7 +29,13 @@ export function folderId(root, id) {
     const temp = mkdtempSync(join(tmpdir(), 'gaia-index-'));
     try {
         const index = resolve(root, git(root, ['rev-parse', '--git-path', 'index'])), env = { GIT_INDEX_FILE: join(temp, 'index') };
-        if (existsSync(index)) copyFileSync(index, env.GIT_INDEX_FILE);
+        if (existsSync(index)) {
+            copyFileSync(index, env.GIT_INDEX_FILE);
+            // Git trusts size and time of a file that is older than the index: a copy with a new time would hide what changed
+            // right after the index was written (seen on Linux)
+            const time = Math.floor(statSync(index).mtimeMs / 1000);
+            utimesSync(env.GIT_INDEX_FILE, time, time);
+        }
         git(root, ['add', '--all', '--', `packages/${id}`], env);
         return git(root, ['write-tree', `--prefix=packages/${id}/`], env);
     } finally { rmSync(temp, { recursive: true, force: true }); }

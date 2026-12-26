@@ -23,12 +23,15 @@ function instructions(unit: AsmUnit): string[] {
 /** Regions that use BRK in more routines than this use it on purpose (the script commands of Soul Blazer) */
 const BRK_ON_PURPOSE = 20;
 
-/** Code with an instruction no game runs: usually data typed Code, or code read with the wrong M or X before it. */
-export function dataAsCode(tree: AsmTree): Suspect[] {
+/**
+ * Code with an instruction no game runs: usually data typed Code, or code read with the wrong M or X before it. With
+ * `brkRuns` the caller knows that BRK is one the game can run; without it, the number of them decides.
+ */
+export function dataAsCode(tree: AsmTree, { brkRuns = false } = {}): Suspect[] {
     const found: Suspect[] = [], brk: Suspect[] = [];
     for (const file of tree.files.values()) for (const unit of file.units) {
         if (unit.kind !== 'code') continue;
-        const odd = instructions(unit).find(i => i === 'BRK' || i === 'WDM' || i === 'STP');
+        const odd = instructions(unit).find(i => (i === 'BRK' && !brkRuns) || i === 'WDM' || i === 'STP');
         if (odd) (odd === 'BRK' ? brk : found).push({ label: unit.label, file: file.name, reason: `has a ${odd}` });
     }
     return brk.length > BRK_ON_PURPOSE ? found : [...found, ...brk];

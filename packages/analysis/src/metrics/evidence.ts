@@ -44,7 +44,7 @@ export interface EvidenceInput {
     chains: ReadonlyMap<string, readonly string[]>;
     /** Labels of code with an instruction no game runs, with the reason (`dataAsCode`) */
     impossible: ReadonlyMap<string, string>;
-    /** The game uses BRK as a command, so code goes on after one */
+    /** The game handles BRK, so code goes on after one */
     brk: boolean;
     /** Parts and files that a reviewer verified */
     reviewed: ReadonlySet<string>;

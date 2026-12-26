@@ -20,6 +20,7 @@ test('code with an instruction no game runs is a suspect, unless the game uses B
     assert.deepEqual(dataAsCode(t).map(s => s.label).sort(), ['Bad', 'Worse']);
     const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Script${i}`, ['BRK #$01', 'RTS']]));
     assert.deepEqual(dataAsCode(tree({ ...many, Worse: ['STP'] })).map(s => s.label), ['Worse']);
+    assert.deepEqual(dataAsCode(tree({ Trap: ['BRK #$00'], Both: ['BRK #$00', 'WDM'] }), { brkRuns: true }).map(s => [s.label, s.reason]), [['Both', 'has a WDM']], 'a game with a handler can run it');
 });
 
 test('a routine is compared with that of the main region by its instructions', () => {

@@ -11,6 +11,7 @@ import type { DbGameRomModule } from '@gaialabs/core';
 import { loadNotes } from '../audit/audit.ts';
 import { dataAsCode, unlikeTwins } from '../audit/suspects.ts';
 import { copOperandSize } from '../census/census.ts';
+import { handlesBrk } from '../census/follow.ts';
 import type { CopLists } from '../census/census.ts';
 import { AUTO_LABEL, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
@@ -198,12 +199,12 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     for (const scenes of Object.values(module.files ?? {})) for (const files of Object.values(scenes)) for (const [name, f] of Object.entries<any>(files)) if (f.chain) links.set(f.chain, [...(links.get(f.chain) ?? []), { name, start: f.start }]);
     for (const list of links.values()) { list.sort((a, b) => a.start - b.start); list.forEach((f, i) => chains.set(f.name, list.slice(i + 1).map(x => x.name))); }
 
-    const impossible = new Map(dataAsCode(tree).map(s => [s.label, `${s.reason}, which no game runs`]));
-    const usesBrk = [...tree.files.values()].some(f => f.units.some(u => u.kind === 'code' && !impossible.has(u.label) && u.body.some(l => /^\s+BRK\b/.test(l))));
+    // a dispute needs proof. Terranigma and Robotrek kept a debug handler, and BRK where a search must not fail
+    const brkRuns = handlesBrk(rom, loRom), impossible = new Map(dataAsCode(tree, { brkRuns }).map(s => [s.label, `${s.reason}, which no game runs`]));
     const traces = readTraces(project, sha1, options.traces === undefined ? undefined : resolve(options.traces));
     const reviews = currentReviews(readReviews(project), map.entries);
     const evidence = collectEvidence({
-        tree, rom, map, loRom, offsets, impossible, brk: usesBrk, strings, chains, files: checkFiles(core, module, rom), executed: traces.executed,
+        tree, rom, map, loRom, offsets, impossible, brk: brkRuns, strings, chains, files: checkFiles(core, module, rom), executed: traces.executed,
         entryPoints: (module.config.entryPoints ?? []).map(e => e.location),
         size(at) {
             const n = opcodes[rom[at]];
@@ -318,7 +319,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     const v = r.verified, d = r.documented, out = [
         `${r.game} ${r.region}: ${metricsLine(r)}`,
         `  Mapped     ${percent(r.mapped.bytes, r.mapped.of).padStart(7)}  ${r.mapped.bytes} of ${r.mapped.of} bytes have a type that says what they are; ${r.mapped.binary} are Binary`,
-        `  Verified   ${percent(v.bytes, r.mapped.bytes).padStart(7)}  of those: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review; ${v.disputed} disputed`,
+        `  Accuracy   ${percent(v.bytes, r.mapped.bytes).padStart(7)}  of those: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review; ${v.disputed} disputed`,
         `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels`,
         `  Described  ${percent(d.described.routines, d.described.ofRoutines).padStart(7)}  ${d.described.routines} of ${d.described.ofRoutines} routines have a note, and ${d.described.blocks} of ${d.described.ofBlocks} blocks`,
         `  Reviewed   ${percent(d.reviewed.bytes, r.mapped.bytes).padStart(7)}  ${d.reviewed.people} bytes by people, ${d.reviewed.agents} by agents`,
@@ -333,7 +334,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     list('Disputed: the bytes speak against the type', r.lists.disputed);
     list('Reached, but the range does not fit the type', r.lists.unfit);
     list('Names that mean something else in the other region', r.lists.conflicts);
-    list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes`, r.lists.unreferencedData, r.unreferenced.places);
+    list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes. Mostly the map lacks a link: a pointer that is still a number, or a chain`, r.lists.unreferencedData, r.unreferenced.places);
     list('Filler with more than one value, counted as Binary', r.lists.mixedFillers.map(name => ({ name })));
     return out;
 }
