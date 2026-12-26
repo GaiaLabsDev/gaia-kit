@@ -33,14 +33,14 @@ const str = (v: string | boolean | undefined) => (typeof v === 'string' ? v : un
 
 const COMMANDS: Record<string, Command> = {
     audit: {
-        usage: 'audit [--blocks] [--group=<name>] [--block=<name>] [--matrix] [--suspects] [--sanity] [--top=N] [--json=<path>]',
+        usage: 'audit [--blocks] [--block=<name>] [--suspects] [--sanity] [--unnamed [--kind=<kind>]] [--top=N] [--json=<path>]',
         summary: 'report coverage, fan-in and cross-file references (read-only)',
-        options: { blocks: flag, group: text, block: text, matrix: flag, suspects: flag, sanity: flag, top: text, json: text },
+        options: { blocks: flag, group: text, block: text, matrix: flag, suspects: flag, sanity: flag, unnamed: flag, kind: text, top: text, json: text },
         run(project, args, v) {
             const top = v.top === undefined ? undefined : Number(v.top);
             if (args.length > 0 || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
             for (const w of retiredAuditOptions(v)) console.error(w);
-            const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, suspects: v.suspects === true, sanity: v.sanity === true, top, json: str(v.json) });
+            const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, suspects: v.suspects === true, sanity: v.sanity === true, unnamed: v.unnamed === true ? str(v.kind) ?? true : undefined, top, json: str(v.json) });
             return ok;
         },
     },

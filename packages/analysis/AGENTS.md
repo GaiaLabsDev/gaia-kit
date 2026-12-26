@@ -37,7 +37,7 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | You want to | Use |
 |---|---|
 | See what is unmapped or undocumented, or who references a block | `audit` |
-| Give a label a real name | `names` |
+| Give a label a real name | `names`; which first: `audit --unnamed` |
 | Explain a block, a routine or a line | `merge` |
 | Find notes that no longer point at anything | `merge --check` |
 | Group routines into modules, cut or retype data, rename a block | `blocks` |
@@ -79,6 +79,7 @@ audit --blocks           one row per block, with its group
 audit --block=<name>     one block: its labels, notes, includes and references
 audit --suspects         every place that is likely wrong although the bytes are right
 audit --sanity           where the map contradicts itself or leaves out what it knows, with reasons and remedies
+audit --unnamed          labels that still have a numbered name, most referenced first (--kind=code for one kind)
 audit --json=<path>      the full report as JSON
 ```
 

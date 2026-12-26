@@ -26,7 +26,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { AUTO_LABEL, loadAsmTree, listAssetNames } from '../lib/asm-index.ts';
-import type { AsmFile, AsmTree } from '../lib/asm-index.ts';
+import type { AsmFile, AsmTree, AsmUnit } from '../lib/asm-index.ts';
 import { loadJsonFile } from '../lib/notes-common.ts';
 import type { Project } from '../project.ts';
 import { dataAsCode, unlikeTwins } from './suspects.ts';
@@ -43,6 +43,8 @@ export interface AuditOptions {
     suspects?: boolean;
     /** Print the sanity checks (sanity.ts) alone */
     sanity?: boolean;
+    /** List the labels that still have an automatic name, most referenced first; a string keeps one kind (`code`) */
+    unnamed?: boolean | string;
     top?: number;
     json?: string;
 }
@@ -148,6 +150,17 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
 
     const tree = loadAsmTree(extractedDir);
     if (tree.files.size === 0) { console.error(`${project.extracted}/ has no .asm files; run ${project.commands.extractTagged}`); return false; }
+
+    if (options.unnamed !== undefined && options.unnamed !== false) {
+        const list = unnamedLabels(tree, typeof options.unnamed === 'string' ? options.unnamed : undefined);
+        console.log(printUnnamed(list, options.top ?? 40, typeof options.unnamed === 'string' ? options.unnamed : undefined).join('\n'));
+        if (options.json) {
+            const path = resolve(options.json);
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, JSON.stringify({ extractedDir, unnamed: list }, null, 2) + '\n', 'utf-8');
+        }
+        return true;
+    }
 
     const sanity = sanityOf(project, tree);
     if (options.sanity) {
@@ -422,5 +435,36 @@ export function retiredAuditOptions(v: { matrix?: unknown; group?: unknown }): s
     const out: string[] = [];
     if (v.matrix === true) out.push('audit --matrix goes in the next release: the references of one block are in audit --block=<name> ("referenced by"), all of them in audit --json=<path> (fanIn, groupMatrix)');
     if (v.group !== undefined) out.push('audit --group goes in the next release: audit --blocks has a group column, audit --json=<path> the rows to filter');
+    return out;
+}
+
+export interface UnnamedLabel { label: string; file: string; refs: number; files: number; sub: boolean; first: string }
+
+/** Labels with an automatic name (AUTO_LABEL) that something refers to, most references first: naming these raises Named most */
+export function unnamedLabels(tree: AsmTree, kind?: string): UnnamedLabel[] {
+    const fan = new Map<string, { refs: number; from: Set<string> }>();
+    for (const r of tree.refs) {
+        if (r.fromLabel === r.to || !AUTO_LABEL.test(r.to)) continue;
+        const f = fan.get(r.to) ?? fan.set(r.to, { refs: 0, from: new Set() }).get(r.to)!;
+        f.refs++; f.from.add(r.fileName);
+    }
+    const units = new Map<string, AsmUnit>();
+    for (const file of tree.files.values()) for (const u of file.units) units.set(u.label, u);
+    const out: UnnamedLabel[] = [];
+    for (const [label, f] of fan) {
+        const info = tree.labels.get(label);
+        if (!info || (kind !== undefined && label.replace(/_[0-9A-F]{6}$/, '') !== kind)) continue;
+        const body = units.get(info.top)?.body ?? [];
+        const at = info.sub ? body.findIndex(l => l.trimStart().startsWith(`${label}:`)) + 1 : 0;
+        const first = body.slice(at, at + 6).map(l => l.replace(/;.*$/, '').trim()).filter(Boolean).join(' | ').replace(new RegExp(`^${label}\\s*`), '');
+        out.push({ label, file: info.file, refs: f.refs, files: f.from.size, sub: info.sub, first });
+    }
+    return out.sort((a, b) => b.refs - a.refs || a.label.localeCompare(b.label));
+}
+
+export function printUnnamed(list: UnnamedLabel[], top: number, kind?: string): string[] {
+    const out = [`${list.length} referenced label(s)${kind ? ` of kind ${kind}` : ''} with an automatic name, most referenced first (--top=N for more, --json=<path> for all)`];
+    for (const u of list.slice(0, top)) out.push(`  ${u.label}  ${u.refs} ref(s) from ${u.files} file(s), in ${u.file}${u.sub ? ' (sub-label)' : ''}`, `      ${u.first.slice(0, 160)}`);
+    out.push('', 'Name them with a names spec, a group of the same kind at once (npm run names, core guide 14).');
     return out;
 }

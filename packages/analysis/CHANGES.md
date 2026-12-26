@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · audit · --unnamed
+`audit --unnamed` lists the labels that still have a numbered name (`code_00BA4B`, `trigger_list_0537FC`) and that something refers to, most references first, with the first lines of each; `--kind=<kind>` keeps one kind, `--json=<path>` writes all. It replaces game scripts that list unnamed labels.
+Run: `npm run audit -- --unnamed --top=10`. Expect: "N referenced label(s) with an automatic name", then ten labels with their references and first lines.
+
 ## 2026-12-26 · merge · add to a note
 A note value `{ "add": "text" }` adds to the note instead of replacing it (an array of lines starts new lines); it makes the note where there is none, and refuses text the note already holds. Scripts that read a note to write it back with a sentence more are no longer needed.
 Run: `npm run merge -- <spec> --dry-run` with `"partNotes": { "<routine>": { "add": "One more sentence." } }`. Expect: the note of that routine changes, and what it said stays.
