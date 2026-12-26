@@ -24,6 +24,10 @@ Run: `[{"op":"type","part":"binary_0081DA","type":"Code"}]` (terranigma eu) with
 A return address pushed with `LDA`/`PHA` for an `RTL` or `RTS` takes one `rewrites` entry per target, from the word (target - 1) to the target: every push of it then prints `&target-1`, which follows the target. The tools did not change. Guide 08, labels.json.
 Run: `[{"op":"rewrites","set":{"11541":11542}}]` (blazer jp) with `--dry-run`. Expect: the byte-exact test passing, 8 labels read differently (code_0FBB60, ...).
 
+## 2026-12-26 · rs1-R14 · guide 10, reads past the end of a file
+Guide 10 has a section on reads past the end of a file: how to prove the extra bytes are unused (VRAM, RAM, overwritten, a zero-fill test), and the rule that a harmless over-read is written in the notes of the reader and of the file, not fixed with a chain, a patch or a tool feature. The tools did not change.
+Run: read guide 10, "Reads past the end of a file". Expect: the steps and an example note.
+
 ## 2026-12-26 · files.json, copdef.json · layout
 `blocks` writes files.json with one line per file and copdef.json with one line per command (its `conditions` one per line under it), as iog us has them, whatever layout the file had; keys keep their order. A file in another layout gets a warning, and `[]` rewrites blocks.json, files.json and copdef.json in that layout and changes nothing else. `json` adds a key next to one-line objects on one line.
 Run: `npm run blocks -- <a spec of []> --game=<game> --region=<region> --dry-run`. Expect: "format ... files.json: layout only, nothing else changed" (and copdef.json) where the layout differs; then without the dry run, the same JSON in one line per entry.

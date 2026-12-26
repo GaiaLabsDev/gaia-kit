@@ -106,7 +106,7 @@ There is no flag that keeps a file at its place in a free layout, and a file tha
 
 - An address loaded a byte at a time (a DMA source set with two `LDA #` / `STA`): `#$<label` and `#$>label` (low and high byte) with `#$^label` (bank) ([08](08-references-and-banks.md)).
 - A pointer into the middle of a file (`@file+7000`): the data at that offset is often a file of its own that starts there. Split the file at the pointer.
-- A read that runs on past the end of a file into the next one: check what the reader actually uses. Usually it copies a fixed size and the rest is never shown or read (a room loader that always sends 8 KB of tiles when the set has 4 KB). If the whole read is used, the two pieces are one file.
+- A read that runs on past the end of a file into the next one: check what the reader actually uses ([Reads past the end of a file](#reads-past-the-end-of-a-file)). Usually it copies a fixed size and the rest is never shown or read (a room loader that always sends 8 KB of tiles when the set has 4 KB). If the whole read is used, the two pieces are one file.
 - A read that wraps around in its bank (a DMA source does not leave its bank): the same check. A real wrap is a file that must sit at the end of a bank, which no label can express; so far none has turned out to be used.
 - A table address that code builds from an immediate (`ADC #$F100`, `LDX #$D200`, then a long read or a pushed bank): a [`labels`](08-references-and-banks.md#labelsjson) entry on the operand offset (the instruction plus 1): `"$1E"` for an address in bank $1E, `""` for one in the bank of the code, `"^0AA000"` for the bank byte of a file offset. A target in the middle of a part prints as `label+offset`; a far one needs a [`rewrites.json`](08-references-and-banks.md#rewritesjson) entry too. On an absolute operand (`LDA $D200,Y` with the data bank set elsewhere) a bank value resolves wrong: write the text itself (`"&audio_tables.audio_sample_d200"`).
 - A loader that reaches only some banks (Romancing SaGa jp: the sound pointer reader changes the middle byte with a fixed run of compares, so it reaches banks $00-$09 only): the limit is in the game's code, not in the layout. A patch in `patches/` that gives the same result for every original value and works for any bank lifts it in the normal build (patches do not apply to the byte-exact test), and the module type that writes those pointers writes the general form.
@@ -118,6 +118,18 @@ To find which of these a failing free layout has, boot it in the emulator ([03](
 Keeping such a file in place only hides the missing reference: the free layout then works by accident, until the neighbouring file changes size.
 
 Declare the filler at the end of banks as what it is, as files of a `pinnedOnly` type if the normal rebuild is not pinned (Soul Blazer: `filler_*`, type `Filler`). For space you want to use, leave it out of the blocks, and note that it then counts as unmapped.
+
+## Reads past the end of a file
+
+Games often read a few bytes, or a whole block, past the end of a file: a copy loop with a round length, a table reader one entry too far, a path copied with a fixed size when a 00 ends it. It is a defect that shipped and does no harm, since nothing uses the extra bytes. In a free build they come from whatever lies next, and nothing changes. Prove that, write it down, and leave the layout alone: no chain, no patch, no new tool feature for it. A chain or a join is right only when the extra bytes are used.
+
+1. Compare the reader's length with the file's: the count of the copy loop or the DMA, against `end - start`.
+2. Follow where the bytes go, and look for anything that reads or shows them:
+   - **VRAM:** do the tilemaps and the sprite tables (OAM) of every shown layer reach those tiles? Check every frame of the scenes that load them, in the emulator ([03](03-emulator-and-tracing.md)).
+   - **RAM:** does a later read reach that range before something writes it?
+   - **Overwritten:** is the range written over before it is shown or read, for example while the screen is black?
+3. Zero the extra bytes in memory after the load: nothing drawn or played may change.
+4. Write it in the note of the reader and in the note of the file: what it reads, how far past the end, why it does no harm, and how that was proven. For example: "copies $2000 bytes from a $1C00-byte file; the last $400 land in VRAM $2E00-$2FFF, which no tilemap or sprite of the opening, title or menu reaches (checked every frame to f7200), and New Game overwrites them while the screen is black."
 
 ## Chains: records a loader walks
 
