@@ -120,7 +120,7 @@ metrics --traces=<dir>   other traces than metrics/<game>/traces
 | Number | Counts |
 |---|---|
 | **Mapped** | Bytes whose type says what they are, of all bytes of the ROM. The most specific entry decides: part, then types.json, then file. `Binary` and `Unknown` never count, nor does a table of pointers to `Binary`, which shares its part with what it points at. Filler counts when it is one value throughout |
-| **Accuracy** | Bytes that something independent supports, of the mapped ones. Code: reached from a CPU vector or from code a trace saw run, along branches, calls, COP operands and pointer tables. Data, text and files: something reached refers to them, and the range fits the type (a whole number of records; text without unknown bytes and with an end; a packed file that unpacks, packs and unpacks to the same) |
+| **Accuracy** | Bytes that something independent supports, of the mapped ones. Code: reached from a CPU vector or from code a trace saw run, along branches, calls, COP operands and pointer tables. Data, text and files: something reached refers to them, and the range fits the type (a whole number of records; text without unknown bytes and with an end; a packed file that unpacks, packs and unpacks to the same). **By twin**, in a region that extends another: a byte that nothing here supports counts when `port` finds its part or file in the base region (the same bytes, or the same code with other addresses), the type is the same in both, and the byte is verified there. It needs the base region's ROM and extract; without them the report says "By twin: not counted" and why |
 | **Named** | Top-level labels with a name of their own. **Described** and **Reviewed** are in the report too |
 
 Work from its lists; each one names the places:
