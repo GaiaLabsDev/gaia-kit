@@ -158,17 +158,32 @@ function firstLines(message: string): string {
  * a pointer's target only when it knows the target before it reads the data, which it does not for a target that lies
  * before its pointer. A `types` entry of "Binary" at the target tells it in time. Returns the hint, or undefined.
  */
-export function missingBinaryTargets(tree: AsmTree, failure: string | undefined | null): string | undefined {
+export function missingBinaryTargets(tree: AsmTree, failure: string | undefined | null, files?: Snapshot['files']): string | undefined {
     if (!failure || !/binary_[0-9A-F]{6}/i.test(failure)) return undefined;
-    const at = new Set<number>();
+    // target -> the place of its first pointer
+    const at = new Map<number, string>();
     for (const file of tree.files.values()) for (const unit of file.units) for (const line of unit.body) {
         const code = line.replace(/;.*$/, '');
-        for (const m of code.matchAll(/[!@&^*](?:\w+\.)?(binary_([0-9A-F]{6}))\b/g)) if (!tree.labels.has(m[1])) at.add(parseInt(m[2], 16));
+        for (const m of code.matchAll(/[!@&^*](?:\w+\.)?(binary_([0-9A-F]{6}))\b/g)) {
+            const n = parseInt(m[2], 16);
+            if (!tree.labels.has(m[1]) && !at.has(n)) at.set(n, `${unit.label} in ${file.name}`);
+        }
     }
     if (!at.size) return undefined;
-    const set = Object.fromEntries([...at].sort((x, y) => x - y).map(n => [String(n), 'Binary']));
-    return `${at.size} pointer target(s) inside Binary data have no label: core cuts Binary data only at targets it knows before it reads the data. ` +
-        `Add them to types.json in the same spec, before the op that types the pointers: { "op": "types", "set": ${JSON.stringify(set)} }`;
+    // a target inside a file of files.json: no label can be there, so a types entry does not help (robotrek-R4)
+    const fileAt = (n: number) => { for (const scenes of Object.values(files ?? {})) for (const members of Object.values(scenes)) for (const [name, f] of Object.entries(members)) if (n >= f.start && n < f.end) return name; return undefined; };
+    const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+    const inFile: string[] = [], inData: number[] = [];
+    for (const n of [...at.keys()].sort((x, y) => x - y)) { const f = fileAt(n); if (f) inFile.push(`${hex(n)} in file ${f} (pointer: ${at.get(n)})`); else inData.push(n); }
+    const out: string[] = [];
+    if (inData.length) {
+        const set = Object.fromEntries(inData.map(n => [String(n), 'Binary']));
+        out.push(`${inData.length} pointer target(s) inside Binary data have no label: core cuts Binary data only at targets it knows before it reads the data. ` +
+            `Add them to types.json in the same spec, before the op that types the pointers: { "op": "types", "set": ${JSON.stringify(set)} } (pointers: ${inData.map(n => `${hex(n)} from ${at.get(n)}`).join(', ')})`);
+    }
+    if (inFile.length) out.push(`${inFile.length} pointer target(s) lie inside a file of files.json, where no label can be, so a types entry does not help: ${inFile.join(', ')}. ` +
+        'Read the bytes at the pointer: most often they are not a pointer, and its place needs another type (types, copdef or overrides).');
+    return out.join('\n');
 }
 
 /** Placement of every block: `bank` is the bank a non-movable block is pinned to, null for a movable block. */
@@ -276,7 +291,7 @@ async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapsho
     }
     if (a.failure) {
         report.errors.push(`the new state does not rebuild yet: ${a.failure}`);
-        const binaryHint = missingBinaryTargets(a.tree, a.failure);
+        const binaryHint = missingBinaryTargets(a.tree, a.failure, after.files ?? db.files as Snapshot['files']);
         if (binaryHint) report.errors.push(binaryHint);
         return;
     }
@@ -425,7 +440,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
 
         // ---------------------------------------------------------------- rebuild
         if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);
-        const binaryHint = missingBinaryTargets(a.tree, a.failure ?? a.exactFailure);
+        const binaryHint = missingBinaryTargets(a.tree, a.failure ?? a.exactFailure, after.files ?? db.files as Snapshot['files']);
         if (binaryHint) report.errors.push(binaryHint);
         else if (b.rom && a.rom) {
             const same = a.rom.sha1 === b.rom.sha1;
