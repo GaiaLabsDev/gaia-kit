@@ -104,6 +104,13 @@ describe('Accuracy', () => {
         assert.equal(strangeText(['  #$0001 ; a [8F] in a comment'], [{ delimiter: '`', hexCommands: new Set() }]), null);
     });
 
+    test('a string that ends in [>] fits when the next string follows at once, not when data does (blazer-R6)', () => {
+        const asm = 'Main {\n    LDA $&runs, X ; {0}\n    LDA $&lost, X ; {3}\n    RTS ; {6}\n}\n\nruns `Hi[>]`\n\nnext `you`\n\nlost `Hi[>]`\n\nwords [\n  #$0001   ;00\n]\n';
+        const e = evidence(asm, { Main: [0, 7, 'Code'], runs: [40, 42, 'Text'], next: [42, 45, 'Text'], lost: [50, 52, 'Text'], words: [52, 54, 'Word'] }, { 0: [0xBD], 3: [0xBD], 6: [0x60] });
+        assert.deepEqual(e.at(40, 50), [REFERENCE, NOTHING]);
+        assert.deepEqual(e.unfit.map(f => [f.name, f.why]), [['lost', 'the text has no end of its own']]);
+    });
+
     test('code inside the records of a table is reached with the table', () => {
         const asm = 'Main {\n    LDA $&actor, X ; {0}\n    RTS ; {3}\n}\n\nactor [\n  actor-def < #00, {\n    NOP ; {33}\n    RTS ; {34}\n  } >   ;00\n]\n';
         const e = evidence(asm, { Main: [0, 4, 'Code'], actor: [32, 35, 'actor-def'] }, { 0: [0xBD], 3: [0x60], 34: [0x60] });

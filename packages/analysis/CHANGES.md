@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · blazer-R6 · metrics
+A string that ends in `[>]` and runs on into the next string, as core guide 09 describes, fits its range: it is no longer listed as "the text has no end of its own". One whose `[>]` runs into anything else still is.
+Run: `npm run metrics blazer jp`. Expect: "does not fit the type: 3", the [1A] and [FF] strings only.
+
 ## 2026-12-26 · guide 10 · codecs of a game and how to check them
 A codec of a game stays in the game's code module and gives a view format (indexed-image, palette, tilemap) where it can, so that render draws it. Check every codec with your eyes, not only with the byte test: render for a view format, Board and encodePng of @gaialabs/view in a local script for a scene. No PNG encoders or renderers of your own.
 Run: `npm run render -- --game=<game> --region=<region> <a file whose view is a codec of the game>`. Expect: a PNG, or "render cannot draw" for a format of the game's own, which a script with Board draws.
