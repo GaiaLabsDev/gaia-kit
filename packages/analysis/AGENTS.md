@@ -87,6 +87,7 @@ The byte-exact test cannot see a wrong name or note, or data that is typed `Code
 | `called-hex` | wrong | A label that code calls, jumps or branches to, printed as hex. A lone `#00` is left out: a `BRK` trap that a failed check branches to, which the assembler cannot write as one byte; keep it a 1-byte Binary part with a note |
 | `name-type` | wrong | `binary_X` typed `Code`, `code_X` typed `Binary` |
 | `runs-on` | wrong | A table or list with code behind it in the same part. Records that can hold code are left out |
+| `binary-in-code` | read | A `Binary` entry of types.json inside a `Code` part, where the code before it does not end with RTS, RTL, RTI, JMP, JML, BRA, BRL, STP or WAI; the rest of a run of such hex counts too. Most are code a log did not see run; a BRK trap, inline arguments or a JSR that does not return stay data, with a note |
 | `stale-types` | wrong | types.json entries at an offset with no label |
 | `orphan-types` | read | `Binary` entries that alone make a label in the middle of a `Binary` part |
 | `islands` | read | `Binary` parts between two `Code` parts |

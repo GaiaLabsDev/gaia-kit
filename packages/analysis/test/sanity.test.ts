@@ -60,6 +60,13 @@ test('types entries that do nothing: no label, or a label only they make', () =>
     assert.deepEqual(hits(r, 'orphan-types'), [70]);
 });
 
+test('Binary entries inside a Code part that the code before runs into, with the rest of their run (evermore-R7)', () => {
+    // Main runs into 8 and on through 10; 20 follows an RTS; 30 lies in a Binary part
+    const asm = 'Main {\n    LDA #$0000 ; {0}\n    STA $04 ; {3}\n}\n\nbinary_000008 #A900\n\nbinary_00000A #8D04\n\ncode_000010 {\n    RTS ; {16}\n}\n\nbinary_000014 #A900\n\ncode_000018 {\n    STA $04 ; {24}\n}\n\nbinary_00001E #01\n';
+    const r = sanity(asm, [part('Main', 0, 30, 'Code'), part('binary_00001E', 30, 32, 'Binary')], { types: { 8: 'Binary', 10: 'Binary', 20: 'Binary', 30: 'Binary' } });
+    assert.deepEqual(hits(r, 'binary-in-code'), [8, 10]);
+});
+
 test('the report gives a reason and a remedy for each check that found something', () => {
     const out = printSanity(sanity('Main {\n    RTS ; {0}\n}\n', [part('Main', 0, 4, 'Code'), part('code_000004', 4, 8, 'Binary')])).join('\n');
     assert.match(out, /50\.0 % of the bytes/);
