@@ -20,6 +20,14 @@ Run: the `n5-statue-blocks-us` and `n8-split-test-us` dry runs again (brainlord 
 Guide only. A free layout that fails or does not boot needs no packer feature: boot it, find the reader that takes a wrong address, and make that number a reference (`labels` on an immediate that builds a table address, a cut made too early joined, a chain for tables found from a bank start), or lift a loader's own bank limit with a patch. Core guide 10, "Layout on rebuild", and 13.
 Run: nothing new; read 10, "Layout on rebuild", before asking for a layout feature.
 
+## 2026-12-25 · blocks, json · short form, patch graphics
+`blocks` and `json` could not check two kinds of region. One has patch graphics kept as deltas (`*.delta.json`): the scratch build did not unpack them. In the other a names file labels the first byte of a block written without `parts` (`{ "start", "end", "type" }`): the scratch extract gave that byte the name of the block, and the rebuild stopped with "Duplicate label" or "there is no such label". IoG US and Robotrek US had both.
+Run: your spec again with `--dry-run`. Expect: "byte-exact test: passes with the current and the new blocks" in place of "the current blocks do not rebuild".
+
+## 2026-12-25 · views
+A file type (fileTypes.json) or a single file (files.json) may say how a program can show it: `"view": { "codec": "snes-planar", "bpp": 2 }`. Codecs: `snes-planar`, `mode7-tiles`, `mode7-map`, `bgr555`, `snes-tilemap`, and those that the game's own code exports as `codecs`. The ROM explorer reads it. Extraction and rebuild do not, so a view never changes a byte of a build. Set it with `json` on a type, and with the `file` operation of `blocks` on one file. Core guide 10, "Views".
+Run: `npm test <game>`. Expect: a line "Views: <n> files" for each region; a view that cannot give back the bytes of its file fails the test.
+
 ## 2026-12-25 · evermore-R2 · stringTypes.json
 A string type may name a codec, `"compression": "<name>"` (the `compression` export of the game's code, or a built-in one): each string is expanded on extraction and written as text, and packed again on rebuild. A string the codec does not pack back to its original bytes stays raw bytes, with a warning. Core guide 09, "Packed strings".
 Run: a `json` op that sets `compression` on the packed text type, then a `blocks` dry run that types the text table with it (evermore us). Expect: the texts as strings in the extract and the byte-exact test passing; a warning names the first string the codec does not give back.

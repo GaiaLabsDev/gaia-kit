@@ -202,6 +202,19 @@ describe('chains', () => {
         try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.changed, false); } finally { r.cleanup(); }
     });
 
+    test('the file op sets, turns off and removes a view', async () => {
+        const view = { codec: 'snes-planar', bpp: 2 };
+        const r = await plan([{ op: 'file', name: 'sfx12', view }, { op: 'file', name: 'sfx13', view: false }], sfx());
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual([r.plan!.w.files.sfx[''].sfx12.view, r.plan!.w.files.sfx[''].sfx13.view], [view, false]);
+        } finally { r.cleanup(); }
+        const off = await plan([{ op: 'file', name: 'sfx12', view: null }], sfx({ view }));
+        try { assert.deepEqual(off.errors, []); assert.equal('view' in off.plan!.w.files.sfx[''].sfx12, false); } finally { off.cleanup(); }
+        const bad = await plan([{ op: 'file', name: 'sfx12', view: { bpp: 2 } }], sfx());
+        try { assert.match(bad.errors[0], /'view' must be/); } finally { bad.cleanup(); }
+    });
+
     test('a chain or upper of the wrong kind is refused', async () => {
         const r = await plan([{ op: 'file', name: 'sfx12', chain: 'not a name' }], sfx());
         try { assert.match(r.errors[0], /'chain' must be/); } finally { r.cleanup(); }

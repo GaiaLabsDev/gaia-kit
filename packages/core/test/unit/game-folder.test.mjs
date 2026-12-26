@@ -114,7 +114,7 @@ test('code that exports neither member types nor codecs is refused', () => onDis
   'game.json': manifest({ code: 'types/index.mjs' }),
   'types/index.mjs': 'export const nothing = 1;',
 }), async folder => {
-  await assert.rejects(loadGameFolder(folder, 'us', { allowCode: true }), /must export a default function \(region\) => member types, or compression/);
+  await assert.rejects(loadGameFolder(folder, 'us', { allowCode: true }), /must export a default function \(region\) => member types, compression or codecs/);
 }));
 
 test('local work stays outside the game folder', () => onDisk(files(), async (folder, root) => {

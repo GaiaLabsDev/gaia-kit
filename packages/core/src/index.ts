@@ -13,6 +13,7 @@ export * from './rom';
 export * from './assembly';
 export * from './compression';
 export * from './sprites';
+export * from './views';
 
 // Core types
 export * from './types'
