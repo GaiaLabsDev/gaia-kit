@@ -28,7 +28,7 @@ All text types are defined in `stringTypes.json`. None is built in. Each key bec
 | `layers` | Byte → character maps, at least one |
 | `commands` | Control codes |
 | `dictionaries`, `dictionaryOrder`, `dictionaryWordStart` | Word compression |
-| `modifiers` | Bytes that change the character before them (accents, dakuten) |
+| `modifiers` | Bytes that change the character before them (accents, dakuten): `{ "130": { "か": "が" } }` reads `か` then byte 130 as `が`, and the rebuild writes `が` as `か` and 130 again. A character that is in no layer and that no modifier makes stops the rebuild with `'<c>' is in no layer of the type, and no modifier makes it`: add it to a map or a modifier |
 | `compression` | A codec that packs each string on its own, see [Packed strings](#packed-strings) |
 
 ## Layers
