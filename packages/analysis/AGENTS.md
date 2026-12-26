@@ -172,7 +172,7 @@ When a change makes a block grow, the error says where: "No bank has room for ch
 
 To see why a verified state fails, run `blocks` with `GAIA_BLOCKS_KEEP=1`: it keeps the scratch folder (it prints the path), with the extracts, the ROMs and the logs of the tools (`extract.log`, `rebuild.log`, `byte-exact.log`: which files the pinned layout could not keep in place).
 
-`blocks.json` keeps its form: a block of one part written without `parts` (`"b": { "start": 1, "end": 2, "type": "Code" }`) stays so, and a file in plain JSON layout keeps it. `files.json` keeps, section by section, its indent and entry style. `to-file` leaves the block's other parts in the block, on both sides of the hole.
+`blocks.json` keeps its form: a block of one part written without `parts` (`"b": { "start": 1, "end": 2, "type": "Code" }`) stays so. `blocks` writes blocks.json in the canonical layout (4-space indent, one line per part and per one-part block); a file in another layout gets a warning, and a spec of no operations (`[]`) rewrites it in that layout and changes nothing else (the dry run says "layout only, 0 blocks changed"). `files.json` keeps, section by section, its indent and entry style. `to-file` leaves the block's other parts in the block, on both sides of the hole.
 
 Five operations change how the extractor reads the ROM instead of the blocks: never write `types.json`, `overrides.json`, `copdef.json`, `rewrites.json` or `labels.json` with a script.
 

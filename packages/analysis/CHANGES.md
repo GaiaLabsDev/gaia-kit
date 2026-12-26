@@ -8,6 +8,10 @@ This is not the release changelog (`CHANGELOG.md`): an entry is written in the c
 The eight SNES register names made only of hex digits are now `A1B0_` to `A1B7_` (the DMA source banks, `$4304`-`$4374`): a Binary line `#A1B1` builds as the bytes $A1 $B1 again, not as $4314. Extracts that refer to those registers print the new names; a patch that writes `STA $A1B0` without a local `!A1B0` tag must write `$A1B0_`. `names` refuses a RAM name made only of hex digit pairs (`BEEF`).
 Run: the `sound-1` blocks dry run again (evermore us). Expect: no difference at 01AF8E, the byte-exact test passing.
 
+## 2026-12-26 · iog-R4 · blocks
+`blocks` always writes blocks.json in the canonical layout; a file in plain `JSON.stringify` layout no longer keeps it, and gets the "not in the canonical format" warning. A spec of no operations (`[]`) rewrites such a file in that layout and nothing else.
+Run: `npm run blocks -- <a file holding []> --game=iog --region=us --dry-run`. Expect: "layout only, 0 blocks changed" and 1 file that would change; without `--dry-run` it writes, and a second run says nothing to change.
+
 ## 2026-12-25 · evermore-R2 · stringTypes.json
 A string type may name a codec, `"compression": "<name>"` (the `compression` export of the game's code, or a built-in one): each string is expanded on extraction and written as text, and packed again on rebuild. A string the codec does not pack back to its original bytes stays raw bytes, with a warning. Core guide 09, "Packed strings".
 Run: a `json` op that sets `compression` on the packed text type, then a `blocks` dry run that types the text table with it (evermore us). Expect: the texts as strings in the extract and the byte-exact test passing; a warning names the first string the codec does not give back.

@@ -280,14 +280,9 @@ function denormalizeBlocks(blocks: BlocksFile, flat: ReadonlyMap<string, string[
     return out;
 }
 
-/** blocks.json as it will be written: a file that is plain `JSON.stringify` output stays so, any other gets the canonical format. */
-export function writeBlocks(blocks: BlocksFile, flat: ReadonlyMap<string, string[]>, known: ReadonlySet<string>, original: string): string {
-    const out = denormalizeBlocks(blocks, flat, known);
-    const text = original.replace(/\r\n/g, '\n');
-    for (const indent of [2, 4, '\t']) {
-        try { if (JSON.stringify(JSON.parse(text), null, indent) + '\n' === text) return JSON.stringify(out, null, indent) + '\n'; } catch { /* not JSON: the caller reports it */ }
-    }
-    return serializeBlocks(out);
+/** blocks.json as it will be written, always in the canonical format (iog-R4). */
+export function writeBlocks(blocks: BlocksFile, flat: ReadonlyMap<string, string[]>, known: ReadonlySet<string>): string {
+    return serializeBlocks(denormalizeBlocks(blocks, flat, known));
 }
 
 function walk(dir: string, out: string[], skip: (p: string) => boolean): void {
@@ -1058,7 +1053,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     const blocksEol = eolOf(blocksText);
     const { blocks: current, flat: flatBlocks } = normalizeBlocks(JSON.parse(blocksText) as BlocksFile);
     const knownBlocks = new Set(Object.values(current).flatMap(m => Object.keys(m)));
-    if (withEol(writeBlocks(current, flatBlocks, knownBlocks, blocksText), blocksEol) !== blocksText) warnings.push(`${project.db}/blocks.json is not in the canonical format; the tool will rewrite it in that format`);
+    if (withEol(writeBlocks(current, flatBlocks, knownBlocks), blocksEol) !== blocksText) warnings.push(`${project.db}/blocks.json is not in the canonical format; the tool will rewrite it in that format (a spec of no operations, [], does only that)`);
     const transformsPath = join(project.dbDir, 'transforms.json');
     const transformsText = existsSync(transformsPath) ? readFileSync(transformsPath, 'utf-8') : '{}';
     const currentTransforms = JSON.parse(transformsText) as Record<string, any>;
@@ -1156,6 +1151,18 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     if (plan === null) return report(project, result, options);
     const { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w } = plan;
 
+    if (!w.changed && raw.length === 0) {
+        // a spec of no operations puts blocks.json into the canonical format: the same JSON, so nothing to verify
+        const out = withEol(writeBlocks(current, flatBlocks, knownBlocks), blocksEol);
+        if (out !== blocksText) {
+            console.log('  format   blocks.json: layout only, 0 blocks changed');
+            if (!options.dryRun) writeFileAtomic(blocksPath, out);
+            result.filesChanged.push(relPath(project, blocksPath));
+            result.warnings.length = 0;
+            result.ok = true;
+            return report(project, result, options);
+        }
+    }
     if (!w.changed) { console.log('\nNothing to change.'); result.ok = true; return result; }
 
     // ------------------------------------------------------------------ structure
@@ -1198,7 +1205,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const perFile: Array<[string, number]> = [];
     const rel = (p: string) => relPath(project, p);
 
-    const blocksOut = withEol(writeBlocks(w.blocks, flatBlocks, knownBlocks, blocksText), blocksEol);
+    const blocksOut = withEol(writeBlocks(w.blocks, flatBlocks, knownBlocks), blocksEol);
     if (JSON.stringify(w.blocks) !== JSON.stringify(current) && blocksOut !== blocksText) writes.set(blocksPath, blocksOut);
     if (JSON.stringify(w.files) !== JSON.stringify(currentFiles)) writes.set(filesJsonPath, withEol(serializeFiles(w.files, filesText), eolOf(filesText)));
     if (JSON.stringify(w.transforms) !== JSON.stringify(currentTransforms)) writes.set(transformsPath, withEol(JSON.stringify(w.transforms, null, 4) + '\n', eolOf(transformsText)));
