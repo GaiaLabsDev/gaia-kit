@@ -8,8 +8,8 @@ import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
 import { addressing, bankPaired, joinBack, missingBinaryTargets, partStarts, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
 import { joinedNameStarts } from '../src/blocks/blocks-edit.ts';
-import { loadAsmTree } from '../src/lib/asm-index.ts';
-import { bankFromDirective } from '../src/lib/notes-common.ts';
+import { loadAsmTree, parseAsmFile } from '../src/lib/asm-index.ts';
+import { addStringDelimiters, bankFromDirective, TOP_LABEL } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
 import { resolveProject } from '../src/project.ts';
 import { makeProject, quiet, readNotes, readText, writeJson, writeText } from './helpers.ts';
@@ -382,4 +382,13 @@ describe('command line', () => {
             assert.ok(r.stdout.startsWith(`## ${name}\n`), name);
         }
     });
+});
+
+test('a string type with a delimiter of its own: its labels are read once the delimiter is known (rs1-R16)', () => {
+    const text = 'staff_roll_text \u00a6AB\u00a6\nname_text `BA`\n';
+    addStringDelimiters(['\u00a6', undefined, 7]);
+    const labels = parseAsmFile(text, 'staff', 'staff.asm').units.map(u => u.label);
+    assert.deepEqual(labels, ['staff_roll_text', 'name_text']);
+    assert.match('staff_roll_text \u00a6AB\u00a6', TOP_LABEL);
+    assert.doesNotMatch('the \u2192 side.', TOP_LABEL);
 });

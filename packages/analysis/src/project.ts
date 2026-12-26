@@ -10,6 +10,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ByteExactOptions, DbGameRomModule } from '@gaialabs/core';
+import { addStringDelimiters } from './lib/notes-common.ts';
 
 export type GaiaCore = typeof import('@gaialabs/core');
 export type MemoryMode = 'Lo' | 'Hi';
@@ -124,6 +125,10 @@ export function resolveProject(root: string, config: ProjectConfig, regionName?:
     if (!existsSync(configPath)) throw new Error(`${r.db}/config.json does not exist (region '${region}', 'db' in the project config)`);
     const { memoryMode } = JSON.parse(readFileSync(configPath, 'utf-8')) as { memoryMode?: string };
     if (memoryMode !== 'Lo' && memoryMode !== 'Hi') throw new Error(`${r.db}/config.json: memoryMode must be "Lo" or "Hi", got ${JSON.stringify(memoryMode)}`);
+
+    // the readers of the extract must know which delimiters may follow a label (rs1-R16)
+    const stringTypes = join(dbDir, 'stringTypes.json');
+    if (existsSync(stringTypes)) addStringDelimiters(Object.values<{ delimiter?: unknown }>(JSON.parse(readFileSync(stringTypes, 'utf-8'))).map(t => t?.delimiter));
 
     const extracted = r.extracted ?? `extracted${suffix}`;
     const namesIndex = r.namesIndex ?? `src/names${suffix}.ts`;
