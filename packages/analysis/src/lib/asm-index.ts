@@ -236,7 +236,7 @@ export function loadAsmTree(dir: string): AsmTree {
 
     for (const path of listAsmFiles(dir)) {
         const rel = relative(dir, path).split(sep).join('/');
-        const name = rel.split('/').pop()!.replace(/\.asm$/, '').replace(/\.sprite$/, '');
+        const name = rel.split('/').pop()!.replace(/\..*$/, '');
         const file = parseAsmFile(readFileSync(path, 'utf-8'), name, rel);
         files.set(name, file);
     }
@@ -301,7 +301,7 @@ export function listAssetNames(dir: string): Set<string> {
         if (!existsSync(current)) return;
         for (const entry of readdirSync(current, { withFileTypes: true })) {
             if (entry.isDirectory()) walk(join(current, entry.name));
-            else if (entry.isFile() && !entry.name.startsWith('.')) out.add(entry.name.replace(/\.[^.]+$/, '').replace(/\.sprite$/, ''));
+            else if (entry.isFile() && !entry.name.startsWith('.')) out.add(entry.name.replace(/\..*$/, ''));
         }
     };
     walk(dir);
