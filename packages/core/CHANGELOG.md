@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.22 (2026-12-26)
+
+- rebuild: what may follow a label comes from the string types
+- strings: the rebuild writes modified characters, and refuses unknown ones
+- guide 10, view: codecs of a game stay in its folder, and how to check them
+- audit --unnamed: numbered names, most referenced first
+- audit: --matrix and --group warn that they go in the next release
+- analysis: render, pictures of files and ROM ranges as PNG
+- metrics: by twin, accuracy carried over from the base region
+- audit --sanity: hidden-type; guide 04: pitfalls seen so far
+- port: carry the map of the base region over to another region
+
 ## 1.0.21 (2026-12-26)
 
 - guide: a pointer into the middle of a file gets a rewrite, not a split
