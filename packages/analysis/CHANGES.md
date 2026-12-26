@@ -16,6 +16,10 @@ Run: one `types` operation that sets every `stale-types` offset of `audit --sani
 A part removed with `{ "op": "part", "remove": true }` whose first byte another part or a file starts at after the spec (a file moved back over it with `file` and a new `start`) no longer counts as a named label that disappears: its references print the new name at the same offset, and the text check reads them so. Its `names/` entry is dropped. The byte-exact test must pass.
 Run: the spec that removes `command_pool_index_end` and starts `command_pool_graphics_1c` at 929312, as a dry run (rs1 jp). Expect: "label command_pool_index_end goes to the part or file that starts at 929312 now", no "named label(s) disappear".
 
+## 2026-12-26 · rs1-R12 · layout
+Guide only. A chain starting at the start of a bank is not luck: the packer places chains before any other file, each at the start of its own page unless another chain took it. Core guide 10, "Layout on rebuild".
+Run: a normal build of rs1 jp. Expect: the log lines `Chain field_sprite_sheets_13: ... from 098000` and `Chain field_sprite_sheets_14: ... from 0A0000`.
+
 ## 2026-12-26 · evermore-R5 · register names
 The eight SNES register names made only of hex digits are now `A1B0_` to `A1B7_` (the DMA source banks, `$4304`-`$4374`): a Binary line `#A1B1` builds as the bytes $A1 $B1 again, not as $4314. Extracts that refer to those registers print the new names; a patch that writes `STA $A1B0` without a local `!A1B0` tag must write `$A1B0_`. `names` refuses a RAM name made only of hex digit pairs (`BEEF`).
 Run: the `sound-1` blocks dry run again (evermore us). Expect: no difference at 01AF8E, the byte-exact test passing.
