@@ -5,8 +5,20 @@ What changed in the tools that an agent who maps a game should know, newest firs
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
 ## 2026-12-26 · metrics, review, trace
-Three new commands. `metrics` measures a region: how much is mapped, how much of that something supports, how much is named, with the places that hold each number back. `review` records what you read and checked, `trace` keeps what an emulator ran as evidence. The gate of gaia-games prints the numbers, and `npm run commit` keeps them in `metrics/`. A region is no longer marked `unfinished`.
-Run: `npm run metrics <game> <region>`. Expect: Mapped, Verified and Named in percent, then the lists "Disputed", "does not fit" and "nothing refers to", largest first.
+Three new commands. `metrics` measures a region: how much is mapped, how much of that something supports, how much is named, with the places that hold each number back. `review` records what you read and checked, `trace` keeps what an emulator ran as evidence. gaia-games gets `npm run metrics`, the numbers in the gate and the reports in `metrics/` with its next tool update, which also ends the `unfinished` mark; until then nothing changes in your loop.
+Run: `npx gaia-analysis metrics --game=<game> --region=<region>`, after `npm test <game> <region>`. Expect: Mapped, Verified and Named in percent, then the lists "Disputed", "does not fit" and "nothing refers to", largest first.
+
+## 2026-12-26 · terranigma-R11 · blocks file split
+The `file` operation takes `split` (`true` or `null`), for a HiROM record that goes on in the same half of the next bank; its overlap check counts only the halves it covers. The warning for a block removed with its last part now says how to move its note (`merge`, then `merge --check` and `--prune`).
+Run: the samples spec with `{ "op": "file", ..., "split": true }` for the three records that cross a bank, in place of the `json` operations, as a dry run. Expect: the byte-exact test passes; no "unknown key 'split'".
+
+## 2026-12-26 · evermore-R7 · audit --sanity
+A new check `binary-in-code` (level `read`): `Binary` entries of types.json inside a Code part that the code before runs into, because its last instruction does not end the flow, and the rest of the run of hex after one. Each hit names the part and that instruction.
+Run: `npm run audit -- --game=<game> --region=<region> --sanity`. Expect: a `binary-in-code` line; on evermore us before its bank 0C cleanup, 21 places such as binary_0CBCDC after 'STA $04B9' of code_0CBC42.
+
+## 2026-12-26 · terranigma-R12 · blocks file sameBank
+The `file` operation takes `sameBank` (a name, or `null`), so files reached by 2-byte offsets from an origin block stay in its bank in the normal build; with `upper: true` they stay in the half the origin is in. A pointer into the middle of a file gets a `rewrites` entry to the start of the file and prints as `&file+N`: keep the file whole, do not split it for a label (core guides 08 and 10). The "pointer target(s) lie inside a file" error now says so.
+Run: the tile animation spec plus one `rewrites` operation (each step's source -> the start of its tiles file) and `{ "op": "file", "name": "<tiles file>", "sameBank": "tile_anims_1D", "upper": true }` for each tiles file, as a dry run. Expect: the rebuild is OK with no "Offset out of range", and the byte-exact test passes.
 
 ## 2026-12-26 · terranigma-R10 · blocks rename
 `rename` also rewrites an `origin` that names the renamed block, its own or that of another block, so a block that is its own origin can be renamed without a `set` after it.
