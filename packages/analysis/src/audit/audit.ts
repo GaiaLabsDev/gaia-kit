@@ -15,6 +15,7 @@
  *   npm run audit -- --block=<name>        one block in detail (labels with note / auto-name state, include and reference counts)
  *   npm run audit -- --matrix              file -> file reference pairs (sorted by count; --top=N, default 40)
  *   npm run audit -- --suspects            every place that is likely wrong although the bytes are right (see suspects.ts)
+ *   npm run audit -- --sanity              where the map contradicts itself or leaves out what it knows (see sanity.ts)
  *   npm run audit -- --top=N               rows in the fan-in and matrix tables (default 25)
  *   npm run audit -- --json=<path>         also write the full report as JSON
  *
@@ -30,6 +31,8 @@ import { loadJsonFile } from '../lib/notes-common.ts';
 import type { Project } from '../project.ts';
 import { dataAsCode, unlikeTwins } from './suspects.ts';
 import type { Suspect } from './suspects.ts';
+import { mapSanity, printSanity } from './sanity.ts';
+import type { SanityPart, SanityReport } from './sanity.ts';
 
 export interface AuditOptions {
     group?: string;
@@ -38,6 +41,8 @@ export interface AuditOptions {
     matrix?: boolean;
     /** List every suspect (suspects.ts) instead of counting them in the findings */
     suspects?: boolean;
+    /** Print the sanity checks (sanity.ts) alone */
+    sanity?: boolean;
     top?: number;
     json?: string;
 }
@@ -117,6 +122,24 @@ function loadNotes(project: Project, kind: string, shared = true): Record<string
     return merged;
 }
 
+/** The sanity checks on a region: its database files and its extract */
+function sanityOf(project: Project, tree: AsmTree): SanityReport {
+    const read = (file: string): Record<string, any> => existsSync(join(project.dbDir, file)) ? JSON.parse(readFileSync(join(project.dbDir, file), 'utf-8')) : {};
+    const parts: SanityPart[] = [], offsets = new Map<string, number>();
+    for (const blocks of Object.values(read('blocks.json'))) for (const [block, b] of Object.entries<any>(blocks)) {
+        for (const [name, p] of Object.entries<any>(b.parts ?? { [block]: b })) { parts.push({ name, block, start: p.start, end: p.end, type: p.type }); offsets.set(name, p.start); }
+    }
+    if (existsSync(project.namesDir)) for (const file of readdirSync(project.namesDir)) if (file.endsWith('.json')) {
+        for (const [at, name] of Object.entries<string>(read(join('names', file)))) offsets.set(name, Number(at));
+    }
+    const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
+    const count = new Map<string, number>();
+    for (const p of parts) count.set(p.block, (count.get(p.block) ?? 0) + 1);
+    // a block note explains a part only when the part is the whole block
+    const explained = (p: SanityPart) => partNotes[p.name] !== undefined || (count.get(p.block) === 1 && blockNotes[p.block] !== undefined);
+    return mapSanity({ tree, parts, types: read('types.json') as Record<string, string>, structs: project.structs ?? read('structs.json'), ownStructs: Object.keys(read('structs.json')), offsets, explained });
+}
+
 export function runAudit(project: Project, options: AuditOptions): boolean {
     const extractedDir = project.extractedDir;
     const state = project.core.readExtractState(extractedDir);
@@ -125,6 +148,17 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
 
     const tree = loadAsmTree(extractedDir);
     if (tree.files.size === 0) { console.error(`${project.extracted}/ has no .asm files; run ${project.commands.extractTagged}`); return false; }
+
+    const sanity = sanityOf(project, tree);
+    if (options.sanity) {
+        console.log(printSanity(sanity, options.top).join('\n'));
+        if (options.json) {
+            const path = resolve(options.json);
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, JSON.stringify({ extractedDir, sanity }, null, 2) + '\n', 'utf-8');
+        }
+        return true;
+    }
 
     const defs = readBlockDefs(project);
     const blockNotes = loadNotes(project, 'blockNotes');
@@ -248,6 +282,9 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
         if (list.length) findings.push(`${list.length} routine(s) ${what}: ${list.slice(0, 5).map(s => s.label).join(', ')}${list.length > 5 ? ', ... (all: audit --suspects)' : ''}`);
     }
 
+    const wrong = sanity.checks.filter(c => c.level === 'wrong' && c.hits.length);
+    if (wrong.length) findings.push(`the map contradicts itself: ${wrong.map(c => `${c.hits.length} ${c.id}`).join(', ')} (what and why: audit --sanity)`);
+
     // ------------------------------------------------------------------ fan-in and matrices
     const top = options.top ?? 25;
     const fanLabels: FanInLabel[] = [...labelFan.entries()]
@@ -346,7 +383,7 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
             totals, groups: groupNames.map(g => ({ group: g, ...total(byGroup.get(g)!) })),
             blocks: stats, fanInLabels: fanLabels, fanInFiles: fanFiles, filePairs,
             groupMatrix: Object.fromEntries([...groupMatrix.entries()].map(([k, v]) => [k, Object.fromEntries(v)])),
-            internalRefs, crossFileRefs: crossRefs, findings,
+            internalRefs, crossFileRefs: crossRefs, findings, sanity,
         }, null, 2) + '\n', 'utf-8');
         console.log(`\nWrote ${path}`);
     }

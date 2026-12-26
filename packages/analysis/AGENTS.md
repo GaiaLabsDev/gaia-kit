@@ -14,7 +14,8 @@ A baserom project describes a ROM in a database folder (`us/`, `jp/`, ...). `@ga
 5. Do not guess. State in a note what you verified and how (code read, trace, value seen in RAM), and mark what is still open.
 6. The exit code is 0 on success and 1 on any error.
 7. At the start of each session, find out whether the tools changed. In gaia-games `npm start <game>` says so, and prints what is new from `CHANGES.md` (next to this file) and which of your requests the tools now answer. If they changed, read what is new and run the gate once before your next change; if it passes, go on.
-8. Watch each command as it runs and read its whole output, also when it exits with 0. A warning you cannot explain, a count or a changed file you did not expect, or behavior that differs from this guide is an issue: write a request with the command, the spec, what you expected and what happened. Do not work around it. Go on with work that does not depend on it, and stop only when nothing is left or data was lost.
+8. A passing test is not a good map. `audit --sanity` says where the map contradicts itself; core guide 04, "Byte-exact is not mapped", says what good looks like and what to ask yourself every ten steps. Type a place for what its bytes are, never to satisfy a tool or because a log is silent.
+9. Watch each command as it runs and read its whole output, also when it exits with 0. A warning you cannot explain, a count or a changed file you did not expect, or behavior that differs from this guide is an issue: write a request with the command, the spec, what you expected and what happened. Do not work around it. Go on with work that does not depend on it, and stop only when nothing is left or data was lost.
 
 The gate after each step:
 
@@ -72,10 +73,27 @@ audit --blocks           one row per block (add --group=<name>)
 audit --block=<name>     one block: its labels, notes, includes and references
 audit --matrix           file-to-file references, sorted by count (--top=N)
 audit --suspects         every place that is likely wrong although the bytes are right
+audit --sanity           where the map contradicts itself or leaves out what it knows, with reasons and remedies
 audit --json=<path>      the full report as JSON
 ```
 
 The byte-exact test cannot see a wrong name or note, or data that is typed `Code` and still comes out the same. `--suspects` lists where that is likely: code with a `BRK`, `WDM` or `STP`, and routines named like one of the main region whose instructions differ (extract both regions first). Read each. Rename what is another routine; for one that does the same in another way, write a part note in this region that says what differs, and it leaves the list.
+
+`--sanity` answers a question the byte-exact test cannot: does the map say what the bytes are? A ROM that is one `Binary` part passes the test. It prints a count for each check, why it matters, what to do, and the first places (`--top=N`, `--json=<path>` for all):
+
+| Check | Level | Finds |
+|---|---|---|
+| `hidden-code` | wrong | A part typed `Code` with a `Binary` entry in types.json: it prints as hex |
+| `called-hex` | wrong | A label that code calls, jumps or branches to, printed as hex |
+| `name-type` | wrong | `binary_X` typed `Code`, `code_X` typed `Binary` |
+| `runs-on` | wrong | A table or list with code behind it in the same part. Records that can hold code are left out |
+| `stale-types` | wrong | types.json entries at an offset with no label |
+| `orphan-types` | read | `Binary` entries that alone make a label in the middle of a `Binary` part |
+| `islands` | read | `Binary` parts between two `Code` parts |
+| `binary` | read | `Binary` parts without a part note (a block note counts when the block is that one part) |
+| `unk-structs` | read | Structs named `unkN` |
+
+`wrong` must reach 0. `read` goes down by reading: core guide 06, "Read the gaps". To remove stale entries, take the offsets from the JSON report into one `types` operation (`{ "op": "types", "set": { "1234": null } }`); a script of yours may write that spec. All of them can go at once: no label changes. `orphan-types` can not: go bank by bank with `--dry-run`, and where the byte-exact test fails, read the place instead.
 
 The findings name the 2-byte references from other files to movable blocks (bank-base hazard R-2): the packer chooses the bank of such a block, so code that assumes the bank of its own may break. A reference whose bank the same routine also takes from that label (`LDA #$&x` with `LDA #$^x` or `#$*x`) moves with it and is not listed. A command of a string (`[TypingSoundStop]`) is never a reference, even where a routine has that name, and neither is a `!label` member of a module type for R-2.
 
@@ -235,6 +253,6 @@ It cuts only `Binary` parts: a run inside a part already typed `Code` is left as
 
 `--targets=<json>` adds what the log cannot show: `branchTargets` (hex offsets of code that is reached in a way the census does not follow, such as a pointer in a COP operand), `pointerTargets` (routines that are pointed at but never ran: a Code part up to the first `RTS`, `RTL`, `RTI`, `JMP`, `JML`, `BRA` or `BRL`, with 16-bit M and X), `keepLabels` (data labels the code refers to, which must stay `binary_X`) `keepRanges` (`{ "X": "Y" }`: data inside a Code run) and `redecide` (labels whose type in `types.json` goes, so that `--resolve` decides them again: after a census that typed them wrongly). Labels typed `Code` in `types.json` count as branch targets. The code from a branch target ends at the next code, the end of the page, or the end of its part, whichever comes first: a part after it, such as padding, stays as it is.
 
-`--resolve` then tries the spec in a scratch folder, again and again. Code discovery follows references out of executed code and may decode data; each pass types as `Binary` the start of every never-executed label that holds an instruction real code cannot have (a COP id without a definition, `WDM`, `STP`, and `BRK` unless the game uses it), then once those that executed code does not reach. That second step is skipped when it would type more than `--unreached-max` percent (25) of the decoded labels, because with a thin log most real code is "not reached"; `--no-unreached` turns it off. When none is left it runs the byte-exact test: a branch into `Binary` types its target `Code`, an error inside never-executed code types that label `Binary`, and so does a block that grows ("No bank has room for <chunk>"): the never-executed label whose instruction needs bytes of the next part (a `JSR` decoded from the last two bytes of a part, a COP whose operands run on) is typed `Binary`, and only when there is none, the label that holds the last instruction of the block. One pass settles every error the test lists. It stops when the test passes (or after `--max`, 30, passes, or at an error it cannot settle, such as a duplicate label, whose places it names) and adds a `types` operation to the spec. `Binary` keeps the bytes, so a wrong decision only hides code. `--log` appends every decision with its reason to a Markdown table.
+`--resolve` then tries the spec in a scratch folder, again and again. Code discovery follows references out of executed code and may decode data; each pass types as `Binary` the start of every never-executed label that holds an instruction real code cannot have (a COP id without a definition, `WDM`, `STP`, and `BRK` unless the game uses it), then once those that executed code does not reach. That second step is skipped when it would type more than `--unreached-max` percent (25) of the decoded labels, because with a thin log most real code is "not reached"; `--no-unreached` turns it off. When none is left it runs the byte-exact test: a branch into `Binary` types its target `Code`, an error inside never-executed code types that label `Binary`, and so does a block that grows ("No bank has room for <chunk>"): the never-executed label whose instruction needs bytes of the next part (a `JSR` decoded from the last two bytes of a part, a COP whose operands run on) is typed `Binary`, and only when there is none, the label that holds the last instruction of the block. One pass settles every error the test lists. It stops when the test passes (or after `--max`, 30, passes, or at an error it cannot settle, such as a duplicate label, whose places it names) and adds a `types` operation to the spec. `Binary` keeps the bytes, so a wrong decision only hides code. When the test passes, decisions whose label is gone by then are left out of the spec, and one more pass checks that. What is left is a list of places to read, not a result: "never executed" and "not reached" say nothing about what the bytes are. Read them and the gaps between the runs before you go on (core guide 06, "Read the gaps"). `--log` appends every decision with its reason to a Markdown table.
 
 Read the spec, then `blocks <spec.json> --dry-run` and `blocks <spec.json>`.

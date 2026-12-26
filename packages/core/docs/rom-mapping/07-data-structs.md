@@ -40,7 +40,9 @@ Every name in `structs.json` and `stringTypes.json` is a type too.
 
 A pointer type also types its target, so one good pointer table maps much of the data behind it. A 2-byte value of `$0000` or `$FFFF` without a bank hint stays a number.
 
-`types.json` sets the type of an address that has no part of its own: `{ "50960": "&Code$2" }`. Remove entries that are no longer true. In Brain Lord 219 old `Binary` entries hid 980 instructions.
+`types.json` sets the type of an address that has no part of its own: `{ "50960": "&Code$2" }`. An entry makes a label and a cut at its offset by itself, also when nothing refers there, and it wins over the type of a part that starts there: a part typed `Code` with a `Binary` entry prints as hex. Remove entries that are no longer true; `audit --sanity` lists them (`hidden-code`, `stale-types`, `orphan-types`). In Brain Lord 219 old `Binary` entries hid 980 instructions.
+
+The end of a table is the end of its last entry, never "up to the next part I know". Find it from the code that reads it (the limit of the index), or from the first entry that makes no sense.
 
 ## Structs
 

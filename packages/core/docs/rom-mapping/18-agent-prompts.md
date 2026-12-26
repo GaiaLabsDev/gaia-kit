@@ -85,6 +85,18 @@ Look for notes that contradict the code, only repeat it, list callers, follow a 
 Commit per block. Tell me how many you fixed, deleted and left open, with three examples before and after.
 ```
 
+### Is this a good map?
+
+```text
+Review the map of <game> <region> in gaia-games. Change nothing in this run.
+
+1. Run `audit --sanity` and read guide 04, "Byte-exact is not mapped".
+2. For each check that found something, read five places in the bytes and the code around them. Say what each really is.
+3. Answer the five questions of "Check yourself" for this map, with places as evidence. Compare with Illusion of Gaia.
+
+Report what is wrong, why it happened (a tool, the guide, or a habit), and the order in which you would repair it. Do not use "the gate passes" as an argument.
+```
+
 ### What is left to map
 
 ```text
@@ -146,6 +158,8 @@ Give me one line per feature: keep, make automatic, simplify or remove, with the
 | It asks for a new feature | `Test the premise first: the raw bytes, the other region, a similar case in this ROM. What did you find?` |
 | A tool agent marks requests done itself | `Only the asker ticks [x]. Set the tag and a Kit line that says how to retest.` |
 | It loops on one problem | `Park it: write down what you tried and what would settle it. Take the next item.` |
+| It answers "is it good?" with "the gate passes" | `The gate proves bytes. Run audit --sanity, open three files at random, and tell me what a stranger would understand.` |
+| It types gaps `Binary` or `Byte` to move on | `What are these bytes? Read them with the code before and after, and show me five.` |
 | You want to know where it stands | `Status in five lines: done, in progress, parked, needs me, next. Then go on.` |
 
 ## Writing your own

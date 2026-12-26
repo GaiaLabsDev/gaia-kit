@@ -101,6 +101,7 @@ Code that reaches a record through `[dp]` or `[dp], Y` names its fields by numbe
 | Label a routine inside a mapped range | `npm run names` |
 | Correct the type of something found inside a range | `types.json` |
 | Give a range its own type, block, scene or movability | A part |
+| Say that something is data, while you do not know | Nothing. Leave it, and note the question |
 
 Prefer few large parts. One `Code` part for a run of routines plus names is better than one part per routine.
 
@@ -108,15 +109,34 @@ Prefer few large parts. One `Code` part for a run of routines plus names is bett
 
 1. Read the reset vector, map the boot code, and follow it to the main loop.
 2. Map the NMI and IRQ handlers, then the frame dispatch: a state variable, a table of handlers, or objects that install each other.
-3. Add the executed ranges of the [code/data log](03-emulator-and-tracing.md#codedata-log) as `Code` parts, with M/X overrides at their starts. Leave the gaps `Binary` for now. `census` of @gaialabs/analysis writes this as a `blocks` spec from a Mesen2 log; with `--resolve` it also types `Binary` the never-run labels that decode as impossible code, until the byte-exact test passes.
+3. Add the executed ranges of the [code/data log](03-emulator-and-tracing.md#codedata-log) as `Code` parts, with M/X overrides at their starts. The gaps stay `Binary` only until step 5. `census` of @gaialabs/analysis writes this as a `blocks` spec from a Mesen2 log; with `--resolve` it also types `Binary` the never-run labels that decode as impossible code, until the byte-exact test passes.
    It also takes the branches that were not taken, and the routines called there, with their M and X. One census per log is enough.
 4. Extend by what it cannot follow: jump tables, installed handlers, pointers in COP operands. Such code goes into the `pointerTargets` and `branchTargets` of `census --targets`.
+5. [Read the gaps](#read-the-gaps), bank by bank. The census is not done before that: do not go on to the next phase, or to a second log, with its gaps unread.
 
 **Do not start with the vectors alone typed as `Code` and everything else `Binary`.** Discovery then runs into `Binary` parts without knowing M and X. RS1 got "Unknown COP command 95" on rebuild: data had been decoded as code.
 
 **Nor with whole ranges typed `Code` that nobody checked**, such as a region carried over from an older tool. `census` cuts only `Binary` parts, so it adds nothing there, and the extraction decodes the data in those ranges as code. Soul Blader (JP) had 73 COP ids without a definition this way. The extraction warns at each one (`Warning: COP #$BF at 0108F5 in code_010000 has no copdef entry`); retype such ranges `Binary` and map them again from the log and by hand.
 
 A census of a short run (title, a few rooms) is thin: most real code is "not reached". Its summary prints how much of the code the map has ran; keep `--no-unreached` until the log covers the game.
+
+### Read the gaps
+
+A log says what ran. What did not run is code that was not played, a table, text, or padding, and **only the bytes tell which**. `Binary` is the state "nobody has looked", not a result. Take each gap with the code before and after it:
+
+| You see | It is |
+|---|---|
+| The code before runs into it (no `RTS`, `RTL`, `RTI`, `JMP`, `BRA` in front), or a branch lands in it | Code: a branch not taken. Join it with its neighbors |
+| It ends with `60`, `6B`, `40` or `4C xx xx`, and decodes to instructions with operands that exist (RAM the game uses, labels, registers) | Code, also when nothing calls it: a debug or unused routine |
+| It begins like the routines around it (`08 C2 30`, `DA 5A`, `8B 4B AB`), or with an actor header like its neighbors | Code or a script |
+| `02 xx` again and again, in a game with `COP` scripts | A script. If the operands do not fit, an entry of `copdef.json` may be wrong: a byte left over after the same command everywhere is an operand nobody declared |
+| The code before or after reads it with an index (`LDA $&label,X`) | A table. The reader tells its width and its length |
+| Words that all lie in one bank, near each other | Pointers. Type them as such, and their targets follow |
+| `00` or `FF` to the end of the bank | Padding |
+
+The same place in another region, and the same routine in another game of the same studio, answer most of what is left. Then type it, with one spec for one stretch. What you cannot settle gets a part note: what it looks like, and what would settle it.
+
+**Not a result:** a type chosen since the decoder complained, since the test then passes, or since a log is silent. Each of those says something about the tool or the log. A script that decides code or data by a rule is not reading either: it may list candidates.
 
 ## M and X
 
