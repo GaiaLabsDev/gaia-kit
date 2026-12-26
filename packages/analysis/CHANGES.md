@@ -24,6 +24,10 @@ Run: the dry run of a spec that retypes a part to a struct of another name. Expe
 A joined Code part keeps its name in `names/`: a reference to its start (a pointer table, a JSR) still gets a label inside the routine, and that label keeps the name, as US prints `StartWalkUp` inside `StartIdleUp`. A joined data part loses its name as before, and references to it read `p+N`.
 Run: a dry run of `join-parts` of Code parts whose starts a pointer table names (blazer jp `jp-join-06.json`, without the joins already made). Expect: no "the text of N label(s) changes", the same number of labels before and after.
 
+## 2026-12-26 · evermore-R6 · audit --sanity
+`called-hex` leaves out a lone `#00` that code branches to: a `BRK` trap that the game stops at when a check fails. The assembler writes `BRK` with its signature byte, so the trap cannot be a 1-byte Code part; keep it a 1-byte Binary part with a note.
+Run: `npm run audit -- --sanity --game=evermore --region=us`. Expect: `binary_0F9E76`, `binary_0FB2AB` and `binary_0FB2DD` no longer under called-hex.
+
 ## 2026-12-26 · audit --sanity
 New: counts where a map contradicts itself or says less than it knows (code hidden by types.json, called routines printed as hex, tables that run on into code, entries that do nothing, unread gaps), each with its reason and remedy. The byte-exact test sees none of these. Core guide 04, "Byte-exact is not mapped", and 06, "Read the gaps", say what a good map looks like and how to read a gap.
 Run: `npm run audit -- --sanity --game=<game> --region=<region>`. Expect: a `wrong` list that must reach 0, before you map new ground.

@@ -30,6 +30,12 @@ test('code that types.json hides, and a call into hex', () => {
     assert.equal(r.binaryBytes, 2);
 });
 
+test('a lone $00 byte that code branches to is a BRK trap, not called hex (evermore-R6)', () => {
+    const r = sanity('Main {\n    BEQ $&binary_000004  ; {0}\n    BCS $&binary_000006  ; {2}\n}\n\nbinary_000004 #00\n\nbinary_000006 #0000\n',
+        [part('Main', 0, 4, 'Code'), part('binary_000004', 4, 5, 'Binary'), part('binary_000006', 6, 8, 'Binary')]);
+    assert.deepEqual(hits(r, 'called-hex'), [6]);
+});
+
 test('a Binary part between Code parts is an island; a name that contradicts its type is wrong', () => {
     const r = sanity('Main {\n    RTS ; {0}\n}\n', [part('Main', 0, 4, 'Code'), part('code_000004', 4, 8, 'Binary'), part('binary_000008', 8, 12, 'Code'), part('table', 20, 24, 'Binary'), part('After', 24, 30, 'Code')]);
     assert.deepEqual(hits(r, 'islands'), [4], 'not the one behind a gap');
