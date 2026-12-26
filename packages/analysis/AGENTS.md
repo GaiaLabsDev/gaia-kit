@@ -49,6 +49,7 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | Measure how much is mapped, supported and explained, and find what is not | `metrics` |
 | Record that you read a part and what you checked | `review` |
 | Keep what an emulator ran as evidence for the map | `trace` |
+| Carry the map of the base region over to another region | `port` |
 
 `--region=<name>` selects another region of the project (pass it to the `--check` commands too), `--project=<dir>` another project folder.
 
@@ -88,6 +89,7 @@ The byte-exact test cannot see a wrong name or note, or data that is typed `Code
 | Check | Level | Finds |
 |---|---|---|
 | `hidden-code` | wrong | A part typed `Code` with a `Binary` entry in types.json: it prints as hex |
+| `hidden-type` | wrong | The same for a part of any other type (a text, a struct): its type is never read |
 | `called-hex` | wrong | A label that code calls, jumps or branches to, printed as hex. A lone `#00` is left out: a `BRK` trap that a failed check branches to, which the assembler cannot write as one byte; keep it a 1-byte Binary part with a note |
 | `name-type` | wrong | `binary_X` typed `Code`, `code_X` typed `Binary` |
 | `runs-on` | wrong | A table or list with code behind it in the same part. Records that can hold code are left out |
@@ -149,6 +151,18 @@ trace <file.cdl> --what="<what was played>" [--name=<name>]     writes metrics/<
 ```
 
 Keeps the ranges that ran in a Mesen2 code/data log, not the log. `metrics` counts them as evidence: code that ran is verified, with everything it leads to, and data that ran is disputed. Use a log of the original ROM only: a normal rebuild has its code elsewhere. A log of another ROM is refused by its CRC; one that has no CRC (0) needs `--unchecked`, when you know what it ran.
+
+## port
+
+```
+port --region=<region> [--from=<base>] [--out=<blocks spec>] [--names=<names spec>] [--diff=<file>] [--top=N]
+```
+
+Compares the base region (`--from`, by default the region that `--region` extends in game.json) with another region of the game, and writes nothing to a map. Each part and file of the base is found in the other ROM by its bytes (unique, or where its neighbours moved), and a Code part by its shape: the same opcodes and constants where its neighbours moved, give or take 512 bytes, with only the address operands changed (what the base's extract prints as a label, and every absolute or long operand). Then each part, file, types.json and overrides.json entry and name of the base gets a class against the other map: `exact`, `conflict`, `similar`, `missing` or `same` ([guide 04](../core/docs/rom-mapping/04-workflow-and-gates.md#second-region)).
+
+`--out` writes a `blocks` spec of the class `exact`: `split-part` of a raw data part where the other extract has labels at both ends, `type` of a raw part with the same range, `types` and `overrides` entries the other region does not have. `--names` writes a `names` spec: a name of the base where the other region has a generated label, and the name of a part with a name of its own. A name that ends in the base offset takes the other offset (`hdma_indirect_008C49` at $008C31 becomes `hdma_indirect_008C31`). Run both with `--dry-run` first; the dry run of `blocks` is the proof. Needs both ROMs and a tagged extract of the other region.
+
+`--diff` writes JSON for the site: `moved` (`[base start, other start, length]`, runs that moved by the same distance), `changed` and `onlyFrom` (`[start, end]` in the base). Offsets only, no bytes.
 
 ## names
 

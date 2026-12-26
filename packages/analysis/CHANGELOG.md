@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3 (2026-12-26)
+
+- audit --sanity: hidden-type; guide 04: pitfalls seen so far
+- port: carry the map of the base region over to another region
+
 ## 0.2.2 (2026-12-26)
 
 - feedback: npm start lists what the mapping agents say about the tools
