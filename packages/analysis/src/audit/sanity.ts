@@ -12,6 +12,8 @@ export interface SanityInput {
     parts: SanityPart[];
     /** types.json: file offset -> type */
     types: Readonly<Record<string, string>>;
+    /** rewrites.json: file offset -> the offset whose label a reference to it is written with */
+    rewrites?: Readonly<Record<string, number>>;
     /** All structs, also those the region takes over from another one */
     structs: Readonly<Record<string, { types?: unknown; parent?: string }>>;
     /** The structs of the region's own file: only these count as unnamed here */
@@ -51,7 +53,7 @@ export function reachesCode(type: string, structs: SanityInput['structs'], seen 
     return false;
 }
 
-export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, explained }: SanityInput): SanityReport {
+export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStructs, offsets, explained }: SanityInput): SanityReport {
     const sorted = [...parts].sort((a, b) => a.start - b.start);
     const byStart = new Map(sorted.map(p => [p.start, p]));
     const offsetOf = (label: string) => { const m = /_([0-9A-F]{6})$/.exec(label); return m ? parseInt(m[1], 16) : offsets.get(label); };
@@ -134,6 +136,15 @@ export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, ex
         if (w) { w.first = Math.min(w.first, at); w.count++; } else wide.set(part, { first: at, count: 1 });
     }
 
+    // a rewrite from the first byte of a part: what it rewrites is that part's own label (rs1-R17)
+    const rewritten: SanityHit[] = [];
+    for (const p of sorted) {
+        const to = rewrites[String(p.start)];
+        if (to === undefined || to === p.start) continue;
+        const target = partAt(to);
+        rewritten.push({ at: p.start, label: p.name, text: `rewritten to ${target && target.start === to ? target.name : hex(to)}+${(p.start - to).toString(16).toUpperCase()}` });
+    }
+
     const checks: SanityCheck[] = [
         { id: 'hidden-code', level: 'wrong', what: 'Code part(s) that types.json turns back into Binary', hits: hidden,
             why: 'One of the two is false. The extract prints the routine as hex, so nobody reads, names or checks it.',
@@ -153,6 +164,9 @@ export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, ex
         { id: 'binary-in-code', level: 'read', what: 'Binary entr(ies) of types.json inside a Code part, after an instruction that does not end the flow', hits: binaryInCode,
             why: 'The code before runs on into these bytes, so they are most likely code that a log did not see run, printed as hex.',
             fix: 'Read the bytes as code. Code: remove the entry (a `types` operation, null), checked by the byte-exact test. Data after all (a BRK trap, inline arguments, a JSR that does not return): say so in a note.' },
+        { id: 'rewrite-at-part', level: 'wrong', what: 'rewrites.json entr(ies) from the first byte of a part', hits: rewritten,
+            why: 'A reference to the part prints as another label plus a distance (`table+2000, X`), not as the part: mostly an entry from before a `split-part` cut there.',
+            fix: 'Remove it in a `blocks` spec, `{ "op": "rewrites", "set": { "<offset>": null } }`, unless the code really indexes the other table from there; the byte-exact test proves it either way.' },
         { id: 'stale-types', level: 'wrong', what: 'types.json entr(ies) at an offset with no label', hits: stale,
             why: 'They do nothing: most lie in ranges that are files now. They bury the entries that count, and come back to life if the range is code or data again.',
             fix: 'Remove all of them in one `types` operation (null); the byte-exact test proves it. Offsets: `audit --sanity --json=<path>`.' },

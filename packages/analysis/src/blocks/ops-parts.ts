@@ -84,6 +84,9 @@ export function opSplitPart(w: Work, spec: Raw, where: string, errors: string[],
         w.changed = true;
         w.log.push(`  split    ${part} (${p.start}..${at}) + ${name} (${at}..${second.end}) in ${owner}`);
     }
+    // a rewrite from the cut keeps printing the references to the new part as the old one plus a distance (rs1-R17)
+    const rewrite = w.database.now('rewrites')[String(at)];
+    if (typeof rewrite === 'number') warnings.push(`${where}: rewrites.json writes a reference to ${at} as the label at ${rewrite} + ${(at - rewrite).toString(16).toUpperCase()}, so references to '${name}' do not print its name: add { "op": "rewrites", "set": { "${at}": null } } to the spec unless the code indexes the other table from there`);
     if (spec.to !== undefined) opMovePart(w, { op: 'move-part', part: name, to: spec.to, ...(spec.create !== undefined ? { create: spec.create } : {}) }, where, errors, warnings, fileNames);
 }
 

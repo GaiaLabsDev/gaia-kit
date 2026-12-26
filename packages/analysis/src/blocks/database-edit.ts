@@ -118,6 +118,9 @@ export class DatabaseEdits {
     }
 
     /** The values the extractor uses now: the module's (for copdef with those of the region it extends). */
+    /** The file as the operations so far leave it */
+    now(name: DatabaseFile): Record<string, any> { return this.after(name) ?? this.current(name); }
+
     private current(name: DatabaseFile): Record<string, any> {
         const db = this.db;
         return ((name === 'types' ? db.types : name === 'overrides' ? db.overrides : name === 'rewrites' ? db.rewrites : name === 'labels' ? db.labels : db.copdef) ?? {}) as Record<string, any>;

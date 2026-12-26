@@ -437,6 +437,16 @@ describe('blocks: a block named like its only part', () => {
         } finally { r.cleanup(); }
     });
 
+    test('a cut at an offset that rewrites.json rewrites warns with the operation that removes it (rs1-R17)', async () => {
+        const r = await plan([{ op: 'rewrites', set: { '40050': 40000 } }, { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.match(r.warnings.join('\n'), /references to 'diary_tail' do not print its name: add \{ "op": "rewrites", "set": \{ "40050": null \} \}/);
+        } finally { r.cleanup(); }
+        const clean = await plan([{ op: 'rewrites', set: { '40052': 40000 } }, { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail' }]);
+        try { assert.doesNotMatch(clean.warnings.join('\n'), /rewrites/); } finally { clean.cleanup(); }
+    });
+
     test('a type change gives a part with a generated name the generated name of its new type (terranigma-R8)', async () => {
         const r = await plan([
             { op: 'split-part', part: 'diary_like', at: 40050, name: 'binary_009C72' },

@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · rs1-R17 · audit --sanity, blocks
+A reference to the first byte of a part that prints as the part before it plus a distance (`field_tile_atlas_descriptors+2000, X`) comes from a rewrites.json entry at that offset, mostly one from before a `split-part` cut there. `audit --sanity` lists them as `rewrite-at-part`, and `split-part` at such an offset warns with the operation that removes it.
+Run: `npm run audit rs1 -- --sanity`. Expect: `rewrite-at-part` 3 (field_tile_attributes, scene_object_templates, ...). A `blocks` spec `[{ "op": "rewrites", "set": { "837632": null, "111037": null } }]` as a dry run: byte-exact, 10 labels read with the part's own name.
+
 ## 2026-12-26 · rs1-R16 · string delimiters
 The rebuild takes what may follow a label, and what ends a symbol, from the delimiters of the region's string types instead of a fixed list of `` ` ``, `~` and `|`: a fourth string type with a delimiter such as `¦` assembles. A delimiter that means something else in the asm (`@`, `$`, `#`, `[`, a letter ...), or two types with the same one, stops the load with an error that names it (core guide 09, "delimiter"). The analysis commands read the delimiters from the region's `stringTypes.json` too (and `blocks` from a string type its spec adds), so notes, names, port and the label check of `blocks` see such a label.
 Run: the Case of rs1-R16 (`local/rs1/specs/r161-staff-roll.json` with `"delimiter": "¦"`). Expect: the dry run passes, with the byte-exact test, and no "named label(s) disappear: staff_roll_text".
