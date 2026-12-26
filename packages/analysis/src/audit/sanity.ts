@@ -34,6 +34,8 @@ export interface SanityCheck {
 export interface SanityReport { checks: SanityCheck[]; counts: Record<string, number>; bytes: number; binaryBytes: number }
 
 const FLOW = /^\s+(?:JSR|JSL|JMP|JML|BRA|BRL|BCC|BCS|BEQ|BNE|BMI|BPL|BVC|BVS)\s+\$?[&@]?(?:\w+\.)?([A-Za-z_]\w*)\s*(?:;|$)/;
+/** Instructions after which the next byte is not reached by falling through */
+const ENDS_FLOW = /^(?:RTS|RTL|RTI|JMP|JML|BRA|BRL|STP|WAI)$/;
 const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
 
 /** Whether a record of this type can hold code of its own: then code inside its part is expected */
@@ -61,6 +63,8 @@ export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, ex
 
     // `afterHex`: labels whose neighbor before them is hex too. After code or a table, a Binary entry is what ends it
     const labelled = new Set<number>(), hexUnits = new Set<string>(), afterHex = new Set<number>();
+    // `intoData`: hex units that the code before them runs into (evermore-R7)
+    const intoData: Array<{ at: number; label: string; before: string; last: string }> = [];
     for (const file of tree.files.values()) for (const [i, unit] of file.units.entries()) {
         const own = offsetOf(unit.label);
         if (own !== undefined && i > 0 && hexUnits.has(file.units[i - 1].label)) afterHex.add(own);
@@ -68,6 +72,18 @@ export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, ex
         // one $00 byte alone is a BRK trap that a failed check branches to: code, which the assembler cannot write as
         // one byte, so it stays a 1-byte Binary part (evermore-R6)
         if (/^\w+\s+#[0-9A-F]*/.test(unit.body[0]) && !(/^\w+\s+#00\s*(?:;.*)?$/.test(unit.body[0]) && unit.body.filter(l => l.trim() && !l.trim().startsWith(';')).length === 1)) hexUnits.add(unit.label);
+        const prev = file.units[i - 1];
+        if (own !== undefined && i > 0 && hexUnits.has(unit.label)) {
+            if (hexUnits.has(prev.label)) {
+                // a run of hex: the code before its first piece runs on through all of them
+                const run = intoData.find(d => d.label === prev.label);
+                if (run) intoData.push({ at: own, label: unit.label, before: run.before, last: run.last });
+            } else if (prev.kind === 'code') {
+                const last = [...prev.body].reverse().map(l => l.replace(/;.*$/, '').trim()).find(l => l && l !== '}' && !l.endsWith('{') && !l.endsWith(':'));
+                const op = last?.split(/\s+/)[0].toUpperCase();
+                if (last && op && !ENDS_FLOW.test(op)) intoData.push({ at: own, label: unit.label, before: prev.label, last });
+            }
+        }
     }
 
     const referenced = new Set<number>();
@@ -81,6 +97,12 @@ export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, ex
         else if (part) continue;
         else if (!labelled.has(at)) stale.push({ at, label: hex(at), text: `${type}, no label there` });
         else if (type === 'Binary' && partAt(at)?.type === 'Binary' && !referenced.has(at) && !named.has(at) && afterHex.has(at)) orphans.push({ at, label: hex(at), text: `nothing refers to it, in ${partAt(at)!.name}` });
+    }
+
+    const binaryInCode: SanityHit[] = [];
+    for (const h of intoData) {
+        const part = partAt(h.at);
+        if (types[String(h.at)] === 'Binary' && part?.type === 'Code' && part.start !== h.at) binaryInCode.push({ at: h.at, label: h.label, text: `in ${part.name}, after '${h.last}' of ${h.before}` });
     }
 
     const called = new Map<string, SanityHit>();
@@ -124,6 +146,9 @@ export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, ex
         { id: 'runs-on', level: 'wrong', what: 'data part(s) that run on into code', hits: [...wide].map(([p, w]) => ({ at: p.start, label: p.name, text: `${p.type}, ${p.end - p.start} bytes; code from ${hex(w.first)}, ${w.count} routine(s) in it` })),
             why: 'The table ends where its last entry ends, not where the next known part starts. The map claims code is a table.',
             fix: 'End the part at its last entry (`split-part`), and type the rest Code.' },
+        { id: 'binary-in-code', level: 'read', what: 'Binary entr(ies) of types.json inside a Code part, after an instruction that does not end the flow', hits: binaryInCode,
+            why: 'The code before runs on into these bytes, so they are most likely code that a log did not see run, printed as hex.',
+            fix: 'Read the bytes as code. Code: remove the entry (a `types` operation, null), checked by the byte-exact test. Data after all (a BRK trap, inline arguments, a JSR that does not return): say so in a note.' },
         { id: 'stale-types', level: 'wrong', what: 'types.json entr(ies) at an offset with no label', hits: stale,
             why: 'They do nothing: most lie in ranges that are files now. They bury the entries that count, and come back to life if the range is code or data again.',
             fix: 'Remove all of them in one `types` operation (null); the byte-exact test proves it. Offsets: `audit --sanity --json=<path>`.' },

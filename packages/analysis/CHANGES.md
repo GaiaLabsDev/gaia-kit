@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · evermore-R7 · audit --sanity
+A new check `binary-in-code` (level `read`): `Binary` entries of types.json inside a Code part that the code before runs into, because its last instruction does not end the flow, and the rest of the run of hex after one. Each hit names the part and that instruction.
+Run: `npm run audit -- --game=<game> --region=<region> --sanity`. Expect: a `binary-in-code` line; on evermore us before its bank 0C cleanup, 21 places such as binary_0CBCDC after 'STA $04B9' of code_0CBC42.
+
 ## 2026-12-26 · terranigma-R10 · blocks rename
 `rename` also rewrites an `origin` that names the renamed block, its own or that of another block, so a block that is its own origin can be renamed without a `set` after it.
 Run: `[{"op":"rename","block":"<a block that is its own origin>","to":"<new name>"}]` with `--dry-run`. Expect: no "origin ... is not the name of a file or block", and the byte-exact test passing.
