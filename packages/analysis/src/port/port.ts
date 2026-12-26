@@ -406,15 +406,21 @@ const CLASSES: [PortClass, string][] = [
     ['same', 'Same in both maps'],
 ];
 
+/**
+ * One region of a game folder as `port` reads it: its ROM, map, overrides and names. The base (`labels` false) also gets
+ * the address operands of its extract; the other region (`labels` true) the labels its extract prints.
+ */
+export function portSide(p: Project, labels: boolean): PortSide & { region: string } {
+    const rom = new Uint8Array(readFileSync(p.romPath())), read = (f: string) => existsSync(join(p.dbDir, f)) ? JSON.parse(readFileSync(join(p.dbDir, f), 'utf-8')) : {};
+    const opcodes = opcodeTable(p.core.snes.addressingModes as any);
+    return { region: p.region, rom, map: readMapInput(p.game!.folder, p.region, rom.length), overrides: read('overrides.json'), names: readNames(p.game!.folder, p.region), ...(labels ? { labels: extractLabels(p.extractedDir) } : { addresses: addressMask(p.extractedDir, rom, opcodes) }) };
+}
+
 /** The command: compares, prints the classes, writes the specs and the diff it was asked for */
 export function runPort({ from, to, out, names: namesOut, diff: diffOut, top = 10 }: PortOptions): boolean {
     if (!from.game || !to.game) { console.error('port works in a repository with game folders (games/<id>/game.json)'); return false; }
     if (from.region === to.region) { console.error(`--from names the region itself (${to.region}): give the base region`); return false; }
-    const side = (p: Project, labels: boolean) => {
-        const rom = new Uint8Array(readFileSync(p.romPath())), read = (f: string) => existsSync(join(p.dbDir, f)) ? JSON.parse(readFileSync(join(p.dbDir, f), 'utf-8')) : {};
-        const opcodes = opcodeTable(p.core.snes.addressingModes as any);
-        return { region: p.region, rom, map: readMapInput(p.game!.folder, p.region, rom.length), overrides: read('overrides.json'), names: readNames(p.game!.folder, p.region), ...(labels ? { labels: extractLabels(p.extractedDir) } : { addresses: addressMask(p.extractedDir, rom, opcodes) }) };
-    };
+    const side = portSide;
     const target = side(to, true);
     if (!(target as { labels?: Map<number, string> }).labels?.size) console.error(`Warning: no extract of ${to.region} in ${to.extractedDir}: names are listed as similar. Run npm run extract (tagged) first`);
     const r = port(side(from, false), target, opcodeTable(to.core.snes.addressingModes as any));

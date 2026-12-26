@@ -16,8 +16,10 @@ import type { CopLists } from '../census/census.ts';
 import { AUTO_LABEL, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import { opcodeTable } from '../lib/overruns.ts';
+import { collectEvidence, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE, TWIN } from './evidence.ts';
+import { matchUnits, portSide } from '../port/port.ts';
+import { loadGameProject } from '../project.ts';
 import type { Project } from '../project.ts';
-import { collectEvidence, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE } from './evidence.ts';
 import type { Finding } from './evidence.ts';
 import { checkFiles } from './files.ts';
 import { buildMap, hasStarted, isFiller, readMapInput } from './map.ts';
@@ -58,7 +60,9 @@ export interface MetricsReport {
     test: 'pass' | 'fail' | null;
     mapped: { bytes: number; of: number; binary: number };
     /** `bytes` is the sum of the four `by` numbers. The accuracy is bytes / mapped.bytes */
-    verified: { bytes: number; byTrace: number; byReference: number; byCheck: number; byReview: number; disputed: number };
+    verified: { bytes: number; byTrace: number; byReference: number; byCheck: number; byReview: number; byTwin?: number; disputed: number };
+    /** The region whose verified bytes count here where this one has the same bytes or code (`byTwin`), or why not */
+    twin?: { with: string; bytes: number } | { with: string; skipped: string } | null;
     documented: {
         named: { labels: number; of: number };
         described: { blocks: number; ofBlocks: number; routines: number; ofRoutines: number };
@@ -176,6 +180,8 @@ export interface MeasureOptions {
     test?: 'pass' | 'fail' | null;
     /** Folder with trace files, in place of metrics/<game>/traces */
     traces?: string;
+    /** false: no "by twin" evidence from the region this one extends */
+    twin?: boolean;
 }
 
 /** The map of a region with what supports it. Needs its ROM and a complete extract that is as new as the map. */
@@ -221,12 +227,46 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     return { rom, sha1, tree, map, evidence, reviews, traces: traces.files };
 }
 
+/**
+ * "By twin": a byte that nothing here supports counts as verified when `port` finds its part or file in the region this one
+ * extends, with the same type there and here, and that byte is verified there. Needs that region's ROM and extract.
+ */
+export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array): Promise<MetricsReport['twin']> {
+    if (!project.game) return null;
+    const main = project.core.readGameManifest(project.game.folder).regions[project.region]?.extends;
+    if (!main) return null;
+    let base: Project, from: ReturnType<typeof portSide>, baseEvidence: Awaited<ReturnType<typeof evidenceOf>>;
+    try {
+        base = await loadGameProject(project.game.folder, { region: main });
+        baseEvidence = await evidenceOf(base);
+        from = portSide(base, false);
+    } catch (error) { return { with: main, skipped: (error as Error).message.split('\n')[0] }; }
+    const rom = new Uint8Array(readFileSync(project.romPath()));
+    const matches = matchUnits(from, { rom, map: { ...from.map }, overrides: {}, names: new Map() }, opcodeTable(project.core.snes.addressingModes as any));
+    return { with: main, bytes: markTwins(matches, baseEvidence.map, baseEvidence.evidence.state, map, state) };
+}
+
+/** Marks TWIN where a match carries a verified byte of the base to a typed byte here of the same type that nothing supports */
+export function markTwins(matches: readonly { entry: { start: number; end: number }; at: number }[], baseMap: RomMap, baseState: Uint8Array, map: RomMap, state: Uint8Array): number {
+    const typeAt = (m: RomMap, at: number) => m.owner[at] ? m.entries[m.owner[at] - 1].type : null;
+    let bytes = 0;
+    for (const m of matches) for (let i = 0; i < m.entry.end - m.entry.start; i++) {
+        const b = m.entry.start + i, t = m.at + i, s = baseState[b];
+        if (!map.typed[t] || state[t] !== NOTHING || s === NOTHING || s === DISPUTED) continue;
+        const type = typeAt(map, t);
+        if (type === null || type !== typeAt(baseMap, b)) continue;
+        state[t] = TWIN; bytes++;
+    }
+    return bytes;
+}
+
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
     const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces } = await evidenceOf(project, options);
+    const twin = options.twin === false ? null : await twinEvidence(project, map, evidence.state);
 
     // ---- bytes, by evidence and by group
-    const by = [0, 0, 0, 0, 0, 0], groups: Record<string, GroupMetrics> = {};
+    const by = [0, 0, 0, 0, 0, 0, 0], groups: Record<string, GroupMetrics> = {};
     const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0 };
     const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
     const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
@@ -284,7 +324,8 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         core: options.core ?? { version: null, build: null }, rom: { sha1, size: rom.length },
         stage: hasStarted(map) ? 'started' : 'setup', test: options.test ?? null,
         mapped: { bytes: map.mapped, of: rom.length, binary: map.binary },
-        verified: { bytes: by[TRACE] + by[REFERENCE] + by[CHECK] + by[REVIEW], byTrace: by[TRACE], byReference: by[REFERENCE], byCheck: by[CHECK], byReview: by[REVIEW], disputed: by[DISPUTED] },
+        verified: { bytes: by[TRACE] + by[REFERENCE] + by[CHECK] + by[REVIEW] + by[TWIN], byTrace: by[TRACE], byReference: by[REFERENCE], byCheck: by[CHECK], byReview: by[REVIEW], byTwin: by[TWIN], disputed: by[DISPUTED] },
+        twin,
         documented: { named, described, reviewed: { bytes: reviewedBytes.person + reviewedBytes.agent, people: reviewedBytes.person, agents: reviewedBytes.agent } },
         agreement,
         groups: Object.fromEntries(Object.entries(groups).sort(([a], [b]) => (a < b ? -1 : 1))),
@@ -319,11 +360,12 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     const v = r.verified, d = r.documented, out = [
         `${r.game} ${r.region}: ${metricsLine(r)}`,
         `  Mapped     ${percent(r.mapped.bytes, r.mapped.of).padStart(7)}  ${r.mapped.bytes} of ${r.mapped.of} bytes have a type that says what they are; ${r.mapped.binary} are Binary`,
-        `  Accuracy   ${percent(v.bytes, r.mapped.bytes).padStart(7)}  of those: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review; ${v.disputed} disputed`,
+        `  Accuracy   ${percent(v.bytes, r.mapped.bytes).padStart(7)}  of those: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review${v.byTwin ? `, ${v.byTwin} by the twin in ${(r.twin as { with: string }).with}` : ''}; ${v.disputed} disputed`,
         `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels`,
         `  Described  ${percent(d.described.routines, d.described.ofRoutines).padStart(7)}  ${d.described.routines} of ${d.described.ofRoutines} routines have a note, and ${d.described.blocks} of ${d.described.ofBlocks} blocks`,
         `  Reviewed   ${percent(d.reviewed.bytes, r.mapped.bytes).padStart(7)}  ${d.reviewed.people} bytes by people, ${d.reviewed.agents} by agents`,
     ];
+    if (r.twin && 'skipped' in r.twin) out.push(`  By twin: not counted, ${r.twin.skipped}`);
     if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there`);
     const list = (title: string, items: { name: string; at?: number; bytes?: number; why?: string }[], total = items.length) => {
         if (!total) return;

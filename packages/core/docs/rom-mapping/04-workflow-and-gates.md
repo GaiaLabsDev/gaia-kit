@@ -80,6 +80,8 @@ The gate prints these for each region, with the change since the last report, an
 
 - **A missing link hides everything behind it.** Take the largest entries under "nothing refers to it" first: one pointer table that is still numbers can hold back half a ROM.
 - **Mapped up and accuracy down** means that the step claimed something it did not show. Read it again, or link it.
+- **A port carries accuracy along.** In a region that extends the base, what `port` matches and types the same counts as verified "by twin" where it is verified in the base. So a verified base pays twice, and a wrong type in the base is copied: settle the base first.
+- **A number that goes down** is refused by `npm run commit`, unless a new line `- Metrics <region>: <why>` in the game's CHANGELOG says why (after a change of the tools it only warns). `npm start <game>` shows the trend of the last changes, and `Next:` lines from the numbers.
 
 ## Before each iteration: check the tools
 

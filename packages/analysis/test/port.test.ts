@@ -2,6 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MapInput } from '../src/metrics/map.ts';
+import { buildMap } from '../src/metrics/map.ts';
+import { markTwins } from '../src/metrics/metrics.ts';
+import { NOTHING, REFERENCE, TWIN, DISPUTED } from '../src/metrics/evidence.ts';
 import { port, sameMasked, sameShape, type Opcodes, type PortSide } from '../src/port/port.ts';
 
 // the operand sizes of the few opcodes the fixtures use: LDA #, LDA abs, STA abs, JSL long, RTS
@@ -88,4 +91,14 @@ test('a name the other region already gives another place is a conflict, not a r
     const r = port({ ...from, region: 'us' }, { ...to, region: 'jp' }, OPCODES);
     assert.deepEqual(r.names, []);
     assert.equal(r.items.find(i => i.what === 'name')?.class, 'conflict');
+});
+
+test('by twin: a verified byte of the base counts where port found it and the type is the same', () => {
+    const baseMap = buildMap(map({ t: [0x100, 0x110, 'Word'], c: [0x200, 0x210, 'Code'] })), here = buildMap(map({ t: [0x180, 0x190, 'Word'], c: [0x280, 0x290, 'Byte'] }));
+    const baseState = new Uint8Array(SIZE), state = new Uint8Array(SIZE);
+    baseState.fill(REFERENCE, 0x100, 0x10C); baseState.fill(DISPUTED, 0x10C, 0x110); baseState.fill(REFERENCE, 0x200, 0x210);
+    state[0x181] = REFERENCE;
+    const n = markTwins([{ entry: { start: 0x100, end: 0x110 }, at: 0x180 }, { entry: { start: 0x200, end: 0x210 }, at: 0x280 }], baseMap, baseState, here, state);
+    assert.equal(n, 11, '12 verified there, one already verified here; disputed there and another type here do not count');
+    assert.deepEqual([state[0x180], state[0x181], state[0x18C], state[0x280]], [TWIN, REFERENCE, NOTHING, NOTHING]);
 });
