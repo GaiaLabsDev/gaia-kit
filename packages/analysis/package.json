@@ -50,6 +50,6 @@
   ],
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "@gaialabs/view": "^0.1.0"
+    "@gaialabs/view": "^0.1.1"
   }
 }
