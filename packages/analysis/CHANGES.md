@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · terranigma-R12 · blocks file sameBank
+The `file` operation takes `sameBank` (a name, or `null`), so files reached by 2-byte offsets from an origin block stay in its bank in the normal build. With `upper: true` they stay in the half the origin is in. A pointer into the middle of a file still has no label: split the file there (core guide 10), one file per frame.
+Run: the tile animation spec with the tiles split at each step's source, then `{ "op": "file", "name": "tiles_...", "sameBank": "tile_anims_1D", "upper": true }` for each, as a dry run. Expect: the rebuild is OK with no "Offset out of range", and the byte-exact test passes.
+
 ## 2026-12-26 · terranigma-R10 · blocks rename
 `rename` also rewrites an `origin` that names the renamed block, its own or that of another block, so a block that is its own origin can be renamed without a `set` after it.
 Run: `[{"op":"rename","block":"<a block that is its own origin>","to":"<new name>"}]` with `--dry-run`. Expect: no "origin ... is not the name of a file or block", and the byte-exact test passing.

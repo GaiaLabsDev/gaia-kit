@@ -221,6 +221,15 @@ describe('chains', () => {
         try { assert.deepEqual(off.errors, []); assert.deepEqual(off.plan!.w.files.sfx[''].sfx13, { start: 357364, end: 395201, type: 'Sound', split: true }); } finally { off.cleanup(); }
     });
 
+    test('the file op sets and removes sameBank (terranigma-R12)', async () => {
+        const r = await plan([{ op: 'file', name: 'sfx12', sameBank: 'sound_engine', upper: true }], sfx());
+        try { assert.deepEqual(r.errors, []); assert.deepEqual(r.plan!.w.files.sfx[''].sfx12, { start: 352000, end: 357364, type: 'Sound', upper: true, sameBank: 'sound_engine' }); } finally { r.cleanup(); }
+        const off = await plan([{ op: 'file', name: 'sfx12', sameBank: null }], sfx({ sameBank: 'sound_engine' }));
+        try { assert.deepEqual(off.errors, []); assert.equal('sameBank' in off.plan!.w.files.sfx[''].sfx12, false); } finally { off.cleanup(); }
+        const bad = await plan([{ op: 'file', name: 'sfx12', sameBank: true }], sfx());
+        try { assert.match(bad.errors[0], /'sameBank' must be/); } finally { bad.cleanup(); }
+    });
+
     test('a file already in its chain is left as it is', async () => {
         const r = await plan([{ op: 'file', name: 'sfx12', chain: 'sfx', upper: false }], sfx({ chain: 'sfx', upper: false }));
         try { assert.deepEqual(r.errors, []); assert.equal(r.plan!.w.changed, false); } finally { r.cleanup(); }

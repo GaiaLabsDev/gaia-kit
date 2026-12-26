@@ -118,7 +118,7 @@ Some tables hold offsets from an origin instead of addresses. Name the origin on
 
 The older `base` counts from the block's own start: every 2-byte pointer is `target − (block start − base)`, so `base` = block start − origin, and the block must keep its place (`pinnedLayout`). A block has `base` or `origin`, not both.
 
-An offset that does not fit in 2 bytes fails the build: `Offset out of range in map_record_8BCD: 'map_stream_16_A4E9' is 247801 bytes from the origin of the block, which does not fit in 2 bytes`. In a free layout that means the targets moved away from the origin: keep them together, for example as a [chain](10-files-graphics-audio.md#chains-records-a-loader-walks).
+An offset that does not fit in 2 bytes fails the build: `Offset out of range in map_record_8BCD: 'map_stream_16_A4E9' is 247801 bytes from the origin of the block, which does not fit in 2 bytes`. In a free layout that means the targets moved away from the origin: keep them together, for example as a [chain](10-files-graphics-audio.md#chains-records-a-loader-walks). When the origin is a block that is not movable, give each target file `sameBank` with that block and `upper` with its half (`{ "op": "file", "name": "tiles_1D86E0", "sameBank": "tile_anims_1D", "upper": true }` in `blocks`): the build may place them anywhere in that half, and the offsets follow. A step that points into the middle of a file (frame N of a set of tiles) needs a file that starts there: split the file at each such target (Terranigma's tile animations, terranigma-R12).
 
 RS1 counts from three origins: the map streams ($16:8000, 227 map record blocks) and the two command pools ($1A:8000 and $1C:8000, one index block each).
 
