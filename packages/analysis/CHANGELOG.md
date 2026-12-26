@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2 (2026-12-26)
+
+- feedback: npm start lists what the mapping agents say about the tools
+- plans: requests and messages change one entry at a time, under a lock
+
 ## 0.2.1 (2026-12-26)
 
 - metrics: BRK is no dispute where the game handles it; a trace of another ROM is left out

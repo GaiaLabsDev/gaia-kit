@@ -28,3 +28,5 @@ export { currentReviews, readReviews, reviewHash } from './metrics/review.ts';
 export type { ReviewRecord, Reviews } from './metrics/review.ts';
 export { executedRanges, readTraces } from './metrics/trace.ts';
 export type { TraceFile } from './metrics/trace.ts';
+export { addLines, appendEntry, FEEDBACK_KINDS, nextId, parseEntries, parseFeedback, parseMessages, parseRequests, planRegressions, setDone, setStatus, SIGNED, STATUSES, STATUS_WORDS, statusProblem, today, updatePlanFile, withFileLock } from './plans/plans.ts';
+export type { Feedback, Message, PlanEntry, Request, RequestStatus } from './plans/plans.ts';

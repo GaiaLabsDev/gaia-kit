@@ -3,25 +3,11 @@
 //
 //   - [ ] R1 {built tools/iog-r1 a1b2c3d} `blocks`: what is wrong
 //
-// gaia-games reads the same two formats in its scripts/start.mjs: keep them in step.
+// Change a request with `npm run request` in gaia-games, never by hand: it locks the file and commits each change.
 
-/** The statuses a request can have, in the order a request moves through them */
-export const STATUSES = ['open', 'accepted', 'needs-user', 'declined', 'built', 'released'];
-
-const ENTRY = /^- \[( |x)\] (?:(R\d+)\b\s*)?(?:\{([^}]*)\}\s*)?(.*)$/;
-
-/**
- * Every entry ("- [ ]" or "- [x]") of a requests.md: { game, id, short, done, status, words, title, text }.
- * `id` is `<game>-R<n>`, `status` the first word of the tag ("open" without one), `words` the rest of it.
- */
-export function parseRequests(text, game) {
-    return text.split(/\r?\n/).flatMap(line => {
-        const m = ENTRY.exec(line);
-        if (!m) return [];
-        const [, mark, short = null, tag = '', title] = m, [status = 'open', ...words] = tag.trim().split(/\s+/).filter(Boolean);
-        return [{ game, id: short ? `${game}-${short}` : null, short, done: mark === 'x', status, words, title, text: line.slice(6) }];
-    });
-}
+// The entries are read by @gaialabs/analysis (src/plans/plans.ts), which gaia-games uses too: one parser for both.
+export { parseRequests, STATUSES } from '../packages/analysis/src/plans/plans.ts';
+import { STATUSES } from '../packages/analysis/src/plans/plans.ts';
 
 /** The branch a tool agent creates to claim a request: tools/<game>-r<n> */
 export const claimBranch = r => r.short ? `tools/${r.game}-${r.short.toLowerCase()}` : null;
