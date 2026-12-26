@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
-import { addressing, bankPaired, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
+import { addressing, bankPaired, joinBack, missingBinaryTargets, partStarts, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { bankFromDirective } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
@@ -170,6 +170,8 @@ describe('RAM names', () => {
         writeJson(root, 'db-us/mnemonics.json', { '4624': 'old_seed' });
         const prefixed = writeJson(root, 'prefixed.json', [{ ram: '$1211', old: null, new: 'D_step' }]);
         assert.match(quiet(() => applyNames(project, prefixed)).value.errors.join('\n'), /starts with D_, F_ or FL_/);
+        const hexy = writeJson(root, 'hexy.json', [{ ram: '$1211', old: null, new: 'BEEF' }]);
+        assert.match(quiet(() => applyNames(project, hexy)).value.errors.join('\n'), /made only of hex digits/);
 
         const ok = writeJson(root, 'ok.json', [
             { ram: '$1207', old: null, new: 'random_min' },
@@ -228,6 +230,16 @@ describe('asm index and audit', () => {
         assert.deepEqual([...bankPaired(refs)], [refs[0]]);
     });
 
+    test('a pointer target inside Binary data without a label gets a types spec (evermore-R3)', withProject(({ root }) => {
+        writeText(root, 'tree/g/a.asm', '---------------------------------------------\nbinary_00BB00 #00112233\n---------------------------------------------\ntbl [\n  t < !binary_00BBFD >\n  t < !binary_00BB00 >\n  t < !a.binary_1FAAEB >   ; binary_000001\n]\n');
+        const tree = loadAsmTree(join(root, 'tree'));
+        const hint = missingBinaryTargets(tree, "Unknown label '!binary_00BBFD' in tbl");
+        assert.match(hint!, /^2 pointer target\(s\) inside Binary data have no label/);
+        assert.match(hint!, /\{ "op": "types", "set": \{"48125":"Binary","2075371":"Binary"\} \}$/);
+        assert.equal(missingBinaryTargets(tree, "Unknown label '!code_008000' in x"), undefined);
+        assert.equal(missingBinaryTargets(tree, null), undefined);
+    }));
+
     test('the command of a COP line is not a reference to the routine of that name', withProject(({ root }) => {
         writeText(root, 'tree/g/a.asm', '---------------------------------------------\nUser {\n    COP [AnimOnce]\n    COP [AnimOnce] ( &AnimOnce )\n    RTL\n}\n');
         writeText(root, 'tree/g/b.asm', '---------------------------------------------\nAnimOnce {\n    RTL\n}\n');
@@ -279,6 +291,24 @@ describe('blocks verify: a Binary split', () => {
         assert.equal(back(r, '@sFA_diary_menu'), '@sFA_diary_menu');
         assert.equal(back(r, '@diary_tail'), '@sFA_diary_menu+C1');
         assert.equal(r.rawAt.has(0x1A3F), false);
+    });
+});
+
+describe('blocks verify: a join and a file cut (brainlord-R4)', () => {
+    test('a reference to a joined-away part reads as the part it joined plus the distance', () => {
+        const after = { g: { b: { parts: { speeds: { start: 100, end: 116 } } } } } as any;
+        const back = joinBack(new Set(['speeds_y']), new Map([['speeds', 100], ['speeds_y', 102]]), after);
+        assert.equal(back('LDA #$&speeds_y'), 'LDA #$&speeds+2');
+        assert.equal(back('LDA #$&speeds_y+4, X'), 'LDA #$&speeds+6, X');
+        assert.equal(back('LDA #$&speeds_yz'), 'LDA #$&speeds_yz');
+    });
+    test('the starts include the files, so a cut from a file reads as that file plus the distance', () => {
+        const before = { blocks: {}, transforms: {}, blockNotes: {}, files: { gfx: { '': { fields_gfx: { start: 0xB0000, end: 0xC0000 } } } } } as any;
+        const after = { ...before, files: { gfx: { '': { fields_gfx: { start: 0xB0000, end: 0xB6000 }, fields_gfx_6000: { start: 0xB6000, end: 0xC0000 } } } } };
+        const starts = partStarts(before, after);
+        const r = splitBackRules(new Map([['fields_gfx_6000', 'fields_gfx']]), starts, () => false);
+        const s = r.splitBack.reduce((acc, [re, src, d]) => acc.replace(re, (_m, off) => `${src}+${(d + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), '@fields_gfx_6000+980');
+        assert.equal(s, '@fields_gfx+6980');
     });
 });
 

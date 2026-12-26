@@ -1,6 +1,6 @@
 // Prepares a release of a package on a computer with ROMs, and checks and stages it on GitHub, which has none.
 //
-//   npm run release <core|analysis> [patch|minor|major|x.y.z]   test, write the report, commit (-- --dry-run: change nothing)
+//   npm run release <core|view|analysis> [patch|minor|major|x.y.z]   test, write the report, commit (-- --dry-run: change nothing)
 //   npm run release:check                                       what would be published, and what keeps it from it
 //
 // On GitHub: `release.mjs stage` also sends what is ready to npm's staging area, where User approves it.
@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const PACKAGES = ['core', 'analysis'];
+export const PACKAGES = ['core', 'view', 'analysis'];
 const readJson = path => JSON.parse(readFileSync(path, 'utf-8'));
 const git = (root, args, env = {}) => execFileSync('git', args, { cwd: root, encoding: 'utf-8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } }).trim();
 /** npm is a script on Windows and needs a shell there, so nothing with spaces or quotes may go in */
@@ -90,7 +90,7 @@ export function refusal(output, name) {
 
 function check(root, stage) {
     const states = releaseStates(root, { base: process.env.RELEASE_BASE || undefined });
-    for (const state of states) {   // core comes first: analysis may need the new one
+    for (const state of states) {   // core comes first: the others may need the new one
         if (!stage || state.state !== 'ready') continue;
         const run = npm(['stage', 'publish', '--access', 'public', '--ignore-scripts'], { cwd: join(root, 'packages', state.id) });
         console.log(run.stdout + run.stderr);
@@ -192,7 +192,7 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
     const root = resolve(import.meta.dirname, '..'), [command, id, step] = process.argv.slice(2).filter(a => !a.startsWith('--'));
     try {
         const run = { prepare: () => release(root, id, step, process.argv.includes('--dry-run')), check: () => check(root, false), stage: () => check(root, true), tag: () => tag(root) }[command];
-        if (!run) throw new Error('usage: npm run release <core|analysis> [patch|minor|major|x.y.z], npm run release:check');
+        if (!run) throw new Error('usage: npm run release <core|view|analysis> [patch|minor|major|x.y.z], npm run release:check');
         if (!run()) process.exitCode = 1;
     } catch (error) {
         console.error(`Error: ${error.message}${error.stderr ? `\n${error.stderr}` : ''}`);

@@ -348,7 +348,7 @@ export class RomLayout {
     const banks = Math.floor(maxPages * PAGE / BANK);
     const need = new Map<string, number>();
     for (const f of this.unmatchedFiles) {
-      if (pinned.has(f) || !f.parts || f.bank === undefined) continue;
+      if (pinned.has(f) || f.bank === undefined) continue;
       const upper = f.upper ?? (f.type.isPatch || f.type.isBlock ? true : false);
       const key = `${f.bank}:${upper ? 1 : 0}`;
       need.set(key, (need.get(key) ?? 0) + (f.size || 0));
@@ -510,7 +510,7 @@ export class RomLayout {
     const bankOf = (page: number) => hi ? page >> 1 : page;
     const items = this.unmatchedFiles.map((f): UnplacedItem => {
       const kind = f.type.isBlock || f.parts ? 'block' : 'file';
-      const bankBound = !!f.parts && f.bank !== undefined;
+      const bankBound = f.bank !== undefined;
       const upper = !hi ? undefined : f.upper ?? (f.type.isPatch || f.type.isBlock ? true : undefined);
       const originalPage = f.originalLocation !== undefined ? Math.floor(f.originalLocation / PAGE) : undefined;
       const expectedBank = bankBound ? f.bank : originalPage !== undefined ? bankOf(originalPage) : undefined;
@@ -571,7 +571,7 @@ export class RomLayout {
     const chosen = new Set(this.bestResult.slice(0, this.bestDepth));
     const items: number[] = [];
     this.unmatchedFiles.forEach((file, i) => {
-      if (chosen.has(i) || !file.size || file.size > room || (file.parts && file.bank !== undefined)) return;
+      if (chosen.has(i) || !file.size || file.size > room || file.bank !== undefined) return;
       const isUpper = file.upper ?? (file.type.isPatch || file.type.isBlock ? true : this.currentUpper);
       if (isUpper === this.currentUpper) items.push(i);
     });
@@ -605,8 +605,8 @@ export class RomLayout {
 
       if(isUpper !== this.currentUpper) continue;
 
-      // Assembly preference and constraints
-      if (file.parts) {
+      // Assembly preference and constraints; a file with a bank (files.json sameBank) goes with the assembly of that bank
+      if (file.parts || file.bank !== undefined) {
         if (!asmMode) {
           if (file.bank !== undefined) continue;
         } else if (file.bank !== this.currentBank) {

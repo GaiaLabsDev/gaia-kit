@@ -5,6 +5,7 @@ The GaiaLabs tools for SNES ROMs. They turn a ROM into readable assembly and fil
 | Package | What it does |
 |---|---|
 | [`@gaialabs/core`](packages/core) | Extracts and rebuilds ROMs, loads game folders. Runs in Node.js and, except for file access, in the browser |
+| [`@gaialabs/view`](packages/view) | Shows what core decodes: pictures, scenes, text and sound, for the ROM explorer and editors. Its README says which code belongs in core, here, or in a game |
 | [`@gaialabs/analysis`](packages/analysis) | Commands with which people and AI agents map a ROM: `audit`, `names`, `merge`, `blocks`, `census`, `json` |
 
 The maps are in [gaia-games](https://github.com/GaiaLabsDev/gaia-games). Neither repository contains a ROM: you need your own copy of each game.
@@ -20,11 +21,11 @@ Questions, ideas or bug reports? Join the [GaiaLabs Discord](https://discord.com
 
 ## Emulator: the Mesen MCP server
 
-For runtime evidence (boot tests, code/data logs, breakpoints, traces) the mapping uses [GaiaMesen](https://github.com/Azarem/GaiaMesen), a fork of Mesen with an MCP server for AI agents. Its [MCP_README.md](https://github.com/Azarem/GaiaMesen/blob/master/MCP_README.md) has the full setup for each MCP client, troubleshooting and the tool reference.
+For runtime evidence (boot tests, code/data logs, breakpoints, traces) the mapping uses [GaiaMesen](https://github.com/GaiaLabsDev/GaiaMesen), a fork of Mesen with an MCP server for AI agents. Its [MCP_README.md](https://github.com/GaiaLabsDev/GaiaMesen/blob/master/MCP_README.md) has the full setup for each MCP client, troubleshooting and the tool reference.
 
 1. Install the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). `dotnet --list-runtimes` shows a `Microsoft.NETCore.App 10.x` line.
 2. Get the server, one of:
-   - **A release:** download `GaiaMesen-MCP-<version>-win-x64.zip` (or the zip for your OS) from the [GaiaMesen releases](https://github.com/Azarem/GaiaMesen/releases/latest) and extract it to a permanent folder, such as `C:/Tools/GaiaMesen-MCP-<version>`. The server is `gaiamesen-mcp/MesenMcpHost.dll` in it.
+   - **A release:** download `GaiaMesen-MCP-<version>-win-x64.zip` (or the zip for your OS) from the [GaiaMesen releases](https://github.com/GaiaLabsDev/GaiaMesen/releases/latest) and extract it to a permanent folder, such as `C:/Tools/GaiaMesen-MCP-<version>`. The server is `gaiamesen-mcp/MesenMcpHost.dll` in it.
    - **A build of your own:** clone GaiaMesen next to gaia-games and build it as its MCP_README says ("Building from source"). The server is `McpHost/bin/Release/net10.0/MesenMcpHost.dll`. Close the MCP client before you rebuild: a running server locks the files.
 3. Add one server per game to your MCP client, and start the client in your gaia-games folder. Keep the game's Lua kit and the results in `local/<game>/` of gaia-games, which git ignores. With everything in `C:/Work`, for Illusion of Gaia:
 
@@ -46,7 +47,7 @@ For runtime evidence (boot tests, code/data logs, breakpoints, traces) the mappi
    Use absolute paths with forward slashes. `--mcp-lib-dir` is optional: a folder of your own Lua modules and `recipes/`, used next to the kit that ships with the server. For another game use `local/<game>/mesen/lib` and `local/<game>/mesen/raw`. Add `"env": { "MESEN_MCP_DEBUG": "1" }` only to see the server's debug log in the client's MCP log. In Claude Code, run `claude mcp add-json --scope local "GaiaMesen MCP (IOG)" '<the inner object>'` in gaia-games instead.
 4. Restart the client and ask it to call `get_capabilities`: `serverVersion` 0.7.0 or later, `resultsDir` and `libDirs` the folders you gave. A path with `mesen2-mcp` or `net8.0` is the older server: replace it.
 
-Agents read the same setup in [guide 03](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#the-mesen-mcp-server). Report a bug in the server, or ask for a tool, in the [GaiaMesen issues](https://github.com/Azarem/GaiaMesen/issues): the server version, the call with its arguments, what you expected and what happened. Agents queue theirs as `mesen` requests in gaia-games instead.
+Agents read the same setup in [guide 03](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#the-mesen-mcp-server). Report a bug in the server, or ask for a tool, in the [GaiaMesen issues](https://github.com/GaiaLabsDev/GaiaMesen/issues): the server version, the call with its arguments, what you expected and what happened. Agents queue theirs as `mesen` requests in gaia-games instead.
 
 ## Work on the kit
 
@@ -58,7 +59,7 @@ npm run build
 npm test
 ```
 
-`packages/analysis` uses the `packages/core` next to it, as built: build after each change to core. To try the kit on games, clone [gaia-games](https://github.com/GaiaLabsDev/gaia-games) next to this repository and link the packages there:
+`packages/analysis` and `packages/view` use the `packages/core` next to them, as built: build after each change to core. To try the kit on games, clone [gaia-games](https://github.com/GaiaLabsDev/gaia-games) next to this repository and link the packages there:
 
 ```powershell
 npm install --no-save --no-package-lock ../gaia-kit/packages/core ../gaia-kit/packages/analysis
@@ -71,13 +72,13 @@ In gaia-games, `npm run compare <game> <region>` then shows what a change to cor
 For maintainers. Each package has its own version.
 
 1. Commit your work on `dev`. If you like, describe it under `## Unreleased` in the `CHANGELOG.md` of the package; otherwise the commits are listed.
-2. `npm run release core patch` (or `analysis`; or `minor`, `major`, a version, or nothing to keep the version). It sets the version, builds, and runs the tests. For core it also runs the byte-exact test of every region in `../gaia-games` (`GAIA_GAMES` names another place), which needs your ROMs. Then it writes `releases/<package>.json` and commits. If something fails, nothing changes.
+2. `npm run release core patch` (or `view`, `analysis`; or `minor`, `major`, a version, or nothing to keep the version). It sets the version, builds, and runs the tests. For core it also runs the byte-exact test of every region in `../gaia-games` (`GAIA_GAMES` names another place), which needs your ROMs. Then it writes `releases/<package>.json` and commits. If something fails, nothing changes.
 3. Push `dev` and open a pull request to `main`. The "Release check" lists what will be published.
 4. Merge. GitHub builds the package and puts it into npm's staging area. A maintainer approves it on npmjs.com. The Git tag follows within a day.
 
 The report holds Git's ID of the package folder, so any later change to the package makes it invalid: run step 2 again, without `patch`. GitHub cannot run the byte-exact tests, because it has no ROMs.
 
-**Once per package:** `npm trust github @gaialabs/core --file publish.yml --repo GaiaLabsDev/gaia-kit --allow-stage-publish`, and the same for `@gaialabs/analysis`. npm drops the connection if nothing is published within two days, so do it right before a release.
+**Once per package:** `npm trust github @gaialabs/core --file publish.yml --repo GaiaLabsDev/gaia-kit --allow-stage-publish`, and the same for `@gaialabs/view` and `@gaialabs/analysis`. npm drops the connection if nothing is published within two days, so do it right before a release.
 
 ## Support
 

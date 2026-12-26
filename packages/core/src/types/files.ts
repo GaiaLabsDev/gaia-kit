@@ -63,6 +63,8 @@ export class ChunkFile {
   split?: boolean;
   /** From files.json: the chain of records it belongs to (`DbFile.chain`) */
   chain?: string;
+  /** From files.json: the file or block whose bank it is placed in (`DbFile.sameBank`) */
+  sameBank?: string;
   /** Rebuild: the folder the source file was read from, with `/` separators. A file that files.json does not list
    * joins the chain of the folder it sits in (see RomLayout). */
   folder?: string;

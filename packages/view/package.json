@@ -1,0 +1,47 @@
+{
+  "name": "@gaialabs/view",
+  "version": "0.1.0",
+  "description": "Shows what is in a ROM: pictures, scenes, text and sound from the view formats of @gaialabs/core",
+  "funding": [
+    "https://github.com/sponsors/GaiaLabsDev",
+    "https://www.patreon.com/GaiaLabs",
+    "https://ko-fi.com/gaialabs"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GaiaLabsDev/gaia-kit.git",
+    "directory": "packages/view"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "type-check": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "peerDependencies": {
+    "@gaialabs/core": "^1.0.20"
+  },
+  "keywords": [
+    "rom-hacking",
+    "snes",
+    "graphics",
+    "browser"
+  ],
+  "license": "GPL-3.0-or-later"
+}

@@ -3,6 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { moduleOf } from '../src/blocks/blocks-verify.ts';
 import { editText, stringSlots, applyJson, diffLines, snapshotOf } from '../src/json/json-edit.ts';
 import { makeProject } from './helpers.ts';
 
@@ -80,6 +81,11 @@ describe('json: the scratch check', () => {
         const snap = snapshotOf({ blocks: { sys: { flat: { start: 10, end: 20, type: 'Code' }, long: { parts: { a: { start: 20, end: 30 } } } } }, transforms: {} } as any);
         assert.deepEqual((snap.blocks as any).sys.flat.parts, { flat: { start: 10, end: 20, type: 'Code' } });
         assert.deepEqual(Object.keys((snap.blocks as any).sys.long.parts), ['a']);
+    });
+
+    test('the scratch extract gets the short form back, so that a names file can label the first byte of the block', () => {
+        const db = { blocks: { sys: { flat: { start: 10, end: 20, type: 'Code' }, long: { parts: { long: { start: 20, end: 30 } } } } }, transforms: {}, config: {} } as any;
+        assert.deepEqual(moduleOf(db, snapshotOf(db)).blocks, db.blocks);
     });
 });
 

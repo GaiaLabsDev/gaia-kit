@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.20 (2026-12-26)
+
+- guide: a free layout that fails needs references, not a packer feature
+- core: SNES register names A1B0_-A1B7_, so a Binary line of hex is never a name
+- view: a package that shows what core decodes
+- core: view codecs, so that a program can show the files of a game
+- core: string types with a codec that packs each string on its own
+- guide 07: a list that ends after a record, by chaining records
+- blocks: name the types entries that Binary pointer targets before their pointer need
+- core: fail a build where a data bank read lost its bank; files.json sameBank
+- New GaiaMesen link
+
 ## 1.0.19 (2026-12-25)
 
 - core: records.json names fields reached through a direct page long pointer

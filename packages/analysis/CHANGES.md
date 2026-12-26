@@ -4,6 +4,46 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · evermore-R5 · register names
+The eight SNES register names made only of hex digits are now `A1B0_` to `A1B7_` (the DMA source banks, `$4304`-`$4374`): a Binary line `#A1B1` builds as the bytes $A1 $B1 again, not as $4314. Extracts that refer to those registers print the new names; a patch that writes `STA $A1B0` without a local `!A1B0` tag must write `$A1B0_`. `names` refuses a RAM name made only of hex digit pairs (`BEEF`).
+Run: the `sound-1` blocks dry run again (evermore us). Expect: no difference at 01AF8E, the byte-exact test passing.
+
+## 2026-12-26 · iog-R4 · blocks
+`blocks` always writes blocks.json in the canonical layout; a file in plain `JSON.stringify` layout no longer keeps it, and gets the "not in the canonical format" warning. A spec of no operations (`[]`) rewrites such a file in that layout and nothing else.
+Run: `npm run blocks -- <a file holding []> --game=iog --region=us --dry-run`. Expect: "layout only, 0 blocks changed" and 1 file that would change; without `--dry-run` it writes, and a second run says nothing to change.
+
+## 2026-12-26 · brainlord-R4 · blocks
+`join-parts` drops the name of the joined-away part from `names/` (its start is no longer a label), and the text check reads an old reference to it (`with`, `with+2`) as the part it joined plus the distance (`part+2`), when the byte-exact test passes. A part note of the joined-away part gets a warning. A cut from a file (`file-tail`, then `to-file`) no longer compares a reference such as `fields_gfx_6000+980` as `fields_gfx+980`: the check now knows where files start.
+Run: the `n5-statue-blocks-us` and `n8-split-test-us` dry runs again (brainlord us). Expect: both pass; n5 prints "name speeds_2px_by_direction_y (1326268) dropped" and would change 2 files.
+
+## 2026-12-26 · rs1-R10 · layout
+Guide only. A free layout that fails or does not boot needs no packer feature: boot it, find the reader that takes a wrong address, and make that number a reference (`labels` on an immediate that builds a table address, a cut made too early joined, a chain for tables found from a bank start), or lift a loader's own bank limit with a patch. Core guide 10, "Layout on rebuild", and 13.
+Run: nothing new; read 10, "Layout on rebuild", before asking for a layout feature.
+
+## 2026-12-25 · blocks, json · short form, patch graphics
+`blocks` and `json` could not check two kinds of region. One has patch graphics kept as deltas (`*.delta.json`): the scratch build did not unpack them. In the other a names file labels the first byte of a block written without `parts` (`{ "start", "end", "type" }`): the scratch extract gave that byte the name of the block, and the rebuild stopped with "Duplicate label" or "there is no such label". IoG US and Robotrek US had both.
+Run: your spec again with `--dry-run`. Expect: "byte-exact test: passes with the current and the new blocks" in place of "the current blocks do not rebuild".
+
+## 2026-12-25 · views
+A file type (fileTypes.json) or a single file (files.json) may say how a program can show it: `"view": { "codec": "snes-planar", "bpp": 2 }`. Codecs: `snes-planar`, `mode7-tiles`, `mode7-map`, `bgr555`, `snes-tilemap`, and those that the game's own code exports as `codecs`. The ROM explorer reads it. Extraction and rebuild do not, so a view never changes a byte of a build. Set it with `json` on a type, and with the `file` operation of `blocks` on one file. Core guide 10, "Views".
+Run: `npm test <game>`. Expect: a line "Views: <n> files" for each region; a view that cannot give back the bytes of its file fails the test.
+
+## 2026-12-25 · evermore-R2 · stringTypes.json
+A string type may name a codec, `"compression": "<name>"` (the `compression` export of the game's code, or a built-in one): each string is expanded on extraction and written as text, and packed again on rebuild. A string the codec does not pack back to its original bytes stays raw bytes, with a warning. Core guide 09, "Packed strings".
+Run: a `json` op that sets `compression` on the packed text type, then a `blocks` dry run that types the text table with it (evermore us). Expect: the texts as strings in the extract and the byte-exact test passing; a warning names the first string the codec does not give back.
+
+## 2026-12-25 · evermore-R4 · structs
+A list that ends after a record of certain variants (a token with bit 7 set) needs no new feature: chain the records, a record that goes on has the next one as its last member (`"types": ["Byte", "expr[1]"]`), a last record has not. Core guide 07, "A list that ends after a record, not at a delimiter".
+Run: a `blocks` dry run that types one expression this way (evermore us). Expect: the byte-exact test passing.
+
+## 2026-12-25 · evermore-R3 · blocks
+Where a retyped table's pointers lead into Binary data before it, the dry run no longer stops at "Unknown label '!...binary_00BBFD'" alone: it adds the `types` op that gives every such target a label, `{ "op": "types", "set": { "48125": "Binary", ... } }`. Put that op in the same spec, before the `type` op. Core guide 08, "Module member types".
+Run: the dry run of `map_tile_table` as `MapTileRefHigh` (evermore us). Expect: "97 pointer target(s) inside Binary data have no label" with the op; with it in the spec, the byte-exact test passes.
+
+## 2026-12-25 · rs1-R9 · rebuild, files.json
+A build fails where a file sets the data bank to that of a label (`LDA #$^X`, `PHA`, `PLB`) and reads with a 2-byte address a target that shared X's bank in the original ROM but not in this build: "LDA &audio_sequence_pointers is in bank $04, but audio_service sets the data bank to that of spc_driver ...". A pinned layout never fails it. Keep such a file in place with the new files.json key `"sameBank": "<block or file with a fixed bank>"`. Core guide 08, "Reads through the data bank".
+Run: `npm run rebuild rs1 jp` with `pinnedLayout` off. Expect: the three audio_service reads reported, and with `"sameBank": "audio_tables"` on spc_driver the build passes, spc_driver in bank $04.
+
 ## 2026-12-25 · rs1-R8 · records.json
 A record of records.json may name a direct page long pointer and the routines that set it, `"longPointers": { "temp121C": ["BattleUnitPointer"] }`. After such a call, `LDA #$71` stored to the pointer's low byte prints as `LDA #$RB_battleUnit_action`, and `LDY #$0074` before `[dp], Y` as `LDY #$R_battleUnit_target`, with the same bytes. Core guide 06, "Through a direct page long pointer".
 Run: `{ "op": "json", "file": "records", "path": ["battleUnit"], "set": { "fields": { "place": 112, "action": 113, "target": 116 }, "longPointers": { "temp121C": ["BattleUnitPointer"] } } }` in a `blocks` spec with `--dry-run` (rs1 jp). Expect: the byte-exact test passing and BattleMenuDispatch, loc_005180 and BattleUnitPlace reading differently.

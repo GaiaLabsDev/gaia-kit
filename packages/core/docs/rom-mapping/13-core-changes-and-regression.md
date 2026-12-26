@@ -11,6 +11,7 @@ Test your premise first. Several requests came from a wrong diagnosis, and no fe
 - Could it be a **mistake in the game itself**? Then it stays as it is, with a note.
 - Does an **existing setting** cover it, or a hand edit that is needed once?
 - For a one-time change: how often will the feature be used after today?
+- A free layout that fails or does not boot: boot it and find the reader that takes a wrong address. The fix has so far always been a reference in the map, not a packer feature ([10](10-files-graphics-audio.md#layout-on-rebuild)).
 
 Then search this guide. These exist already and were nearly built again:
 
@@ -18,6 +19,7 @@ Then search this guide. These exist already and were nearly built again:
 |---|---|
 | Keep a block in its bank, or free it | `?BANK`, `movable` ([06](06-code.md#blocksjson)) |
 | Keep everything in place | `pinnedLayout`, also for packed sound and for blocks with parts from several places |
+| Keep files in a range of banks, or one file at its place, in a free layout | Not a feature: references that follow the data, or a patch of a loader that reaches only some banks ([10](10-files-graphics-audio.md#layout-on-rebuild)) |
 | Original bytes of packed files | `keepPacked` ([11](11-compression.md#setting-it)) |
 | Filler only in the byte-exact test | `pinnedOnly` ([10](10-files-graphics-audio.md#filetypesjson)) |
 | Dictionary words only at the start of a word | `dictionaryWordStart` ([09](09-strings.md#dictionaries)) |

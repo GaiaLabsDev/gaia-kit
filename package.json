@@ -5,7 +5,7 @@
   "description": "The GaiaLabs tools for SNES ROMs: gaia-core and gaia-analysis",
   "license": "GPL-3.0-or-later",
   "engines": { "node": ">=24" },
-  "workspaces": ["packages/core", "packages/analysis"],
+  "workspaces": ["packages/core", "packages/view", "packages/analysis"],
   "scripts": {
     "start": "node scripts/start.mjs",
     "build": "npm run build --workspaces",

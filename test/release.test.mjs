@@ -12,11 +12,11 @@ test('a report counts only for the folder and version it was made with, and core
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const write = (path, data) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), typeof data === 'string' ? data : JSON.stringify(data)); };
     execFileSync('git', ['init', '-q'], { cwd: root });
-    for (const id of ['core', 'analysis']) write(`packages/${id}/package.json`, { name: `@x/${id}`, version: '1.1.0' });
+    for (const id of ['core', 'view', 'analysis']) write(`packages/${id}/package.json`, { name: `@x/${id}`, version: '1.1.0' });
     const states = (versions = ['1.0.0']) => Object.fromEntries(releaseStates(root, { versionsOf: () => versions }).map(s => [s.id, s]));
     const report = (id, more) => write(`releases/${id}.json`, { format: 1, package: id, version: '1.1.0', folder: folderId(root, id), ...more });
-    assert.deepEqual(Object.values(states()).map(s => s.state), ['waiting', 'waiting']);
-    assert.deepEqual(Object.values(states(['1.1.0'])).map(s => s.state), ['published', 'published']);
+    assert.deepEqual(Object.values(states()).map(s => s.state), ['waiting', 'waiting', 'waiting']);
+    assert.deepEqual(Object.values(states(['1.1.0'])).map(s => s.state), ['published', 'published', 'published']);
     report('analysis');
     report('core');
     assert.equal(states().analysis.state, 'ready');

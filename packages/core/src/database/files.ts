@@ -1,5 +1,6 @@
 import { BinType } from '../types/resources';
 import { splitSize } from '../rom/halves';
+import type { ViewSpec } from '../views/types';
 
 export class DbFile {
   //public id?: string;
@@ -26,6 +27,13 @@ export class DbFile {
    * next bank; in LoROM it runs straight on. The loader takes the chain's start from the label of its first file.
    */
   public chain?: string;
+  /**
+   * Opt-in: the file is placed in the bank of this file or block, which must have a fixed bank (a block with `?BANK`,
+   * or that is not movable). For data that code reads with a 2-byte address through a data bank it shares.
+   */
+  public sameBank?: string;
+  /** How a program can show the file, in place of the view of its type; false: not at all. Extraction and rebuild do not use it. */
+  public view?: ViewSpec | false;
 
   constructor(data: Partial<DbFile>) {
     if(!data.name) throw new Error('Name is required');
@@ -47,6 +55,8 @@ export class DbFile {
     this.crossPage = data.crossPage ?? undefined;
     this.split = data.split ?? undefined;
     this.chain = data.chain ?? undefined;
+    this.sameBank = data.sameBank ?? undefined;
+    this.view = data.view;
   }
 
   /** Size in the ROM. */
@@ -74,6 +84,8 @@ export class DbFileType {
   public upper?: boolean;
   /** Opt-in: files of this type are rebuilt only with pinnedLayout and left out of other rebuilds, such as filler that holds unused space at its original location. */
   public pinnedOnly?: boolean;
+  /** How a program can show files of this type: a codec and its parameters. Extraction and rebuild do not use it. */
+  public view?: ViewSpec;
 
   constructor(data: Partial<DbFileType>) {
     if(!data.name) throw new Error('Name is required');
@@ -92,5 +104,6 @@ export class DbFileType {
     this.base = data.base ?? undefined;
     this.upper = data.upper ?? undefined;
     this.pinnedOnly = data.pinnedOnly ?? undefined;
+    this.view = data.view ?? undefined;
   }
 }

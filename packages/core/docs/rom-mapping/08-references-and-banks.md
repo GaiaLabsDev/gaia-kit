@@ -17,6 +17,16 @@ Instructions add `$` or `#$`: `LDA $&table,X`, `JSL $@routine`, `LDA #$&table`, 
 
 `$&` never leaves its bank. It is correct only while both ends share one.
 
+### Reads through the data bank
+
+A routine that sets the data bank to that of a label (`LDA #$^spc_driver`, `PHA`, `PLB`) and then reads `$&audio_tables.audio_sequence_pointers, X` needs both in one bank. Core does not follow the code from routine to routine, so the build checks it per file: where a file sets the data bank that way, every 2-byte data read in that file (`LDA`, `STA` and the like, absolute and indexed) whose target shared a bank with that label in the original ROM must share one in the build too. A free layout that separates them fails:
+
+```
+audio_service.loc_0201DE: LDA &audio_sequence_pointers is in bank $04, but audio_service sets the data bank to that of spc_driver (#$^spc_driver, PHA, PLB), now $0F; both were in bank $04
+```
+
+Keep them together: give the data file `"sameBank": "audio_tables"` in files.json ([10](10-files-graphics-audio.md)), or pin both blocks with `?BANK`. A file the code reads with another data bank (its own, after `PHK`, `PLB`) may also be reported: keeping them together is safe there too, and `allowCrossBank` in `config.json` takes the routine out of the check. A bank loaded as a number (`LDA #$15`) is not checked: name it first ([Bank numbers in code](#bank-numbers-in-code)). A pinned layout never fails this check, since nothing changes bank.
+
 ## labels.json
 
 Tells core how to read **one** operand. The key is the decimal file offset of the **operand**: for `LDA #$8123` at 33882, the key is `33883`.
@@ -51,7 +61,7 @@ Written byte by byte (a DMA source, for example), it needs three:
     LDA #$>enemy_table     ; ">03A000"
     STA $A1T4H
     LDA #$^enemy_table     ; "^03A000"
-    STA $A1B4
+    STA $A1B4_
 ```
 
 ### Bank numbers in code
@@ -153,5 +163,7 @@ export const db: DbGameRomModule = { /* ... */ memberTypes: { MapPointer: { size
 | `encode(value)` | Optional: the bytes of a plain number (`#$0047`); without it a number is written little-endian |
 
 `context` holds `part.location` (the start of the blocks.json part that holds the value, so a table's start), `members` (extraction: the members of the struct read before it, numbers or `{ target }`), `pinned` (`pinnedLayout`), `memoryMode`, and `address(location)`, the CPU address the rebuild writes for a 3-byte pointer.
+
+Core cuts Binary data at a pointer's target only when it knows the target before it reads that data. A target with `target: 'Binary'` (or a built-in `@Binary`) that lies before its pointer gets no label, and the rebuild fails with `Unknown label '!chunk_008000.binary_00BBFD'`. Give such targets a `types` entry of `"Binary"`, in the same `blocks` spec as the op that types the pointers; the dry run lists the entries it needs, ready to copy.
 
 `!` is an error outside a struct member of a module type. Models: `games/robotrek/types/` in gaia-games (map-list pointers; a pinned build writes the game's count, others the plain address for a patched loader) and `games/brainlord/types/` (big-endian offsets counted over upper halves, sizes of files, counts).

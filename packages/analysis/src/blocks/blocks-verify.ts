@@ -65,8 +65,9 @@ export type BlocksFile = Record<string, Record<string, any>>;
 export const BLOCK_KEYS = new Set(['scene', 'movable', 'order', 'base', 'origin', 'postProcess', 'group']);
 
 /**
- * gaia-core also reads a block of one part written without `parts` (`"name": { "start": 1, "end": 2, "type": "Code" }`,
- * the part named as the block). The tool works on the `parts` form; `flat` remembers which blocks were written so.
+ * gaia-core also reads a block of one part written without `parts` (`"name": { "start": 1, "end": 2, "type": "Code" }`).
+ * That part has no name of its own: a names file may label its first byte, otherwise it is named as the block. The tool
+ * works on the `parts` form, where the part has the name of the block, so an extraction needs the short form back (moduleOf); `flat` remembers which blocks were written so.
  */
 export function normalizeBlocks(raw: BlocksFile): { blocks: BlocksFile; flat: Map<string, string[]> } {
     const blocks: BlocksFile = {}, flat = new Map<string, string[]>();
@@ -86,6 +87,31 @@ export function normalizeBlocks(raw: BlocksFile): { blocks: BlocksFile; flat: Ma
         }
     }
     return { blocks, flat };
+}
+
+/** The blocks with the one-part form back where the file had it (and for a new block of one part named after it, when the file uses that form). */
+export function denormalizeBlocks(blocks: BlocksFile, flat: ReadonlyMap<string, string[]>, known: ReadonlySet<string>): BlocksFile {
+    const out: BlocksFile = {};
+    for (const [g, members] of Object.entries(blocks)) {
+        out[g] = {};
+        for (const [name, b] of Object.entries<any>(members)) {
+            const parts = Object.entries<any>(b.parts);
+            const one = parts.length === 1 && parts[0][0] === name;
+            if (one && (flat.has(name) || (!known.has(name) && flat.size > 0))) {
+                const { parts: _, ...props } = b;
+                const merged: Record<string, any> = { ...parts[0][1], ...props }, order = flat.get(name) ?? [];
+                const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? order.length : i; };
+                out[g][name] = Object.fromEntries(Object.entries(merged).sort((x, y) => rank(x[0]) - rank(y[0])));
+            } else out[g][name] = b;
+        }
+    }
+    return out;
+}
+
+/** The blocks as they will be written, for an extraction: `original` is the module's own blocks, which have the form of the file. */
+function asWritten(blocks: BlocksFile, original: BlocksFile): BlocksFile {
+    const flat = normalizeBlocks(original).flat;
+    return denormalizeBlocks(blocks, flat, new Set(Object.values(original).flatMap(m => Object.keys(m))));
 }
 
 export interface Snapshot {
@@ -127,6 +153,24 @@ function firstLines(message: string): string {
     return lines.length === 1 ? lines[0] : `${lines[0]}: ${lines.slice(1, SHOW + 1).join(', ')}${lines.length > SHOW + 1 ? ', ...' : ''}`;
 }
 
+/**
+ * A label the rebuild could not find that names a place inside Binary data (`binary_00BBFD`): core cuts Binary data at
+ * a pointer's target only when it knows the target before it reads the data, which it does not for a target that lies
+ * before its pointer. A `types` entry of "Binary" at the target tells it in time. Returns the hint, or undefined.
+ */
+export function missingBinaryTargets(tree: AsmTree, failure: string | undefined | null): string | undefined {
+    if (!failure || !/binary_[0-9A-F]{6}/i.test(failure)) return undefined;
+    const at = new Set<number>();
+    for (const file of tree.files.values()) for (const unit of file.units) for (const line of unit.body) {
+        const code = line.replace(/;.*$/, '');
+        for (const m of code.matchAll(/[!@&^*](?:\w+\.)?(binary_([0-9A-F]{6}))\b/g)) if (!tree.labels.has(m[1])) at.add(parseInt(m[2], 16));
+    }
+    if (!at.size) return undefined;
+    const set = Object.fromEntries([...at].sort((x, y) => x - y).map(n => [String(n), 'Binary']));
+    return `${at.size} pointer target(s) inside Binary data have no label: core cuts Binary data only at targets it knows before it reads the data. ` +
+        `Add them to types.json in the same spec, before the op that types the pointers: { "op": "types", "set": ${JSON.stringify(set)} }`;
+}
+
 /** Placement of every block: `bank` is the bank a non-movable block is pinned to, null for a movable block. */
 export function placementOf(blocks: BlocksFile, bankShift: number): Map<string, { movable: boolean; bank: number | null }> {
     const out = new Map<string, { movable: boolean; bank: number | null }>();
@@ -154,7 +198,7 @@ export async function quiet<T>(fn: () => Promise<T>, logFile?: string): Promise<
 export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
     return {
         ...db,
-        blocks: structuredClone(s.blocks) as DbGameRomModule['blocks'],
+        blocks: structuredClone(asWritten(s.blocks, db.blocks as BlocksFile)) as DbGameRomModule['blocks'],
         transforms: structuredClone(s.transforms) as DbGameRomModule['transforms'],
         blockNotes: { ...s.blockNotes },
         files: structuredClone(s.files ?? db.files),
@@ -188,6 +232,9 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     try {
         const baserom = project.baseromDir;
         const inputs = existsSync(baserom) ? [extracted, baserom] : [extracted];
+        // patch graphics that are kept as deltas against the extracted files, as npm run rebuild adds them
+        const unpacked = join(dir, 'unpacked');
+        if (existsSync(baserom) && project.core.unpackPatchAssets?.(baserom, extracted, unpacked)) inputs.push(unpacked);
         const out = await quiet(async () => DbRootUtils.rebuildAllContent(DbRootUtils.fromGameModule(moduleOf(db, s)), inputs, join(dir, 'rebuilt.smc')), keep('rebuild'));
         rom = { sha1: createHash('sha1').update(out.romData).digest('hex'), size: out.romData.length };
     } catch (error) {
@@ -227,7 +274,12 @@ async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapsho
         report.errors.push(`the new state does not extract yet: ${error instanceof Error ? error.message : error}`);
         return;
     }
-    if (a.failure) { report.errors.push(`the new state does not rebuild yet: ${a.failure}`); return; }
+    if (a.failure) {
+        report.errors.push(`the new state does not rebuild yet: ${a.failure}`);
+        const binaryHint = missingBinaryTargets(a.tree, a.failure);
+        if (binaryHint) report.errors.push(binaryHint);
+        return;
+    }
     report.info.push(`rebuild: OK, ${a.rom!.size} bytes, SHA-1 ${a.rom!.sha1.slice(0, 12)}...`);
     if (a.exactFailure) { report.errors.push(`the byte-exact test does not run with the new state: ${firstLines(a.exactFailure)}`); return; }
     if (!a.exact?.passed) { report.errors.push(`the byte-exact test fails with the new state: ${a.exact?.differing} bytes differ from the original ROM${whereDiffer(a.exact?.differences)}`); return; }
@@ -308,6 +360,27 @@ export function splitBackRules(binarySplits: ReadonlyMap<string, string>, partSt
     return { splitBack, rawAt };
 }
 
+/** The start of every part and file, before (preferred) and after: a file-tail cut names a file (brainlord-R4). */
+export function partStarts(before: Snapshot, after: Snapshot, moduleFiles?: Snapshot['files']): Map<string, number> {
+    const partStart = new Map<string, number>();
+    for (const s of [before, after]) for (const g of Object.values(s.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (!partStart.has(n) || s === before) partStart.set(n, q.start);
+    for (const s of [before, after]) for (const scenes of Object.values(s.files ?? moduleFiles ?? {})) for (const members of Object.values(scenes)) for (const [n, f] of Object.entries<any>(members)) if (!partStart.has(n)) partStart.set(n, f.start);
+    return partStart;
+}
+
+/** Old text to new: a reference to a part joined into the one before it (`with+2`) reads as that part plus the distance (`part+4`). */
+export function joinBack(joined: ReadonlySet<string>, partStart: ReadonlyMap<string, number>, afterBlocks: BlocksFile): (text: string) => string {
+    const afterParts: [string, number, number][] = [];
+    for (const g of Object.values(afterBlocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) afterParts.push([n, q.start, q.end]);
+    const rules: [RegExp, string, number][] = [];
+    for (const j of joined) {
+        const at = partStart.get(j);
+        const into = at === undefined ? undefined : afterParts.find(([, s, e]) => s < at && at < e);
+        if (into) rules.push([new RegExp(`\\b${j}(?:\\+([0-9A-F]+))?\\b`, 'g'), into[0], at! - into[1]]);
+    }
+    return text => rules.reduce((acc, [re, into, d]) => acc.replace(re, (_m, off) => `${into}+${(d + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), text);
+}
+
 /**
  * Compares the state before and after in a scratch folder. When the state before does not extract or rebuild there is
  * nothing to compare with, whatever the operations are: the new state alone must then extract, rebuild and pass the
@@ -343,6 +416,8 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
 
         // ---------------------------------------------------------------- rebuild
         if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);
+        const binaryHint = missingBinaryTargets(a.tree, a.failure ?? a.exactFailure);
+        if (binaryHint) report.errors.push(binaryHint);
         else if (b.rom && a.rom) {
             const same = a.rom.sha1 === b.rom.sha1;
             report.info.push(`rebuild: OK, ${a.rom.size} bytes, SHA-1 ${a.rom.sha1.slice(0, 12)}... (${same ? 'identical to the current build' : `current build ${b.rom.sha1.slice(0, 12)}..., ${b.rom.size} bytes`})`);
@@ -436,11 +511,13 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (labelsMayAppear) for (const [l, u] of [...unitOf]) unitOf.set(l.replace(GEN, 'gen_$1'), u);
         // A Binary split gives the bytes at the cut a label, so a reference that read `source+N` now reads `name` (or
         // `name+M`): write such references back in the old form before comparing.
-        const partStart = new Map<string, number>();
-        for (const s of [before, after]) for (const g of Object.values(s.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (!partStart.has(n) || s === before) partStart.set(n, q.start);
+        const partStart = partStarts(before, after, db.files);
         const { splitBack, rawAt } = splitBackRules(binarySplits, partStart, l => b.tree.labels.has(l));
         const unsplit = (s: string) => splitBack.reduce((acc, [re, src, delta]) => acc.replace(re, (_m, off) => `${src}+${(delta + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), s);
         if (splitBack.length) for (const [label, text] of ta) ta.set(label, unsplit(text));
+        // a part joined into the one before it: its old name reads as that part plus the distance, as the new text writes
+        // it; the byte-exact test, which a join must pass, checks the bytes (brainlord-R4)
+        if (joined.size && exactAfter) { const back = joinBack(joined, partStart, after.blocks); for (const [label, text] of tb) tb.set(label, back(text)); }
         const { fileOffset, longAddress, nearAddress } = addressing(project.memoryMode);
         const bankSize = 1 << project.bankShift;
         // (a field of the labelled data, `$@03F0C1` = label + 1: a few bytes back)

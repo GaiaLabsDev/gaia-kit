@@ -26,6 +26,8 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `crossPage` | May cross a 32 KB page **at its original place**. Only with `pinnedLayout`, and only while its size is unchanged. Without `pinnedLayout` it is packed like any other file (see below) |
 | `split` | HiROM: the data uses one half of a bank and goes on in the same half of the next (`$C4:FFFF` → `$C5:8000`). The extracted file is joined |
 | `chain` | Files with the same chain name are placed back to back in the order of their original place, as a loader that walks records one after another reads them, see below |
+| `view` | How a program can show this file, in place of the view of its type; `false`: not at all. See [Views](#views) |
+| `sameBank` | The name of a block or file with a fixed bank (`?BANK`, or a block that is not movable): the file is placed in that bank. For data that code reads with 2-byte addresses through a data bank set to another label of that bank, see [08](08-references-and-banks.md#reads-through-the-data-bank) |
 
 ## fileTypes.json
 
@@ -38,9 +40,40 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `struct` | Extracts as assembly with this struct, for example sprite sets |
 | `base` | Tile base of sprite sets, in bytes |
 | `pinnedOnly` | Files of this type are rebuilt only with `pinnedLayout` and left out otherwise. For filler that keeps unused space at its original place, so that the files after it stay where they are |
+| `view` | How a program can show files of this type, see [Views](#views) |
 | `isBlock`, `isPatch` | The types for blocks and patches |
 
 Make a type per format, not per game area. A name such as `RoomMap` (`.rmap`) or `Metatiles` (`.mtl`) says more than `Binary`. The rebuild matches files by name and extension, so changing an extension needs a new extraction.
+
+## Views
+
+A view says how to read the bytes of a file as pixels, colours or map cells, so that the ROM explorer or an editor can show it. It names a codec and its parameters. Extraction and rebuild ignore it: it never changes a byte of a build.
+
+```json
+"Bitmap": { "extension": "bin", "type": "Bitmap", "compressed": true, "view": { "codec": "snes-planar", "bpp": 4 } }
+```
+
+| Codec | Reads | Parameters (default) |
+|---|---|---|
+| `snes-planar` | 8 x 8 tiles in bit planes | `bpp` 1 to 8 (4), `width` of the sheet in tiles (16), `block` |
+| `mode7-tiles` | 8 x 8 tiles of Mode 7, a byte per pixel | `width` (16), `block` |
+| `mode7-map` | Map of Mode 7, a byte per cell | `width` in cells (128), `block` |
+| `bgr555` | Colours of 2 bytes | |
+| `snes-tilemap` | Tile map entries of the PPU, 2 bytes: tile, palette, flips, priority | `width` in cells (32), `block` |
+
+- `block`, such as `[2, 2]`: that many tiles or cells in a row of the file make a block, filled row by row, and the blocks fill the sheet. `{ "codec": "snes-tilemap", "width": 32, "block": [2, 2] }` is a table of 16 x 16 metatiles; `"block": [32, 32], "width": 64` are screens that follow each other.
+- `skip`, for every codec: bytes in front of the data, such as a size the file keeps (`header` of its type).
+- The codec gets the file as it is extracted: unpacked.
+- 3 `bpp` is 16 bytes of planes 0 and 1, then 8 bytes of plane 2, as games store tiles that they widen to 4.
+- Find the number of bits with your eyes: with the wrong one, letters come out doubled or in stripes. Vertical stripes in every setting mean Mode 7 pixels.
+
+A format that only this game has is a codec in its code module, exported as `codecs` ([17](17-game-folders.md#code)). `npm test` reads every file that has a view and writes it back: the bytes must be the same. A codec only turns bytes into a view and back. Drawing, playing and other display belongs in `@gaialabs/view`, which a game never imports.
+
+Set the view of a type with `json`, and that of a single file with `blocks`:
+
+```json
+{ "op": "file", "name": "gfx_fonts", "view": { "codec": "snes-planar", "bpp": 2 } }
+```
 
 ## Finding assets
 
@@ -75,6 +108,12 @@ There is no flag that keeps a file at its place in a free layout, and a file tha
 - A pointer into the middle of a file (`@file+7000`): the data at that offset is often a file of its own that starts there. Split the file at the pointer.
 - A read that runs on past the end of a file into the next one: check what the reader actually uses. Usually it copies a fixed size and the rest is never shown or read (a room loader that always sends 8 KB of tiles when the set has 4 KB). If the whole read is used, the two pieces are one file.
 - A read that wraps around in its bank (a DMA source does not leave its bank): the same check. A real wrap is a file that must sit at the end of a bank, which no label can express; so far none has turned out to be used.
+- A table address that code builds from an immediate (`ADC #$F100`, `LDX #$D200`, then a long read or a pushed bank): a [`labels`](08-references-and-banks.md#labelsjson) entry on the operand offset (the instruction plus 1): `"$1E"` for an address in bank $1E, `""` for one in the bank of the code, `"^0AA000"` for the bank byte of a file offset. A target in the middle of a part prints as `label+offset`; a far one needs a [`rewrites.json`](08-references-and-banks.md#rewritesjson) entry too. On an absolute operand (`LDA $D200,Y` with the data bank set elsewhere) a bank value resolves wrong: write the text itself (`"&audio_tables.audio_sample_d200"`).
+- A loader that reaches only some banks (Romancing SaGa jp: the sound pointer reader changes the middle byte with a fixed run of compares, so it reaches banks $00-$09 only): the limit is in the game's code, not in the layout. A patch in `patches/` that gives the same result for every original value and works for any bank lifts it in the normal build (patches do not apply to the byte-exact test), and the module type that writes those pointers writes the general form.
+- A table the code finds by arithmetic from a bank start (`bank + n * $800`): tie its files with a [chain](#chains-records-a-loader-walks), which keeps them back to back from a page start.
+- Data cut too early: a reader that runs past the end of a part or file into the next one reads one piece. Join them, or chain them when they must stay files of their own.
+
+To find which of these a failing free layout has, boot it in the emulator ([03](03-emulator-and-tracing.md)) and compare its code and data logs and its screens with those of the original ROM: the first reader that takes a wrong address names the number to convert. Romancing SaGa jp needed about 35 operands, two cuts made too early, chains and the loader patch, and no packer feature (rs1-R10).
 
 Keeping such a file in place only hides the missing reference: the free layout then works by accident, until the neighbouring file changes size.
 
