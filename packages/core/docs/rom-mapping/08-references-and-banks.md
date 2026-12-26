@@ -44,6 +44,10 @@ Tells core how to read **one** operand. The key is the decimal file offset of th
 
 `^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address.
 
+A `PEA` with an entry reads its word as the address itself, as a 16-bit immediate: `""` gives `PEA $&map_layer_palette_init`. Without an entry core reads a `PEA` of a ROM address as a return address that an `RTS` or `RTL` goes on at (`PEA $&label-1`), and notes code there. So give an entry to every `PEA` that pushes the address of data, such as the source of a copy.
+
+A return address pushed another way (`LDA #$^target`, `PHA`, `LDA #$xxxx`, `PHA`, `RTL`) is the address of the target minus 1, and core reads the word as any other number: `"$0"` or `""` prints it as the label before it plus a distance (`&loc_002D13+2`), which the free build sends into the wrong place once the parts move apart. One `rewrites` entry per target fixes every push of it: `{ "op": "rewrites", "set": { "11541": 11542 } }` (the word, `code_002D16` - 1, to `code_002D16`) prints `&code_002D16-1`, which follows the target. For a single place, a labels.json value written as it is does the same: `"&code_002D16-1"`, with no block name. The byte-exact test checks both.
+
 A pointer that code builds from two numbers needs two entries:
 
 ```asm
@@ -114,7 +118,7 @@ Some tables hold offsets from an origin instead of addresses. Name the origin on
 
 The older `base` counts from the block's own start: every 2-byte pointer is `target − (block start − base)`, so `base` = block start − origin, and the block must keep its place (`pinnedLayout`). A block has `base` or `origin`, not both.
 
-An offset that does not fit in 2 bytes fails the build: `Offset out of range in map_record_8BCD: 'map_stream_16_A4E9' is 247801 bytes from the origin of the block, which does not fit in 2 bytes`. In a free layout that means the targets moved away from the origin: keep them together, for example as a [chain](10-files-graphics-audio.md#chains-records-a-loader-walks).
+An offset that does not fit in 2 bytes fails the build: `Offset out of range in map_record_8BCD: 'map_stream_16_A4E9' is 247801 bytes from the origin of the block, which does not fit in 2 bytes`. In a free layout that means the targets moved away from the origin: keep them together, for example as a [chain](10-files-graphics-audio.md#chains-records-a-loader-walks). When the origin is a block that is not movable, give each target file `sameBank` with that block and `upper` with its half (`{ "op": "file", "name": "tiles_1D86E0", "sameBank": "tile_anims_1D", "upper": true }` in `blocks`): the build may place them anywhere in that half, and the offsets follow. A step that points into the middle of a file (frame N of a set of tiles) gets a [rewrite](#rewritesjson) to the start of that file and prints as `&tiles_1D86E0+128`; do not split the file for it (Terranigma's tile animations, terranigma-R12).
 
 RS1 counts from three origins: the map streams ($16:8000, 227 map record blocks) and the two command pools ($1A:8000 and $1C:8000, one index block each).
 

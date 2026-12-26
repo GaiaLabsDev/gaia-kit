@@ -46,6 +46,7 @@ Mapping agents run the build in the main checkout (`packages/*/dist`). Leave tha
    ```
 
    Copy `.env.local` there, and add `GAIA_LOCAL=<a scratch folder>` to it, so that your extracts do not overwrite those of the mapping agents.
+   **Before a gaia-games worktree is removed, remove its links**: `npm uninstall --no-save --no-package-lock @gaialabs/core @gaialabs/analysis` in it, and look that `node_modules/@gaialabs` is empty. On Windows, `git worktree remove --force` follows the links and deletes the packages they lead to, in your gaia-kit worktree or in the main checkout (seen on 2026-12-25).
 5. **Commit** on your branch, one topic per commit. That is always allowed there. For a request, end the message with a `Request: <game>-R<n>` line; `npm test` checks that such a commit changes `CHANGES.md` when it changes `packages/*/src`.
 6. **Hand over:** tell User the branch, what changes for mapping agents (the `CHANGES.md` entry), and the test results. For a request, tag it `{built <branch> <commit>}` first. User merges to `dev`, builds the main checkout, and removes the worktree. Then `npm start` lists the request as merged: tag it `{released <commit in dev>}`. The asker ticks `[x]` after its retest, not you.
 
@@ -88,10 +89,11 @@ Write the verdict as a `Kit (<date>, <status>):` line before you write code. Mos
 
 1. **Reproduce** the Case in your linked gaia-games worktree (step 4 above), with `GAIA_LOCAL` set to a scratch folder. It does not happen: `{declined}`, with what you saw instead.
 2. **Test the premise:** the raw bytes, the same place in the other region, a similar case that works, a mistake in the game itself ([13](packages/core/docs/rom-mapping/13-core-changes-and-regression.md#before-you-ask-for-a-feature)).
-3. **Search** the [existing features](packages/core/docs/rom-mapping/13-core-changes-and-regression.md#before-you-ask-for-a-feature), [the commands](packages/analysis/AGENTS.md) and `CHANGES.md`. Found: `{declined}`, with the command or setting to use.
-4. **Look for a duplicate** among the open requests of the other games, and the branches that `npm start` lists.
-5. **Find the smallest change that also serves the next game.** A fix of a rule before an option for one ROM.
-6. **Classify the risk**, which decides who says yes and what you test:
+3. **Ask what made the state** the request complains about. A repair the asker does again and again (stale entries, the same cut) means that a tool leaves it behind: repair that tool, not the command that cleans up.
+4. **Search** the [existing features](packages/core/docs/rom-mapping/13-core-changes-and-regression.md#before-you-ask-for-a-feature), [the commands](packages/analysis/AGENTS.md) and `CHANGES.md`. Found: `{declined}`, with the command or setting to use.
+5. **Look for a duplicate** among the open requests of the other games, and the branches that `npm start` lists.
+6. **Find the smallest change that also serves the next game.** A fix of a rule before an option for one ROM.
+7. **Classify the risk**, which decides who says yes and what you test:
 
 | Class | For example | Who decides | Test |
 |---|---|---|---|

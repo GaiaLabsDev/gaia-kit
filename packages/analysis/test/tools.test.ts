@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
 import { addressing, bankPaired, joinBack, missingBinaryTargets, partStarts, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
+import { joinedNameStarts } from '../src/blocks/blocks-edit.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { bankFromDirective } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
@@ -224,6 +225,16 @@ describe('asm index and audit', () => {
         assert.deepEqual([...newClosureGaps(before, more)], ['chunk -> spm']);
     });
 
+    test('a reference whose label a retype renames is not a new gap (robotrek-R3)', () => {
+        const tree = (refs: [string, string, string, string][]) => ({
+            files: new Map([['chunk', { includes: [] }], ['spm', { includes: [] }]]),
+            refs: refs.map(([fileName, fromLabel, toFile, to]) => ({ fileName, fromLabel, toFile, to })),
+        }) as any;
+        const before = tree([['chunk', 'unk4_038010', 'spm', 'spritemap_0E8000']]);
+        assert.deepEqual([...newClosureGaps(before, tree([['chunk', 'battle-spawn_038010', 'spm', 'spritemap_0E8000']]))], []);
+        assert.deepEqual([...newClosureGaps(before, tree([['chunk', 'battle-spawn_038010', 'spm', 'spritemap_12A000']]))], ['chunk -> spm']);
+    });
+
     test('blocks: a 2-byte load whose routine also loads the bank of the same label needs no bank pin (brainlord-R3)', () => {
         const ref = (form: string, fromLabel: string, to: string) => ({ form, fromLabel, to });
         const refs = [ref('short', 'Drops', 'FlagSet'), ref('bank', 'Drops', 'FlagSet'), ref('short', 'Drops', 'FlagClear'), ref('bank', 'Other', 'FlagClear')];
@@ -235,7 +246,11 @@ describe('asm index and audit', () => {
         const tree = loadAsmTree(join(root, 'tree'));
         const hint = missingBinaryTargets(tree, "Unknown label '!binary_00BBFD' in tbl");
         assert.match(hint!, /^2 pointer target\(s\) inside Binary data have no label/);
-        assert.match(hint!, /\{ "op": "types", "set": \{"48125":"Binary","2075371":"Binary"\} \}$/);
+        assert.match(hint!, /\{ "op": "types", "set": \{"48125":"Binary","2075371":"Binary"\} \} \(pointers: 00BBFD from tbl in a, 1FAAEB from tbl in a\)$/);
+        // a target inside a file of files.json gets no types spec, and names the file and the pointer (robotrek-R4)
+        const inFile = missingBinaryTargets(tree, "Unknown label '!binary_00BBFD' in tbl", { gfx: { '': { bitmap_00BB80: { start: 0xBB80, end: 0xBC00 } } } });
+        assert.match(inFile!, /^1 pointer target\(s\) inside Binary data have no label.*"2075371":"Binary"/);
+        assert.match(inFile!, /\n1 pointer target\(s\) lie inside a file of files.json.*: 00BBFD in file bitmap_00BB80 \(pointer: tbl in a\)\./);
         assert.equal(missingBinaryTargets(tree, "Unknown label '!code_008000' in x"), undefined);
         assert.equal(missingBinaryTargets(tree, null), undefined);
     }));
@@ -301,6 +316,16 @@ describe('blocks verify: a join and a file cut (brainlord-R4)', () => {
         assert.equal(back('LDA #$&speeds_y'), 'LDA #$&speeds+2');
         assert.equal(back('LDA #$&speeds_y+4, X'), 'LDA #$&speeds+6, X');
         assert.equal(back('LDA #$&speeds_yz'), 'LDA #$&speeds_yz');
+    });
+    test('a joined Code part keeps its name in names/, a joined data part loses it (blazer-R3)', () => {
+        const current = { g: { b: { parts: { idle: { start: 10, end: 20, type: 'Code' }, walk: { start: 20, end: 30, type: 'Code' }, speeds: { start: 30, end: 40, type: 'Binary' }, speeds_y: { start: 40, end: 50, type: 'Binary' } } } } } as any;
+        assert.deepEqual([...joinedNameStarts(current, new Set(['walk', 'speeds_y']))], [[40, 'speeds_y']]);
+    });
+    test('a removed part whose bytes now start a file reads as that file (rs1-R11)', () => {
+        const files = { gfx: { '': { tiles: { start: 200, end: 300 } } } } as any;
+        const back = joinBack(new Set(['index_end']), new Map([['index_end', 200]]), {} as any, files);
+        assert.equal(back('LDA $@index_end, X'), 'LDA $@tiles, X');
+        assert.equal(back('LDA $@index_end+2, X'), 'LDA $@tiles+2, X');
     });
     test('the starts include the files, so a cut from a file reads as that file plus the distance', () => {
         const before = { blocks: {}, transforms: {}, blockNotes: {}, files: { gfx: { '': { fields_gfx: { start: 0xB0000, end: 0xC0000 } } } } } as any;

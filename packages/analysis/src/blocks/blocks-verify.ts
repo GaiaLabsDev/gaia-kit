@@ -30,7 +30,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DbGameRomModule } from '@gaialabs/core';
-import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree } from '../lib/asm-index.ts';
+import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree, replaceWords } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import { findOverruns, opcodeTable } from '../lib/overruns.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
@@ -158,17 +158,33 @@ function firstLines(message: string): string {
  * a pointer's target only when it knows the target before it reads the data, which it does not for a target that lies
  * before its pointer. A `types` entry of "Binary" at the target tells it in time. Returns the hint, or undefined.
  */
-export function missingBinaryTargets(tree: AsmTree, failure: string | undefined | null): string | undefined {
+export function missingBinaryTargets(tree: AsmTree, failure: string | undefined | null, files?: Snapshot['files']): string | undefined {
     if (!failure || !/binary_[0-9A-F]{6}/i.test(failure)) return undefined;
-    const at = new Set<number>();
+    // target -> the place of its first pointer
+    const at = new Map<number, string>();
     for (const file of tree.files.values()) for (const unit of file.units) for (const line of unit.body) {
         const code = line.replace(/;.*$/, '');
-        for (const m of code.matchAll(/[!@&^*](?:\w+\.)?(binary_([0-9A-F]{6}))\b/g)) if (!tree.labels.has(m[1])) at.add(parseInt(m[2], 16));
+        for (const m of code.matchAll(/[!@&^*](?:\w+\.)?(binary_([0-9A-F]{6}))\b/g)) {
+            const n = parseInt(m[2], 16);
+            if (!tree.labels.has(m[1]) && !at.has(n)) at.set(n, `${unit.label} in ${file.name}`);
+        }
     }
     if (!at.size) return undefined;
-    const set = Object.fromEntries([...at].sort((x, y) => x - y).map(n => [String(n), 'Binary']));
-    return `${at.size} pointer target(s) inside Binary data have no label: core cuts Binary data only at targets it knows before it reads the data. ` +
-        `Add them to types.json in the same spec, before the op that types the pointers: { "op": "types", "set": ${JSON.stringify(set)} }`;
+    // a target inside a file of files.json: no label can be there, so a types entry does not help (robotrek-R4)
+    const fileAt = (n: number) => { for (const scenes of Object.values(files ?? {})) for (const members of Object.values(scenes)) for (const [name, f] of Object.entries(members)) if (n >= f.start && n < f.end) return name; return undefined; };
+    const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+    const inFile: string[] = [], inData: number[] = [];
+    for (const n of [...at.keys()].sort((x, y) => x - y)) { const f = fileAt(n); if (f) inFile.push(`${hex(n)} in file ${f} (pointer: ${at.get(n)})`); else inData.push(n); }
+    const out: string[] = [];
+    if (inData.length) {
+        const set = Object.fromEntries(inData.map(n => [String(n), 'Binary']));
+        out.push(`${inData.length} pointer target(s) inside Binary data have no label: core cuts Binary data only at targets it knows before it reads the data. ` +
+            `Add them to types.json in the same spec, before the op that types the pointers: { "op": "types", "set": ${JSON.stringify(set)} } (pointers: ${inData.map(n => `${hex(n)} from ${at.get(n)}`).join(', ')})`);
+    }
+    if (inFile.length) out.push(`${inFile.length} pointer target(s) lie inside a file of files.json, where no label can be, so a types entry does not help: ${inFile.join(', ')}. ` +
+        'Read the bytes at the pointer. If they are no pointer, its place needs another type (types, copdef or overrides). If it is one (a frame of a set of tiles), ' +
+        'a rewrites entry from the target to the start of the file prints it as &file+N; do not split the file.');
+    return out.join('\n');
 }
 
 /** Placement of every block: `bank` is the bank a non-movable block is pinned to, null for a movable block. */
@@ -276,7 +292,7 @@ async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapsho
     }
     if (a.failure) {
         report.errors.push(`the new state does not rebuild yet: ${a.failure}`);
-        const binaryHint = missingBinaryTargets(a.tree, a.failure);
+        const binaryHint = missingBinaryTargets(a.tree, a.failure, after.files ?? db.files as Snapshot['files']);
         if (binaryHint) report.errors.push(binaryHint);
         return;
     }
@@ -322,8 +338,13 @@ export function bankPaired<R extends { form: string; fromLabel: string; to: stri
 export function newClosureGaps(before: AsmTree, after: AsmTree): Set<string> {
     const key = (r: AsmTree['refs'][number]) => `${r.fromLabel}\u0000${r.to}`;
     const open = (tree: AsmTree) => tree.refs.filter(r => r.fileName !== r.toFile && !tree.files.get(r.fileName)!.includes.includes(r.toFile));
+    const pair = (r: AsmTree['refs'][number]) => `${r.fileName} -> ${r.toFile}`;
     const old = new Set(open(before).map(key));
-    return new Set(open(after).filter(r => !old.has(key(r))).map(r => `${r.fileName} -> ${r.toFile}`));
+    // the same target from the same file is known too when the label the reference stands under is renamed (a retyped
+    // part whose generated labels take the new struct's name: robotrek-R3)
+    const target = (r: AsmTree['refs'][number]) => `${r.fileName}\u0000${r.to}`;
+    const oldTargets = new Set(open(before).map(target));
+    return new Set(open(after).filter(r => !old.has(key(r)) && !oldTargets.has(target(r))).map(pair));
 }
 
 /** The top-level labels after the start label of a retyped part, up to the next part start, in each file of the tree. */
@@ -368,17 +389,21 @@ export function partStarts(before: Snapshot, after: Snapshot, moduleFiles?: Snap
     return partStart;
 }
 
-/** Old text to new: a reference to a part joined into the one before it (`with+2`) reads as that part plus the distance (`part+4`). */
-export function joinBack(joined: ReadonlySet<string>, partStart: ReadonlyMap<string, number>, afterBlocks: BlocksFile): (text: string) => string {
+/**
+ * Old text to new: a reference to a part joined into the one before it (`with+2`) reads as that part plus the distance
+ * (`part+4`); one to a removed part whose bytes now start another part or a file reads as that one (rs1-R11).
+ */
+export function joinBack(joined: ReadonlySet<string>, partStart: ReadonlyMap<string, number>, afterBlocks: BlocksFile, afterFiles?: Snapshot['files']): (text: string) => string {
     const afterParts: [string, number, number][] = [];
     for (const g of Object.values(afterBlocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) afterParts.push([n, q.start, q.end]);
+    for (const scenes of Object.values(afterFiles ?? {})) for (const members of Object.values(scenes)) for (const [n, f] of Object.entries<any>(members)) afterParts.push([n, f.start, f.end]);
     const rules: [RegExp, string, number][] = [];
     for (const j of joined) {
         const at = partStart.get(j);
-        const into = at === undefined ? undefined : afterParts.find(([, s, e]) => s < at && at < e);
+        const into = at === undefined ? undefined : afterParts.find(([n, s]) => n !== j && s === at) ?? afterParts.find(([, s, e]) => s < at && at < e);
         if (into) rules.push([new RegExp(`\\b${j}(?:\\+([0-9A-F]+))?\\b`, 'g'), into[0], at! - into[1]]);
     }
-    return text => rules.reduce((acc, [re, into, d]) => acc.replace(re, (_m, off) => `${into}+${(d + (off ? parseInt(off, 16) : 0)).toString(16).toUpperCase()}`), text);
+    return text => rules.reduce((acc, [re, into, d]) => acc.replace(re, (_m, off) => { const o = d + (off ? parseInt(off, 16) : 0); return o ? `${into}+${o.toString(16).toUpperCase()}` : into; }), text);
 }
 
 /**
@@ -389,7 +414,7 @@ export function joinBack(joined: ReadonlySet<string>, partStart: ReadonlyMap<str
  * `binarySplits` (new label -> the Binary part it was cut from): labels a `split-part` of raw data creates on purpose.
  * They may appear and their source part's hex text may shorten, but only if the byte-exact test passes.
  */
-export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false): Promise<VerifyReport> {
+export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false, partRenames: ReadonlyMap<string, string> = new Map()): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-blocks-'));
     try {
@@ -416,7 +441,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
 
         // ---------------------------------------------------------------- rebuild
         if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);
-        const binaryHint = missingBinaryTargets(a.tree, a.failure ?? a.exactFailure);
+        const binaryHint = missingBinaryTargets(a.tree, a.failure ?? a.exactFailure, after.files ?? db.files as Snapshot['files']);
         if (binaryHint) report.errors.push(binaryHint);
         else if (b.rom && a.rom) {
             const same = a.rom.sha1 === b.rom.sha1;
@@ -435,7 +460,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         }
         if (!exactAfter && binarySplits.size) report.errors.push(`${binarySplits.size} Binary part split(s) must keep the byte-exact test passing`);
         if (!exactAfter && retyped.size) report.errors.push(`${retyped.size} retyped part(s) must keep the byte-exact test passing`);
-        if (!exactAfter && joined.size) report.errors.push(`${joined.size} joined part(s) must keep the byte-exact test passing`);
+        if (!exactAfter && joined.size) report.errors.push(`${joined.size} joined or removed part(s) must keep the byte-exact test passing`);
         if (!exactAfter && toFiles.size) report.errors.push(`${toFiles.size} part(s) that became files must keep the byte-exact test passing`);
         if (!exactAfter && databaseEdited) report.errors.push('changes to types, overrides or copdef must leave the byte-exact test passing');
 
@@ -460,9 +485,11 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         };
         const dropped = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && unreferencedInRetyped(l));
         if (dropped.length) report.info.push(`labels: ${dropped.length} unreferenced generated label(s) inside retyped parts or new files gone: ${sample(dropped)}`);
-        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree) && !dropped.includes(l));
+        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree) && !dropped.includes(l) && !(partRenames.has(l) && a.tree.labels.has(partRenames.get(l)!)));
         if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...toFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
-        const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l));
+        const renamedTo = new Set(partRenames.values());
+        const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l) && !renamedTo.has(l));
+        if (partRenames.size) report.info.push(`labels: ${partRenames.size} renamed part(s) or file(s), their references read with the new name: ${sample([...partRenames].map(([o, n]) => `${o} -> ${n}`))}`);
         const splitSources = new Set([...binarySplits.values(), ...retyped]);
         if (retyped.size && a.failure) report.errors.push('retyped parts need a rebuild to prove the bytes are unchanged');
         if (retyped.size) report.info.push(`retyped: ${retyped.size} part(s), their text changes and is checked by the byte-exact test`);
@@ -507,7 +534,9 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             return m;
         };
         const genKey = (m: Map<string, string>) => labelsMayAppear ? new Map([...m].map(([k, v]) => [k.replace(GEN, 'gen_$1'), v.replace(/\b(?:loc|code|sub)_([0-9A-F]{6})\b/g, 'gen_$1')])) : m;
-        const tb = genKey(textOf(b.tree)), ta = genKey(textOf(a.tree));
+        // a part that took the generated name of its type (terranigma-R8): the old text reads with the new name
+        const renameOld = (m: Map<string, string>) => partRenames.size ? new Map([...m].map(([k, v]) => [partRenames.get(k) ?? k, replaceWords(v, partRenames)])) : m;
+        const tb = genKey(renameOld(textOf(b.tree))), ta = genKey(textOf(a.tree));
         if (labelsMayAppear) for (const [l, u] of [...unitOf]) unitOf.set(l.replace(GEN, 'gen_$1'), u);
         // A Binary split gives the bytes at the cut a label, so a reference that read `source+N` now reads `name` (or
         // `name+M`): write such references back in the old form before comparing.
@@ -517,7 +546,9 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (splitBack.length) for (const [label, text] of ta) ta.set(label, unsplit(text));
         // a part joined into the one before it: its old name reads as that part plus the distance, as the new text writes
         // it; the byte-exact test, which a join must pass, checks the bytes (brainlord-R4)
-        if (joined.size && exactAfter) { const back = joinBack(joined, partStart, after.blocks); for (const [label, text] of tb) tb.set(label, back(text)); }
+        // A joined name that is still a label (the start of a Code part that a reference reaches: blazer-R3) reads as itself
+        const joinedGone = new Set([...joined].filter(j => !a.tree.labels.has(j)));
+        if (joinedGone.size && exactAfter) { const back = joinBack(joinedGone, partStart, after.blocks, after.files ?? db.files); for (const [label, text] of tb) tb.set(label, back(text)); }
         const { fileOffset, longAddress, nearAddress } = addressing(project.memoryMode);
         const bankSize = 1 << project.bankShift;
         // (a field of the labelled data, `$@03F0C1` = label + 1: a few bytes back)

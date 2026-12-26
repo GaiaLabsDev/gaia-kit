@@ -16,6 +16,9 @@ Every one of these happened, or follows directly from how core works.
 | Research done late | Renaming and regrouping twice | Walkthrough and scene list first, [05](05-research-and-walkthrough.md) |
 | Asking User to play or send a save | Waiting | Warp, [03](03-emulator-and-tracing.md#warp-sweep) |
 | Bytes of the original compared with the normal rebuild | Chasing harmless differences | Compare rebuilds; leave the original to `npm test` |
+| "Gate: passed" taken as "well mapped" | Terranigma and Evermore: tens of thousands of `Binary` entries, routines printed as hex, for many steps | [Byte-exact is not mapped](04-workflow-and-gates.md#byte-exact-is-not-mapped); `audit --sanity` |
+| The same stale entry removed by hand, again and again | The cause stays, and the next one waits | The second time, stop and repair the cause |
+| A map nobody works on taken as good | Robotrek carried a table of 12 bytes typed for 8,692 for four months | `audit --sanity` on every game, also the quiet ones |
 | `pinnedLayout` set in `config.json` only to pass the test | The normal rebuild is pinned too | The test sets it in memory |
 
 ## Tracing
@@ -25,6 +28,8 @@ Every one of these happened, or follows directly from how core works.
 | CDL of a crashed or wrong warp merged | Data marked as code | Check the main loop after each warp, discard bad runs |
 | Executed runs joined across a gap | The decoder loses its place in data | Leave the gap |
 | CDL taken as complete | Branches not taken are missing | It is a lower bound: add static tracing |
+| "Not executed" or "not reached" written down as `Binary` | A guess about the playthrough becomes a claim about the bytes, and hides code | [Read the gaps](06-code.md#read-the-gaps) |
+| A second census before the gaps of the first are read | More cuts, more entries, the same questions | Finish one first |
 | Only the vectors typed as `Code` | Discovery decodes `Binary` parts as code | Add the logged ranges with M/X overrides |
 | Overrides on every bad line | The cause stays | One override where the state is last certain |
 
@@ -40,7 +45,8 @@ Every one of these happened, or follows directly from how core works.
 | `[ ]` written by hand | The delimiter can be that of another struct | Check the rule in [07](07-data-structs.md#lists-and-their-ends) |
 | `tail` over bytes that are not zero | The rebuild writes zeros | Make them members |
 | `Binary` operand with an end byte that occurs inside | Script read wrongly | A nested list with its own delimiter |
-| Old `Binary` entries in `types.json` | They hide code | Remove what is no longer true |
+| Old `Binary` entries in `types.json` | They hide code | Remove what is no longer true: `audit --sanity` |
+| A table typed up to the next known part | The code behind it is claimed as table | End it at its last entry |
 | `Binary` retyped as `Byte` to reach zero | The gap is hidden, not explained | List it with a reason |
 | A hole left in a block | Everything behind it shifts | Split the block |
 | A part across a 32 KB page | It cannot be placed | Split at the page |

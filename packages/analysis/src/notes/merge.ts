@@ -278,8 +278,8 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
 
         const label = relative(project.extractedDir, abs).split(sep).join('/');
         const lines = isAsm ? readFileSync(abs, 'utf-8').split(/\r?\n/) : [];
-        // block name = file name without .asm; sprite maps are written as <block>.sprite.asm; other files: without extension
-        const baseName = isAsm ? label.split('/').pop()!.replace(/\.asm$/, '').replace(/\.sprite$/, '') : label.split('/').pop()!.replace(/\.[^.]+$/, '');
+        // block name = file name up to its first dot: `.asm`, `.sprite.asm`, `.raw.sprite.asm`, `.raw.bin` (robotrek-R2)
+        const baseName = label.split('/').pop()!.replace(/\..*$/, '');
         // Bank: ?BANK, else the block's start in blocks.json / files.json, else labels, tags and names.
         const fileBank = detectBank(lines, baseName, namesLookup, dbLookup, project.memoryMode);
         const err = (msg: string) => result.errors.push(`${label}: ${msg}`);

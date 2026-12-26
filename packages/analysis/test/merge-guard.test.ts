@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { merge } from '../src/notes/merge.ts';
 import { runCheck } from '../src/notes/merge-check.ts';
 import { TransformGuard, literalOfKey, parseRule } from '../src/notes/transform-guard.ts';
-import { detectBankDetailed, loadDbStartLookup } from '../src/lib/notes-common.ts';
+import { blockNameOfFile, detectBankDetailed, loadDbStartLookup } from '../src/lib/notes-common.ts';
 import { makeProject, projectAt, quiet, readNotes, snapshotNotes, writeJson, writeText } from './helpers.ts';
 
 const run = (root: string, spec: object, dryRun = false) => {
@@ -232,6 +232,12 @@ describe('detectBankDetailed: which of the six strategies decides', () => {
 
     test('a sprite map name resolves through the block name', () => {
         assert.deepEqual(detectBankDetailed(['x'], 'in_db.sprite', names, db, 'Hi'), { bank: 3, strategy: 2 });
+    });
+
+    test('a file type with a two-part extension resolves through the block name too (robotrek-R2)', () => {
+        assert.deepEqual(detectBankDetailed(['x'], 'in_db.raw.sprite', names, db, 'Hi'), { bank: 3, strategy: 2 });
+        assert.equal(blockNameOfFile('system/spritemap_0E8000.raw.sprite.asm'), 'spritemap_0E8000');
+        assert.equal(blockNameOfFile('gfx/tiles_c000.raw.bin'), 'tiles_c000');
     });
 });
 

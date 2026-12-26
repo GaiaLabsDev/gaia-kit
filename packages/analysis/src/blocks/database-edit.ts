@@ -25,6 +25,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DbGameRomModule } from '@gaialabs/core';
 import type { Project } from '../project.ts';
+import { writeCopdef } from '../lib/json-layout.ts';
 
 export const DATABASE_OPS = ['types', 'overrides', 'copdef', 'rewrites', 'labels'] as const;
 export type DatabaseFile = (typeof DATABASE_OPS)[number];
@@ -52,6 +53,17 @@ export class DatabaseEdits {
     constructor(project: Project, db: DbGameRomModule) { this.project = project; this.db = db; }
 
     get size(): number { return [...this.edits.values()].reduce((n, e) => n + e.set.size, 0); }
+
+    /** Entries that `dropTypes` removed. They had no effect any more, so they do not count as a change of how the ROM is read */
+    idle = 0;
+
+    /** Removes the types.json entries in a range that becomes a file: a file has no labels, so they would stay for nothing. */
+    dropTypes(start: number, end: number): number {
+        const inside = Object.keys(this.after('types') ?? this.current('types')).filter(k => Number(k) >= start && Number(k) < end);
+        const edit = this.file('types');
+        for (const k of inside) { if (!edit.set.has(k)) this.idle++; edit.set.set(k, null); }
+        return inside.length;
+    }
 
     private file(name: DatabaseFile): FileEdit {
         let edit = this.edits.get(name);
@@ -88,7 +100,8 @@ export class DatabaseEdits {
 
     private invalid(name: DatabaseFile, key: string, value: unknown): string | null {
         if (name === 'copdef') {
-            if (!IDENT.test(key)) return 'the name must be an identifier';
+            // an entry that exists keeps its name, whatever it is (`"59"` of a copdef brought over by its hex id: robotrek-R1)
+            if (!IDENT.test(key) && !(key in this.current(name))) return 'the name must be an identifier';
             if (value === null) return null;
             if (typeof value !== 'object' || Array.isArray(value)) return 'must be an object or null';
             try { new this.project.core.CopDef({ ...(value as object), name: key }); } catch (e) { return e instanceof Error ? e.message : String(e); }
@@ -137,7 +150,8 @@ export class DatabaseEdits {
             const before = JSON.parse(edit.text) as Record<string, unknown>;
             const next = applySet(before, edit.set);
             const indent = /^( +)"/m.exec(edit.text)?.[1].length ?? (name === 'types' ? 4 : 2);
-            let text = JSON.stringify(name === 'copdef' ? next : sortNumeric(next), null, indent) + '\n';
+            // copdef.json: one command per line, in the order of the file (lib/json-layout.ts)
+            let text = name === 'copdef' ? writeCopdef(next, edit.text) : JSON.stringify(sortNumeric(next), null, indent) + '\n';
             if (edit.text.includes('\r\n')) text = text.replace(/\n/g, '\r\n');
             if (text !== edit.text) out.set(edit.path, text);
         }

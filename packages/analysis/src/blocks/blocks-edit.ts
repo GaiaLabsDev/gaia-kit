@@ -86,7 +86,9 @@
  *   { "op": "file", "name": "filler_0EB9FD", "group": "unused", "scene": "", "start": 973309, "end": 973312, "type": "Filler" }
  *   { "op": "file", "name": "palette_1B4166", "remove": true }
  *       Edits files.json. An existing file takes the keys given (`start`, `end`, `type`, `compressed`: true or false;
- *       `chain`: the name of a chain of records a loader walks, `upper`: HiROM half of a bank, each `null` to remove it;
+ *       `chain`: the name of a chain of records a loader walks, `upper`: HiROM half of a bank, `split`: true for a HiROM file that
+ *       goes on in the same half of the next bank (it covers only the halves of its start), each `null` to remove it;
+ *       `sameBank`: a block or file of fixed bank (not movable, or `?BANK`) whose bank the file is placed in;
  *       `view`: how a program shows the file, `{ "codec": "snes-planar", "bpp": 2 }`, false for not at all, null to take that of its type;
  *       `group` and `scene` move it); a new name needs `group`, `start`, `end` and `type` (`scene` defaults to "");
  *       The files of a chain must lie back to back in the order of their start (in HiROM a chain may go on in the same half of the
@@ -141,7 +143,9 @@ import { denormalizeBlocks, normalizeBlocks, verifyRegroup } from './blocks-veri
 export { normalizeBlocks };
 import { DatabaseEdits, TYPE_NAME } from './database-edit.ts';
 import { JsonEdits, JSON_OP_KEYS } from '../json/json-edit.ts';
+import { writeCopdef, writeFiles } from '../lib/json-layout.ts';
 import type { BlocksFile, Snapshot } from './blocks-verify.ts';
+import { renamedReviews } from '../metrics/review.ts';
 import { relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 
@@ -173,7 +177,7 @@ const ALLOWED: Record<string, string[]> = {
     'rewrites': ['op', 'set', 'row', 'note'],
     'json': ['op', ...JSON_OP_KEYS],
     'labels': ['op', 'set', 'row', 'note'],
-    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'chain', 'upper', 'view', 'remove', 'row', 'note'],
+    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'chain', 'upper', 'split', 'sameBank', 'view', 'remove', 'rename', 'row', 'note'],
     'add-block': ['op', 'block', 'group', 'scene', 'movable', 'order', 'parts', 'createGroup', 'row', 'note'],
     'part': ['op', 'part', 'start', 'end', 'type', 'to', 'create', 'remove', 'row', 'note'],
 };
@@ -194,8 +198,12 @@ interface Work {
     files: Record<string, Record<string, Record<string, any>>>;
     /** Parts a `to-file` operation turned into files: their labels become file names. */
     toFiles: Set<string>;
-    /** Parts a `join-parts` operation folded into the part before: their labels may disappear. */
+    /** Parts a `join-parts` operation folded into the part before, and removed parts whose start another part or a file now starts at (rs1-R11): their labels may disappear, a reference to them reads as the label that holds their bytes now. */
     joined: Set<string>;
+    /** Parts whose generated name a type change replaced (`binary_X` -> `code_X` and back, terranigma-R8): old -> new. */
+    partRenames: Map<string, string>;
+    /** Files a `file` operation renamed: their new names. */
+    renamedFiles: Set<string>;
     sortedGroups: Set<string>;
     /** types, overrides and copdef operations (src/blocks/database-edit.ts) */
     database: DatabaseEdits;
@@ -497,6 +505,8 @@ function opRename(w: Work, spec: Raw, where: string, errors: string[], fileNames
 function recordNameChange(w: Work, from: string, to: string): void {
     for (const [o, n] of w.renames) if (n === from) w.renames.set(o, to);
     w.renames.set(from, to);
+    // an `origin` that names the block follows it (terranigma-R10)
+    for (const members of Object.values(w.blocks)) for (const b of Object.values(members) as Array<{ origin?: string }>) if (b?.origin === from) b.origin = to;
 }
 
 function opMerge(w: Work, spec: Raw, where: string, errors: string[], warnings: string[], fileNames: ReadonlySet<string>): void {
@@ -628,7 +638,7 @@ function opType(w: Work, spec: Raw, where: string, errors: string[]): void {
     if (owner === undefined) { errors.push(`${where}: part '${part}' does not exist`); return; }
     const group = groupOf(w, owner)!;
     const p = w.blocks[group][owner].parts[part];
-    if (p.type === type) { w.log.push(`  =type     ${part} ${type} (already)`); return; }
+    if (p.type === type) { if (!renameGenerated(w, group, owner, part)) w.log.push(`  =type     ${part} ${type} (already)`); return; }
     w.log.push(`  type     ${part} ${p.type} -> ${type}`);
     if (spec.labels !== undefined && spec.labels !== 'new') { errors.push(`${where}: 'labels' must be "new"`); return; }
     p.type = type;
@@ -636,6 +646,32 @@ function opType(w: Work, spec: Raw, where: string, errors: string[]): void {
     if (spec.labels === 'new') w.labelsMayAppear = true;
     w.touched.add(group);
     w.changed = true;
+    const renamed = renameGenerated(w, group, owner, part);
+    if (renamed) w.retyped.add(renamed);
+}
+
+/**
+ * A part named `binary_X` that is Code, or `code_X` / `loc_X` that is Binary, X its start, takes the generated name of its type
+ * (terranigma-R8). Its references, its part note and the text that mentions it follow; a name of its own (names/) stays. Returns the new name.
+ */
+function renameGenerated(w: Work, group: string, owner: string, part: string): string | undefined {
+    const block = w.blocks[group][owner], p = block.parts[part];
+    const m = /^(binary|code|loc)_([0-9A-F]{6})$/.exec(part);
+    if (!m || parseInt(m[2], 16) !== p.start) return undefined;
+    const prefix = p.type === 'Code' ? 'code' : p.type === 'Binary' ? 'binary' : undefined;
+    if (prefix === undefined || (prefix === 'code') === (m[1] !== 'binary')) return undefined;
+    const to = `${prefix}_${m[2]}`;
+    if (partOwner(w).has(to) || groupOf(w, to) !== null || Object.values(w.files).some(s => Object.values(s).some(f => to in f))) { w.log.push(`  =name    ${part} keeps its name: ${to} is taken`); return undefined; }
+    block.parts = Object.fromEntries(Object.entries(block.parts).map(([k, v]) => [k === part ? to : k, v]));
+    if (owner === part && Object.keys(block.parts).length === 1) { w.blocks[group] = Object.fromEntries(Object.entries(w.blocks[group]).map(([k, v]) => [k === owner ? to : k, v])); recordNameChange(w, owner, to); }
+    let first = part;
+    for (const [o, n] of w.partRenames) if (n === part) first = o;
+    w.partRenames.delete(part);
+    w.partRenames.set(first, to);
+    w.touched.add(group);
+    w.changed = true;
+    w.log.push(`  name     ${part} -> ${to} (the generated name of a ${p.type} part)`);
+    return to;
 }
 
 /** Takes a Binary part out of its block for a file. The block keeps the parts on both sides of the hole: gaia-core places
@@ -683,6 +719,8 @@ function opToFile(w: Work, spec: Raw, where: string, errors: string[], fileNames
     fileNames.add(part);
     w.toFiles.add(part);
     w.log.push(`  to-file  ${part} (${p.start}..${end}) -> files.json ${group}/${scene || '-'} ${type}${crossPage ? ' crossPage' : ''}`);
+    const dropped = w.database.dropTypes(p.start, end);
+    if (dropped) w.log.push(`  types    ${dropped} entr${dropped === 1 ? 'y' : 'ies'} inside ${part} removed: a file has no labels`);
     w.changed = true;
 }
 
@@ -794,10 +832,36 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     if ('compressed' in spec && typeof spec.compressed !== 'boolean') { errors.push(`${where}: 'compressed' must be true or false`); return; }
     if ('chain' in spec && spec.chain !== null && (typeof spec.chain !== 'string' || !IDENT.test(spec.chain))) { errors.push(`${where}: 'chain' must be a name (an identifier) or null`); return; }
     if ('upper' in spec && spec.upper !== null && typeof spec.upper !== 'boolean') { errors.push(`${where}: 'upper' must be true, false or null`); return; }
+    if ('split' in spec && spec.split !== null && spec.split !== true) { errors.push(`${where}: 'split' must be true or null`); return; }
+    if ('sameBank' in spec && spec.sameBank !== null && (typeof spec.sameBank !== 'string' || !IDENT.test(spec.sameBank))) { errors.push(`${where}: 'sameBank' must be the name of a block or file, or null`); return; }
     if ('view' in spec && spec.view !== null && spec.view !== false && typeof (spec.view as Raw | undefined)?.codec !== 'string') { errors.push(`${where}: 'view' must be { "codec": "<name>", ... }, false or null`); return; }
     if ('group' in spec && (typeof spec.group !== 'string' || !PATH_PART.test(spec.group))) { errors.push(`${where}: 'group' must be a folder name`); return; }
     if ('scene' in spec && (typeof spec.scene !== 'string' || (spec.scene !== '' && !PATH_PART.test(spec.scene)))) { errors.push(`${where}: 'scene' must be a folder name or ""`); return; }
     const found = fileEntries(w.files).get(name);
+    if (spec.rename !== undefined) {
+        // a new name for a file (blazer-R4): its entry keeps its place; its block note, the text that mentions it and the references follow
+        const to = spec.rename;
+        if (typeof to !== 'string' || !IDENT.test(to) || Object.keys(spec).some(k => !['op', 'name', 'rename', 'row', 'note'].includes(k))) { errors.push(`${where}: 'rename' must be a valid identifier and comes alone`); return; }
+        if (!found) {
+            if (fileEntries(w.files).has(to)) { w.log.push(`  =file     ${name} -> ${to} (already done)`); return; }
+            errors.push(`${where}: file '${name}' does not exist`); return;
+        }
+        if (to === name) { w.log.push(`  =file     ${name} (already so)`); return; }
+        if (fileNames.has(to) || groupOf(w, to) !== null || partOwner(w).has(to)) { errors.push(`${where}: '${to}' is already the name of a file, block or part`); return; }
+        const [g, sc] = found;
+        w.files[g][sc] = Object.fromEntries(Object.entries(w.files[g][sc]).map(([k, v]) => [k === name ? to : k, v]));
+        fileNames.delete(name); fileNames.add(to);
+        if (w.notes.has(name)) { w.notes.set(to, w.notes.get(name)!); w.notes.delete(name); }
+        let first = name;
+        for (const [o, n] of w.partRenames) if (n === name) first = o;
+        w.partRenames.delete(name);
+        w.partRenames.set(first, to);
+        w.renamedFiles.add(to);
+        recordNameChange(w, name, to);
+        w.changed = true;
+        w.log.push(`  file     ${name} -> ${to}`);
+        return;
+    }
     if (spec.remove !== undefined) {
         if (spec.remove !== true || Object.keys(spec).some(k => !['op', 'name', 'remove', 'row', 'note'].includes(k))) { errors.push(`${where}: 'remove' must be true and comes alone`); return; }
         if (!found) { w.log.push(`  =file     ${name} (already absent)`); return; }
@@ -814,7 +878,7 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     if (!found) {
         for (const k of ['group', 'start', 'end', 'type']) if (!(k in spec)) { errors.push(`${where}: new file '${name}' needs '${k}'`); return; }
         if (groupOf(w, name) !== null || partOwner(w).has(name)) { errors.push(`${where}: '${name}' is already a block or part name`); return; }
-        const entry: Record<string, any> = { start: spec.start, end: spec.end, type: spec.type, ...(spec.compressed === true ? { compressed: true } : {}), ...(typeof spec.upper === 'boolean' ? { upper: spec.upper } : {}), ...(typeof spec.chain === 'string' ? { chain: spec.chain } : {}), ...('view' in spec && spec.view !== null ? { view: spec.view } : {}) };
+        const entry: Record<string, any> = { start: spec.start, end: spec.end, type: spec.type, ...(spec.compressed === true ? { compressed: true } : {}), ...(typeof spec.upper === 'boolean' ? { upper: spec.upper } : {}), ...(spec.split === true ? { split: true } : {}), ...(typeof spec.chain === 'string' ? { chain: spec.chain } : {}), ...(typeof spec.sameBank === 'string' ? { sameBank: spec.sameBank } : {}), ...('view' in spec && spec.view !== null ? { view: spec.view } : {}) };
         if (entry.start >= entry.end) { errors.push(`${where}: 'start' must be below 'end'`); return; }
         ((w.files[spec.group as string] ??= {})[(spec.scene ?? '') as string] ??= {})[name] = entry;
         fileNames.add(name);
@@ -828,7 +892,7 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     const next: Record<string, any> = { ...entry };
     for (const k of ['start', 'end', 'type']) if (k in spec) next[k] = spec[k];
     if (spec.compressed === true) next.compressed = true; else if (spec.compressed === false) delete next.compressed;
-    for (const k of ['upper', 'chain', 'view']) if (k in spec) { if (spec[k] === null) delete next[k]; else next[k] = spec[k]; }
+    for (const k of ['upper', 'split', 'chain', 'sameBank', 'view']) if (k in spec) { if (spec[k] === null) delete next[k]; else next[k] = spec[k]; }
     if (next.start >= next.end) { errors.push(`${where}: 'start' must be below 'end'`); return; }
     const ng = (spec.group ?? g) as string, nsc = (spec.scene ?? sc) as string;
     if (JSON.stringify(next) === old && ng === g && nsc === sc) { w.log.push(`  =file     ${name} (already so)`); return; }
@@ -842,7 +906,7 @@ function opFile(w: Work, spec: Raw, where: string, errors: string[], fileNames: 
     }
     w.filesEdited.add(name);
     w.changed = true;
-    const extra = (e: Record<string, any>) => `${e.compressed ? ' compressed' : ''}${e.chain !== undefined ? ` chain ${e.chain}` : ''}${e.upper !== undefined ? ` upper ${e.upper}` : ''}${e.view !== undefined ? ` view ${JSON.stringify(e.view)}` : ''}`;
+    const extra = (e: Record<string, any>) => `${e.compressed ? ' compressed' : ''}${e.chain !== undefined ? ` chain ${e.chain}` : ''}${e.upper !== undefined ? ` upper ${e.upper}` : ''}${e.split ? ' split' : ''}${e.sameBank !== undefined ? ` sameBank ${e.sameBank}` : ''}${e.view !== undefined ? ` view ${JSON.stringify(e.view)}` : ''}`;
     w.log.push(`  file     ${name} ${entry.start}..${entry.end} ${entry.type}${extra(entry)} -> ${next.start}..${next.end} ${next.type}${extra(next)}${ng !== g || nsc !== sc ? ` in ${ng}/${nsc || '-'}` : ''}`);
 }
 
@@ -893,7 +957,7 @@ function opPart(w: Work, spec: Raw, where: string, errors: string[], warnings: s
         delete block.parts[part];
         if (Object.keys(block.parts).length === 0) {
             delete w.blocks[g][owner];
-            if (w.notes.has(owner)) warnings.push(`${where}: block '${owner}' is removed with its last part; its block note stays`);
+            if (w.notes.has(owner)) warnings.push(`${where}: block '${owner}' is removed with its last part; its block note stays: move what it still says with a \`merge\` spec, then \`merge --check\` lists it for \`--prune\``);
             w.log.push(`  block    ${owner} is now empty and removed`);
         }
         w.partsEdited.add(part);
@@ -975,55 +1039,9 @@ export function fileOverlaps(blocks: BlocksFile, files: Work['files']): string[]
     return errors;
 }
 
-/**
- * files.json in the format the project keeps it. A file of one-line entries keeps, group by group and scene by scene, the
- * indent it has and the form of its entries (`{"start":1,"end":2}` or `{ "start": 1, "end": 2 }`): tools have added
- * sections in another form, and an edit must not rewrite them. A file of multi-line entries is written with its indent.
- */
+/** files.json in the layout of lib/json-layout.ts: one line per file, keys in the order `original` has them. */
 export function serializeFiles(files: Work['files'], original: string): string {
-    const q = JSON.stringify;
-    interface Style { g: string; s: string; e: string; compact: boolean }
-    const styles = new Map<string, Style>();
-    let first: Style | null = null;
-    let depth = 0, group = '', scene = '', gi = '', si = '';
-    for (const line of original.split(/\r?\n/)) {
-        const t = line.trim();
-        if (t === '{' && depth === 0) { depth = 1; continue; }
-        if (t.startsWith('}')) { depth--; continue; }
-        const m = /^(\s*)"((?:[^"\\]|\\.)*)":\s*(.*?),?$/.exec(line);
-        if (!m) continue;
-        if (m[3] === '{') {
-            if (depth === 1) { group = JSON.parse(`"${m[2]}"`); gi = m[1]; }
-            else if (depth === 2) { scene = JSON.parse(`"${m[2]}"`); si = m[1]; }
-            depth++;
-            continue;
-        }
-        if (depth === 3 && m[3].startsWith('{') && m[3].endsWith('}')) {
-            const st: Style = { g: gi, s: si, e: m[1], compact: !m[3].startsWith('{ "') };
-            first ??= st;
-            if (!styles.has(`${group}\u0000${scene}`)) styles.set(`${group}\u0000${scene}`, st);
-            if (!styles.has(group)) styles.set(group, st);
-        }
-    }
-    if (first === null) return JSON.stringify(files, null, /^( +|\t)"/m.exec(original)?.[1] ?? '  ') + '\n';
-    const entry = (e: Record<string, any>, compact: boolean) => compact ? q(e) : `{ ${Object.entries(e).map(([k, v]) => `${q(k)}: ${q(v)}`).join(', ')} }`;
-    const lines: string[] = ['{'];
-    const groups = Object.entries(files);
-    groups.forEach(([g, scenes], gIx) => {
-        const gs = styles.get(g) ?? first!;
-        lines.push(`${gs.g}${q(g)}: {`);
-        const sc = Object.entries(scenes);
-        sc.forEach(([s, members], sIx) => {
-            const ss = styles.get(`${g}\u0000${s}`) ?? gs;
-            lines.push(`${ss.s}${q(s)}: {`);
-            const m = Object.entries(members);
-            m.forEach(([n, e], i) => lines.push(`${ss.e}${q(n)}: ${entry(e, ss.compact)}${i < m.length - 1 ? ',' : ''}`));
-            lines.push(`${ss.s}}${sIx < sc.length - 1 ? ',' : ''}`);
-        });
-        lines.push(`${gs.g}}${gIx < groups.length - 1 ? ',' : ''}`);
-    });
-    lines.push('}');
-    return lines.join('\n') + '\n';
+    return writeFiles(files, original);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- command
@@ -1051,6 +1069,9 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     const filesText = existsSync(filesJsonPath) ? readFileSync(filesJsonPath, 'utf-8') : '{}\n';
     const currentFiles = JSON.parse(filesText) as Record<string, Record<string, Record<string, any>>>;
     for (const scenes of Object.values(currentFiles)) for (const scene of Object.values(scenes)) for (const name of Object.keys(scene)) fileNames.add(name);
+    if (existsSync(filesJsonPath) && withEol(serializeFiles(currentFiles, filesText), eolOf(filesText)) !== filesText) warnings.push(`${project.db}/files.json is not in the canonical format (one line per file); the tool will rewrite it in that format (a spec of no operations, [], does only that)`);
+    const copdefPath = join(project.dbDir, 'copdef.json');
+    if (existsSync(copdefPath)) { const c = readFileSync(copdefPath, 'utf-8'); if (withEol(writeCopdef(JSON.parse(c), c), eolOf(c)) !== c) warnings.push(`${project.db}/copdef.json is not in the canonical format (one line per command); a spec of no operations, [], rewrites it in that format`); }
     const fileTypes = project.fileTypes ?? JSON.parse(readFileSync(join(project.dbDir, 'fileTypes.json'), 'utf-8')) as Record<string, unknown>;
     const db = await project.loadDb();
 
@@ -1066,6 +1087,8 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         files: structuredClone(currentFiles),
         toFiles: new Set(),
         joined: new Set(),
+        partRenames: new Map(),
+        renamedFiles: new Set(),
         sortedGroups: new Set(Object.entries(current).filter(([, m]) => isSorted(m)).map(([g]) => g)),
         database: new DatabaseEdits(project, db),
         json: new JsonEdits(project),
@@ -1104,6 +1127,19 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     w.database.finish(errors);
     if (w.database.size) w.changed = true;
     w.json.finish(errors, warnings);
+    // a removed part whose first byte is now the first byte of another part or a file: that label takes its references (rs1-R11)
+    {
+        const starts = new Set<number>();
+        for (const g of Object.values(w.blocks)) for (const blk of Object.values(g)) for (const q of Object.values<any>(blk.parts)) starts.add(q.start);
+        for (const scenes of Object.values(w.files)) for (const members of Object.values(scenes)) for (const f of Object.values<any>(members)) starts.add(f.start);
+        const owners = partOwner(w);
+        for (const g of Object.values(current)) for (const blk of Object.values(g)) for (const [n, q] of Object.entries<any>(blk.parts)) {
+            if (owners.has(n) || w.joined.has(n) || w.toFiles.has(n) || w.renames.has(n) || w.partRenames.has(n) || !starts.has(q.start)) continue;
+            w.joined.add(n);
+            w.labelsMayAppear = true;
+            w.log.push(`  label    ${n} goes to the part or file that starts at ${q.start} now`);
+        }
+    }
     if (w.json.size) w.changed = true;
     console.log(`Blocks: ${raw.length} operation(s)`);
     for (const l of w.log) console.log(l);
@@ -1117,6 +1153,16 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     }
 
     return { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w };
+}
+
+/**
+ * names/ entries that a join drops: the start of a part joined into the one before it is no longer a label (brainlord-R4).
+ * The start of a Code part keeps its name: a reference to it still gets a label inside the routine (blazer-R3).
+ */
+export function joinedNameStarts(current: BlocksFile, joined: ReadonlySet<string>): Map<number, string> {
+    const out = new Map<number, string>();
+    for (const g of Object.values(current)) for (const blk of Object.values(g)) for (const [n, q] of Object.entries<any>(blk.parts)) if (joined.has(n) && q.type !== 'Code') out.set(q.start, n);
+    return out;
 }
 
 export async function applyBlocks(project: Project, specPath: string, options: BlocksOptions = {}): Promise<BlocksResult> {
@@ -1135,12 +1181,18 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w } = plan;
 
     if (!w.changed && raw.length === 0) {
-        // a spec of no operations puts blocks.json into the canonical format: the same JSON, so nothing to verify
-        const out = withEol(writeBlocks(current, flatBlocks, knownBlocks), blocksEol);
-        if (out !== blocksText) {
-            console.log('  format   blocks.json: layout only, 0 blocks changed');
-            if (!options.dryRun) writeFileAtomic(blocksPath, out);
-            result.filesChanged.push(relPath(project, blocksPath));
+        // a spec of no operations puts blocks.json, files.json and copdef.json into the canonical format: the same JSON, so nothing to verify
+        const layout: [string, string, string][] = [[blocksPath, blocksText, withEol(writeBlocks(current, flatBlocks, knownBlocks), blocksEol)]];
+        if (existsSync(filesJsonPath)) layout.push([filesJsonPath, filesText, withEol(serializeFiles(currentFiles, filesText), eolOf(filesText))]);
+        const copdefPath = join(project.dbDir, 'copdef.json');
+        if (existsSync(copdefPath)) { const c = readFileSync(copdefPath, 'utf-8'); layout.push([copdefPath, c, withEol(writeCopdef(JSON.parse(c), c), eolOf(c))]); }
+        const changed = layout.filter(([, before, after]) => before !== after);
+        if (changed.length > 0) {
+            for (const [path, , out] of changed) {
+                console.log(`  format   ${relPath(project, path)}: layout only, nothing else changed`);
+                if (!options.dryRun) writeFileAtomic(path, out);
+                result.filesChanged.push(relPath(project, path));
+            }
             result.warnings.length = 0;
             result.ok = true;
             return report(project, result, options);
@@ -1168,23 +1220,21 @@ export async function applyBlocks(project: Project, specPath: string, options: B
 
     // ------------------------------------------------------------------ verification (scratch extract + rebuild, before and after)
     const snap = (blocks: BlocksFile, transforms: Record<string, any>, notes: Map<string, string>, files: Snapshot['files']): Snapshot => ({ blocks, transforms, blockNotes: Object.fromEntries(notes), files });
-    // names/: the start of a part joined into the one before it is no longer a label, so its name goes (brainlord-R4)
-    const joinedStarts = new Map<number, string>();
-    for (const g of Object.values(current)) for (const blk of Object.values(g)) for (const [n, q] of Object.entries<any>(blk.parts)) if (w.joined.has(n)) joinedStarts.set(q.start, n);
+    const joinedStarts = joinedNameStarts(current, w.joined);
     const nameWrites = new Map<string, string>(), droppedNames = new Set<string>();
     if (joinedStarts.size && existsSync(project.namesDir)) for (const f of readdirSync(project.namesDir).filter(f => f.endsWith('.json'))) {
         const path = join(project.namesDir, f);
         const data = loadJsonFile(path) as Record<string, string>;
         const gone = Object.keys(data).filter(k => joinedStarts.has(+k));
         if (!gone.length) continue;
-        for (const k of gone) { console.log(`  name     ${data[k]} (${k}) dropped from names/${f}: the part there was joined into the one before it`); droppedNames.add(k); delete data[k]; }
+        for (const k of gone) { console.log(`  name     ${data[k]} (${k}) dropped from names/${f}: the part there was joined or removed`); droppedNames.add(k); delete data[k]; }
         nameWrites.set(path, withEol(serializeJson(data), eolOf(readFileSync(path, 'utf-8'))));
     }
-    if (w.joined.size) for (const [, data] of loadNoteBanks(project, 'partNotes')) for (const j of w.joined) if (j in data) warnings.push(`partNotes has a note for ${j}, which was joined into the part before it: fold it into that part's note`);
+    if (w.joined.size) for (const [, data] of loadNoteBanks(project, 'partNotes')) for (const j of w.joined) if (j in data && !w.partRenames.has(j)) warnings.push(`partNotes has a note for ${j}, which was joined or removed: fold it into the note of the part that holds its bytes now`);
     const moduleAfter = w.json.module(db);
     if (droppedNames.size) (moduleAfter as any).names = Object.fromEntries(Object.entries((db as any).names ?? {}).filter(([k]) => !droppedNames.has(k)));
     const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: moduleAfter };
-    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0 || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0);
+    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
     for (const e of verify.errors) errors.push(e);
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);
@@ -1214,6 +1264,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     // text that mentions a renamed block (names that are also labels are left alone)
     const textMap = new Map<string, string>();
     for (const [o, n] of w.renames) {
+        if (w.renamedFiles.has(n)) { textMap.set(o, n); continue; }   // a renamed file (blazer-R4): its name is recorded, its mentions follow
         if (verify.beforeLabels.has(o) || owners.has(o)) { warnings.push(`'${o}' is also a label of the code: text that mentions it was left unchanged (rename the label with npm run names)`); continue; }
         textMap.set(o, n);
     }
@@ -1222,6 +1273,8 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         const text = addAliases(project.aliasesPath, textMap);
         if (text !== null) writes.set(project.aliasesPath, text);
     }
+    // a generated part name that a type change replaced: its note moves, text that mentions it follows (not an alias: no name of its own)
+    for (const [o, n] of w.partRenames) { textMap.delete(o); textMap.set(o, n); }
 
     // notes/: block-note keys move with the block (and into the bank of its first byte); all three tiers get the text rewrite
     const noteEol = (bank: number, kind: string) => { const p = join(project.notesDir, kind, bankFileName(bank)); return existsSync(p) ? eolOf(readFileSync(p, 'utf-8')) : '\n'; };
@@ -1244,7 +1297,12 @@ export async function applyBlocks(project: Project, specPath: string, options: B
             for (const [bank, data] of loadNoteBanks(project, kind)) {
                 let n = 0;
                 const out: Record<string, string> = {};
-                for (const [k, v] of Object.entries(data)) { const nv = replaceWords(v, textMap); if (nv !== v) n++; out[k] = nv; }
+                for (const [k, v] of Object.entries(data)) {
+                    const nk = kind === 'partNotes' ? (w.partRenames.get(k) ?? k) : k;
+                    const nv = replaceWords(v, textMap);
+                    if (nv !== v || nk !== k) n++;
+                    out[nk] = nv;
+                }
                 if (n > 0) {
                     const p = join(project.notesDir, kind, bankFileName(bank));
                     writes.set(p, withEol(serializeJson(out), noteEol(bank, kind)));
@@ -1270,6 +1328,9 @@ export async function applyBlocks(project: Project, specPath: string, options: B
             for (const s of stale) warnings.push(`${s} is named after a renamed block: rename the file by hand`);
         }
     }
+
+    const reviews = renamedReviews(project, textMap);
+    if (reviews) { writes.set(reviews.path, reviews.text); perFile.push([rel(reviews.path), reviews.count]); }
 
     for (const p of writes.keys()) result.filesChanged.push(rel(p));
     for (const [f, n] of perFile.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} note/text  ${f}`);

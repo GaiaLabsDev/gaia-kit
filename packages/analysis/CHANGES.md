@@ -4,6 +4,90 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · metrics, review, trace
+Three new commands. `metrics` measures a region: how much is mapped, how much of that something supports, how much is named, with the places that hold each number back. `review` records what you read and checked, `trace` keeps what an emulator ran as evidence. gaia-games gets `npm run metrics`, the numbers in the gate and the reports in `metrics/` with its next tool update, which also ends the `unfinished` mark; until then nothing changes in your loop.
+Run: `npx gaia-analysis metrics --game=<game> --region=<region>`, after `npm test <game> <region>`. Expect: Mapped, Verified and Named in percent, then the lists "Disputed", "does not fit" and "nothing refers to", largest first.
+
+## 2026-12-26 · terranigma-R11 · blocks file split
+The `file` operation takes `split` (`true` or `null`), for a HiROM record that goes on in the same half of the next bank; its overlap check counts only the halves it covers. The warning for a block removed with its last part now says how to move its note (`merge`, then `merge --check` and `--prune`).
+Run: the samples spec with `{ "op": "file", ..., "split": true }` for the three records that cross a bank, in place of the `json` operations, as a dry run. Expect: the byte-exact test passes; no "unknown key 'split'".
+
+## 2026-12-26 · evermore-R7 · audit --sanity
+A new check `binary-in-code` (level `read`): `Binary` entries of types.json inside a Code part that the code before runs into, because its last instruction does not end the flow, and the rest of the run of hex after one. Each hit names the part and that instruction.
+Run: `npm run audit -- --game=<game> --region=<region> --sanity`. Expect: a `binary-in-code` line; on evermore us before its bank 0C cleanup, 21 places such as binary_0CBCDC after 'STA $04B9' of code_0CBC42.
+
+## 2026-12-26 · terranigma-R12 · blocks file sameBank
+The `file` operation takes `sameBank` (a name, or `null`), so files reached by 2-byte offsets from an origin block stay in its bank in the normal build; with `upper: true` they stay in the half the origin is in. A pointer into the middle of a file gets a `rewrites` entry to the start of the file and prints as `&file+N`: keep the file whole, do not split it for a label (core guides 08 and 10). The "pointer target(s) lie inside a file" error now says so.
+Run: the tile animation spec plus one `rewrites` operation (each step's source -> the start of its tiles file) and `{ "op": "file", "name": "<tiles file>", "sameBank": "tile_anims_1D", "upper": true }` for each tiles file, as a dry run. Expect: the rebuild is OK with no "Offset out of range", and the byte-exact test passes.
+
+## 2026-12-26 · terranigma-R10 · blocks rename
+`rename` also rewrites an `origin` that names the renamed block, its own or that of another block, so a block that is its own origin can be renamed without a `set` after it.
+Run: `[{"op":"rename","block":"<a block that is its own origin>","to":"<new name>"}]` with `--dry-run`. Expect: no "origin ... is not the name of a file or block", and the byte-exact test passing.
+
+## 2026-12-26 · robotrek-R4 · blocks pointer targets
+The hint for a pointer target without a label names the pointer (`<label> in <file>`) of each target. A target inside a file of files.json gets its own line, with the file, and no `types` spec: no label can be there, so the bytes at the pointer are most often not a pointer. Every rebuild error of the new state was already listed.
+Run: the dry run of `local/robotrek/specs/jp-unk36-end.json`. Expect: "2 pointer target(s) lie inside a file of files.json ...: 0E7FD0 in file bitmap_0E6B45 (pointer: map_meta_030000 ...)", after the 9 rebuild errors.
+
+## 2026-12-26 · blazer-R4 · blocks file rename
+`{ "op": "file", "name": "<old>", "rename": "<new>" }` renames a file of files.json. The entry keeps its place; its block note, the references to it and the text that mentions it (docs, notes) follow, and the old name goes to aliases.json. A region that extends this one keeps its own files.json: run the same spec there.
+Run: `[{"op":"file","name":"graphics_04B000","rename":"title_logo_tiles"}]` (blazer us) with `--dry-run`. Expect: "file graphics_04B000 -> title_logo_tiles", every label text identical, the byte-exact test passing, the docs and notes that mention it listed.
+
+## 2026-12-26 · terranigma-R8 · blocks type
+A `type` operation that makes a `binary_X` part Code (or a `code_X` / `loc_X` part Binary), X its start, also gives it the generated name of its new type: `code_X` (or `binary_X`). Its part note and the text that mentions it follow; a name of its own in names/ stays. A `type` of the type a part already has does only the rename, so a part that an earlier retype left misnamed clears `name-type` without a name of its own.
+Run: `[{"op":"type","part":"binary_0081DA","type":"Code"}]` (terranigma eu) with `--dry-run`. Expect: "name binary_0081DA -> code_0081DA", every label text identical, the byte-exact test passing.
+
+## 2026-12-26 · blazer-R5 · guide 08, return addresses
+A return address pushed with `LDA`/`PHA` for an `RTL` or `RTS` takes one `rewrites` entry per target, from the word (target - 1) to the target: every push of it then prints `&target-1`, which follows the target. The tools did not change. Guide 08, labels.json.
+Run: `[{"op":"rewrites","set":{"11541":11542}}]` (blazer jp) with `--dry-run`. Expect: the byte-exact test passing, 8 labels read differently (code_0FBB60, ...).
+
+## 2026-12-26 · rs1-R14 · guide 10, reads past the end of a file
+Guide 10 has a section on reads past the end of a file: how to prove the extra bytes are unused (VRAM, RAM, overwritten, a zero-fill test), and the rule that a harmless over-read is written in the notes of the reader and of the file, not fixed with a chain, a patch or a tool feature. The tools did not change.
+Run: read guide 10, "Reads past the end of a file". Expect: the steps and an example note.
+
+## 2026-12-26 · files.json, copdef.json · layout
+`blocks` writes files.json with one line per file and copdef.json with one line per command (its `conditions` one per line under it), as iog us has them, whatever layout the file had; keys keep their order. A file in another layout gets a warning, and `[]` rewrites blocks.json, files.json and copdef.json in that layout and changes nothing else. `json` adds a key next to one-line objects on one line.
+Run: `npm run blocks -- <a spec of []> --game=<game> --region=<region> --dry-run`. Expect: "format ... files.json: layout only, nothing else changed" (and copdef.json) where the layout differs; then without the dry run, the same JSON in one line per entry.
+
+## 2026-12-26 · rs1-R13 · labels on PEA
+A `labels.json` entry on the operand of a `PEA` no longer crashes the extract ("Cannot use 'in' operator ... &code_...-1"): the entry reads the word as the address itself, as on a 16-bit immediate, and no code is noted at the address after it. A `PEA` without an entry is read as before, as a return address (`$&label-1`). Guide 08, labels.json.
+Run: `{ "op": "labels", "set": { "<offset of the PEA operand>": "" } }` as a dry run. Expect: `PEA $&<label>` in the text, the byte-exact test passing.
+
+## 2026-12-26 · robotrek-R1 · blocks copdef
+`copdef` changes and removes (`null`) an entry whose name is not an identifier, such as `"59"` of a copdef named by hex ids. A new entry still needs an identifier as its name, so to rename one, remove it and set the new name with the same id in one operation.
+Run: `{ "op": "copdef", "set": { "59": { "id": 89, "parts": ["Byte", "&Code"] } } }` as a dry run (robotrek jp). Expect: no "the name must be an identifier".
+
+## 2026-12-26 · robotrek-R2 · merge, audit, blocks
+The block name of an extracted file is its name up to the first dot, whatever the file type's extension: `spritemap_0E8000.raw.sprite.asm` is `spritemap_0E8000`, not `spritemap_0E8000.raw`. `merge --check` finds the bank of such files in files.json, and `audit` and the `blocks` checks name them by their block.
+Run: `npm run merge -- --check --game=robotrek --region=us`. Expect: no "no strategy finds a bank" for a `.raw.sprite.asm` file.
+
+## 2026-12-26 · robotrek-R3 · blocks
+The ?INCLUDE closure check no longer calls a reference new when only the label it stands under is renamed, as the generated labels of a part retyped to a new struct are: a reference from the same file to the same label that had no ?INCLUDE before is known.
+Run: the dry run of a spec that retypes a part to a struct of another name. Expect: "none from a new reference" for pairs that were open before.
+
+## 2026-12-26 · blazer-R3 · blocks join-parts
+A joined Code part keeps its name in `names/`: a reference to its start (a pointer table, a JSR) still gets a label inside the routine, and that label keeps the name, as US prints `StartWalkUp` inside `StartIdleUp`. A joined data part loses its name as before, and references to it read `p+N`.
+Run: a dry run of `join-parts` of Code parts whose starts a pointer table names (blazer jp `jp-join-06.json`, without the joins already made). Expect: no "the text of N label(s) changes", the same number of labels before and after.
+
+## 2026-12-26 · evermore-R6 · audit --sanity
+`called-hex` leaves out a lone `#00` that code branches to: a `BRK` trap that the game stops at when a check fails. The assembler writes `BRK` with its signature byte, so the trap cannot be a 1-byte Code part; keep it a 1-byte Binary part with a note.
+Run: `npm run audit -- --sanity --game=evermore --region=us`. Expect: `binary_0F9E76`, `binary_0FB2AB` and `binary_0FB2DD` no longer under called-hex.
+
+## 2026-12-26 · audit --sanity
+New: counts where a map contradicts itself or says less than it knows (code hidden by types.json, called routines printed as hex, tables that run on into code, entries that do nothing, unread gaps), each with its reason and remedy. The byte-exact test sees none of these. Core guide 04, "Byte-exact is not mapped", and 06, "Read the gaps", say what a good map looks like and how to read a gap.
+Run: `npm run audit -- --sanity --game=<game> --region=<region>`. Expect: a `wrong` list that must reach 0, before you map new ground.
+
+## 2026-12-26 · blocks to-file
+`to-file` removes the types.json entries inside the range that becomes a file. They used to stay: 12,095 of the 12,127 dead entries of Terranigma came from there. Entries of earlier steps stay until you remove them.
+Run: one `types` operation that sets every `stale-types` offset of `audit --sanity --json=<path>` to null, with `--dry-run`. Expect: "0 generated label(s) gone" and the byte-exact test passing.
+
+## 2026-12-26 · rs1-R11 · blocks
+A part removed with `{ "op": "part", "remove": true }` whose first byte another part or a file starts at after the spec (a file moved back over it with `file` and a new `start`) no longer counts as a named label that disappears: its references print the new name at the same offset, and the text check reads them so. Its `names/` entry is dropped. The byte-exact test must pass.
+Run: the spec that removes `command_pool_index_end` and starts `command_pool_graphics_1c` at 929312, as a dry run (rs1 jp). Expect: "label command_pool_index_end goes to the part or file that starts at 929312 now", no "named label(s) disappear".
+
+## 2026-12-26 · rs1-R12 · layout
+Guide only. A chain starting at the start of a bank is not luck: the packer places chains before any other file, each at the start of its own page unless another chain took it. Core guide 10, "Layout on rebuild".
+Run: a normal build of rs1 jp. Expect: the log lines `Chain field_sprite_sheets_13: ... from 098000` and `Chain field_sprite_sheets_14: ... from 0A0000`.
+
 ## 2026-12-26 · evermore-R5 · register names
 The eight SNES register names made only of hex digits are now `A1B0_` to `A1B7_` (the DMA source banks, `$4304`-`$4374`): a Binary line `#A1B1` builds as the bytes $A1 $B1 again, not as $4314. Extracts that refer to those registers print the new names; a patch that writes `STA $A1B0` without a local `!A1B0` tag must write `$A1B0_`. `names` refuses a RAM name made only of hex digit pairs (`BEEF`).
 Run: the `sound-1` blocks dry run again (evermore us). Expect: no difference at 01AF8E, the byte-exact test passing.

@@ -145,9 +145,9 @@ export function detectBankDetailed(
     }
 
     // Strategy 2: the block's start address in <db>/blocks.json or <db>/files.json
-    // (file name = block name; sprite maps are `<name>.sprite.asm`)
+    // (file name = block name up to its first dot: `<name>.sprite.asm`, `<name>.raw.sprite.asm`)
     if (dbLookup) {
-        const key = fileName.replace(/\.sprite$/, '');
+        const key = fileName.replace(/\..*$/, '');
         const bank = dbLookup.get(fileName) ?? dbLookup.get(key);
         if (bank !== undefined) return { bank, strategy: 2 };
     }
@@ -199,10 +199,10 @@ export function listAsmFiles(dir: string): string[] {
     return out.sort();
 }
 
-/** Block name of an extracted file: the file name without `.asm` (and without `.sprite` for sprite maps). */
+/** Block name of an extracted file: the file name up to its first dot (`.asm`, `.sprite.asm`, `.raw.sprite.asm`: robotrek-R2). */
 export function blockNameOfFile(path: string): string {
     const name = path.split(/[\\/]/).pop()!;
-    return name.replace(/\.asm$/, '').replace(/\.sprite$/, '');
+    return name.replace(/\..*$/, '');
 }
 
 /** Bank file name from a bank number: "bank00.json", "bank0C.json", etc. */

@@ -52,6 +52,11 @@ describe('json: editText', () => {
         assert.equal(editText('{ "a": 1 }', ['b'], { set: { y: 2 } }), '{ "a": 1, "b": {"y":2} }');
     });
 
+    test('a new key next to one-line objects is one line too (copdef.json, files.json)', () => {
+        const text = '{\n  "A": {"id":0,"parts":[]},\n  "B": {"id":1,"parts":["Byte"]}\n}\n';
+        assert.equal(editText(text, ['C'], { set: { id: 2, parts: ['Word'] } }), text.replace('\n}', ',\n  "C": {"id":2,"parts":["Word"]}\n}'));
+    });
+
     test('removes a key, first, middle or last', () => {
         for (const key of ['command', 'entries']) {
             const out = editText(strings, ['DialogString', 'dictionaries', 'kanji1', key], { remove: true });

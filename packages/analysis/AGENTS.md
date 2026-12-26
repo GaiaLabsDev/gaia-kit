@@ -14,7 +14,9 @@ A baserom project describes a ROM in a database folder (`us/`, `jp/`, ...). `@ga
 5. Do not guess. State in a note what you verified and how (code read, trace, value seen in RAM), and mark what is still open.
 6. The exit code is 0 on success and 1 on any error.
 7. At the start of each session, find out whether the tools changed. In gaia-games `npm start <game>` says so, and prints what is new from `CHANGES.md` (next to this file) and which of your requests the tools now answer. If they changed, read what is new and run the gate once before your next change; if it passes, go on.
-8. Watch each command as it runs and read its whole output, also when it exits with 0. A warning you cannot explain, a count or a changed file you did not expect, or behavior that differs from this guide is an issue: write a request with the command, the spec, what you expected and what happened. Do not work around it. Go on with work that does not depend on it, and stop only when nothing is left or data was lost.
+8. A passing test is not a good map. `audit --sanity` says where the map contradicts itself; core guide 04, "Byte-exact is not mapped", says what good looks like and what to ask yourself every ten steps. Type a place for what its bytes are, never to satisfy a tool or because a log is silent.
+9. Watch each command as it runs and read its whole output, also when it exits with 0. A warning you cannot explain, a count or a changed file you did not expect, or behavior that differs from this guide is an issue: write a request with the command, the spec, what you expected and what happened. Do not work around it. Go on with work that does not depend on it, and stop only when nothing is left or data was lost.
+10. Keep a contiguous file whole. A pointer into its middle gets a `rewrites` entry to the start of the file and prints as `&file+N` (core guide 10, "A pointer into the middle of a file"). Split a file only when the bytes are another asset by their own evidence, never to give a pointer a label: each split adds files, names and constraints that the next reader must undo.
 
 The gate after each step:
 
@@ -26,7 +28,7 @@ npm run merge -- --check
 npm run names -- --check
 ```
 
-There are two builds. `npm test` is the byte-exact test of gaia-core: it rebuilds the extract alone (no `baserom/` patches, no modules) with every file and block pinned at its original place, and compares it with the original ROM. It must always pass. `npm run rebuild` is the normal build: it applies `baserom/`, drops filler and places blocks where it likes, so a block may group parts from anywhere in the ROM, by what they do. Organize `blocks.json` for it and for the people who read it. Never set `pinnedLayout` in `config.json` to make the test pass: the test sets it by itself. An unfinished region may have it so that its normal build boots, until its pointer tables are mapped.
+There are two builds. `npm test` is the byte-exact test of gaia-core: it rebuilds the extract alone (no `baserom/` patches, no modules) with every file and block pinned at its original place, and compares it with the original ROM. It must always pass. `npm run rebuild` is the normal build: it applies `baserom/`, drops filler and places blocks where it likes, so a block may group parts from anywhere in the ROM, by what they do. Organize `blocks.json` for it and for the people who read it. Never set `pinnedLayout` in `config.json` to make the test pass: the test sets it by itself. A region may have it so that its normal build boots, until its pointer tables are mapped.
 
 Names and notes never change either SHA-1. A regroup may change the normal build's SHA-1, never the test's result: `blocks` checks both.
 
@@ -44,6 +46,9 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | Find names and code that are likely wrong | `audit --suspects` |
 | Turn an emulator code/data log into Code parts | `census`, then `blocks` |
 | Fix a character of a string map, a struct member, a file type or a group | `json` |
+| Measure how much is mapped, supported and explained, and find what is not | `metrics` |
+| Record that you read a part and what you checked | `review` |
+| Keep what an emulator ran as evidence for the map | `trace` |
 
 `--region=<name>` selects another region of the project (pass it to the `--check` commands too), `--project=<dir>` another project folder.
 
@@ -72,14 +77,78 @@ audit --blocks           one row per block (add --group=<name>)
 audit --block=<name>     one block: its labels, notes, includes and references
 audit --matrix           file-to-file references, sorted by count (--top=N)
 audit --suspects         every place that is likely wrong although the bytes are right
+audit --sanity           where the map contradicts itself or leaves out what it knows, with reasons and remedies
 audit --json=<path>      the full report as JSON
 ```
 
 The byte-exact test cannot see a wrong name or note, or data that is typed `Code` and still comes out the same. `--suspects` lists where that is likely: code with a `BRK`, `WDM` or `STP`, and routines named like one of the main region whose instructions differ (extract both regions first). Read each. Rename what is another routine; for one that does the same in another way, write a part note in this region that says what differs, and it leaves the list.
 
+`--sanity` answers a question the byte-exact test cannot: does the map say what the bytes are? A ROM that is one `Binary` part passes the test. It prints a count for each check, why it matters, what to do, and the first places (`--top=N`, `--json=<path>` for all):
+
+| Check | Level | Finds |
+|---|---|---|
+| `hidden-code` | wrong | A part typed `Code` with a `Binary` entry in types.json: it prints as hex |
+| `called-hex` | wrong | A label that code calls, jumps or branches to, printed as hex. A lone `#00` is left out: a `BRK` trap that a failed check branches to, which the assembler cannot write as one byte; keep it a 1-byte Binary part with a note |
+| `name-type` | wrong | `binary_X` typed `Code`, `code_X` typed `Binary` |
+| `runs-on` | wrong | A table or list with code behind it in the same part. Records that can hold code are left out |
+| `binary-in-code` | read | A `Binary` entry of types.json inside a `Code` part, where the code before it does not end with RTS, RTL, RTI, JMP, JML, BRA, BRL, STP or WAI; the rest of a run of such hex counts too. Most are code a log did not see run; a BRK trap, inline arguments or a JSR that does not return stay data, with a note |
+| `stale-types` | wrong | types.json entries at an offset with no label |
+| `orphan-types` | read | `Binary` entries that alone make a label in the middle of a `Binary` part |
+| `islands` | read | `Binary` parts between two `Code` parts |
+| `binary` | read | `Binary` parts without a part note (a block note counts when the block is that one part) |
+| `unk-structs` | read | Structs named `unkN` |
+
+`wrong` must reach 0. `read` goes down by reading: core guide 06, "Read the gaps". To remove stale entries, take the offsets from the JSON report into one `types` operation (`{ "op": "types", "set": { "1234": null } }`); a script of yours may write that spec. All of them can go at once: no label changes. `orphan-types` can not: go bank by bank with `--dry-run`, and where the byte-exact test fails, read the place instead.
+
 The findings name the 2-byte references from other files to movable blocks (bank-base hazard R-2): the packer chooses the bank of such a block, so code that assumes the bank of its own may break. A reference whose bank the same routine also takes from that label (`LDA #$&x` with `LDA #$^x` or `#$*x`) moves with it and is not listed. A command of a string (`[TypingSoundStop]`) is never a reference, even where a routine has that name, and neither is a `!label` member of a module type for R-2.
 
 Prefer `--json` when you want to process the result. That file is the only thing audit ever writes.
+
+## metrics
+
+Read-only. Three numbers for a region, never added up, because each can be high while the others are not. It needs the ROM and a fresh extract; with the extract of the main region it also compares the two.
+
+```
+metrics                  the numbers, and the first places of each list (--top=N)
+metrics --json=<path>    the full report: every list, the numbers per group, a picture of the ROM
+metrics --test=pass      put the result of the byte-exact test into the report
+metrics --traces=<dir>   other traces than metrics/<game>/traces
+```
+
+| Number | Counts |
+|---|---|
+| **Mapped** | Bytes whose type says what they are, of all bytes of the ROM. The most specific entry decides: part, then types.json, then file. `Binary` and `Unknown` never count, nor does a table of pointers to `Binary`, which shares its part with what it points at. Filler counts when it is one value throughout |
+| **Accuracy** | Bytes that something independent supports, of the mapped ones. Code: reached from a CPU vector or from code a trace saw run, along branches, calls, COP operands and pointer tables. Data, text and files: something reached refers to them, and the range fits the type (a whole number of records; text without unknown bytes and with an end; a packed file that unpacks, packs and unpacks to the same) |
+| **Named** | Top-level labels with a name of their own. **Described** and **Reviewed** are in the report too |
+
+Work from its lists; each one names the places:
+
+- **Disputed:** the bytes speak against the type. A trace ran bytes typed as data, code holds a `BRK`, `WDM` or `STP`, or a file does not unpack. Settle these first.
+- **Does not fit:** reached, but the end or the type is wrong. Most are one record too long or too short.
+- **Nothing refers to it:** typed data without a reference. Mostly the map lacks a link, not the data a use: a pointer that is still a number (`labels`, `rewrites`, a pointer type in a struct), or a `chain`. Whole areas behind one missing link stay unverified, so the largest places come first.
+
+Low accuracy is not a wrong map. It says that nothing shows yet that the map is right. Do not raise a number by typing `Binary` as `Byte`: Mapped goes up and accuracy down, and the change is in the history.
+
+## review
+
+Records in `notes/<region>/reviews.json` that somebody read a part of blocks.json or a file of files.json. Only this command writes that file.
+
+```
+review <name>... --by=<handle or role> [--checked=type,name,note]     default: all three
+review <name>... --by=... --verified="<what shows that the type is right>"
+review <name>... --remove
+review --list                                                         every record, and which are void
+```
+
+A record counts until the start, end or type of the part changes, or an entry of `types.json` inside it. A file in its range is not covered: review it by its own name. `names` and `blocks` take a record along when they rename its part or file. `--verified` makes the bytes count as verified although nothing leads to them, so it needs a reason that another reader can check. It never overrules a dispute. Add `--person` only when a person did the reading: the two are counted apart. `--by` takes a handle or a role, never a person's name. Review what you read, not what you typed: a record for every part you touched is worth nothing.
+
+## trace
+
+```
+trace <file.cdl> --what="<what was played>" [--name=<name>]     writes metrics/<game>/traces/<region>-<name>.json
+```
+
+Keeps the ranges that ran in a Mesen2 code/data log, not the log. `metrics` counts them as evidence: code that ran is verified, with everything it leads to, and data that ran is disputed. Use a log of the original ROM only: a normal rebuild has its code elsewhere. A log of another ROM is refused by its CRC; one that has no CRC (0) needs `--unchecked`, when you know what it ran.
 
 ## names
 
@@ -153,14 +222,14 @@ The spec is an array of operations, applied in order. The tool extracts and rebu
 | `{ "op": "merge", "blocks": ["a", "b"], "into": "a" }` | One block from several. `scene`, `order`, `movable` and `group` must agree or be given. `"notes": "join"` joins block notes. |
 | `{ "op": "move-part", "parts": ["code_012345"], "to": "b" }` | Moves parts. For a new block add `"create": { "group": "library" }`; a new block of one part may be named like that part. |
 | `{ "op": "split-part", "part": "p", "at": 2612, "name": "q" }` | Cuts a part at a file offset. For code, `name` is the label printed at `at`, and the instruction before must end the routine. For data, a `name` that is already a label at `at` stays that label: references to it keep reading `@name`. Another name renames the label at `at`, so the check reports the old one as gone; give the label the extract has there (`code_0ECD15` at 970005 = 0x0ECD15). A name with six hex digits that are not `at` gets a warning. |
-| `{ "op": "join-parts", "part": "p", "with": "q", "type": "Code" }` | Undoes a wrong cut, or makes one part of two (one table): `q` must start where `p` ends. A name of `q` in `names/` is dropped, and a reference to `q` now reads `p+N`; the text check accepts that when the byte-exact test passes. A part note of `q` gets a warning: fold it into that of `p`. |
-| `{ "op": "type", "part": "p", "type": "Word" }` | Changes the type of a part. Add `"labels": "new"` when the type has pointers that create labels. The text of the part changes on purpose, also that of named labels inside it (up to the next part), and the byte-exact test checks the bytes. |
-| `{ "op": "to-file", "part": "p", "type": "Tilemap", "group": "system", "scene": "title" }` | Turns a `Binary` part into a file of `files.json`. |
+| `{ "op": "join-parts", "part": "p", "with": "q", "type": "Code" }` | Undoes a wrong cut, or makes one part of two (one table): `q` must start where `p` ends. A name of `q` in `names/` is dropped, and a reference to `q` now reads `p+N`; the text check accepts that when the byte-exact test passes. When `q` is a Code part its name stays: a reference to it still gets a label inside the routine, which keeps the name. A part note of `q` gets a warning: fold it into that of `p`. The same holds for a part that `part` with `remove` drops when, after the spec, another part or a file starts at its first byte (a file that a `file` op moved back over it): its references print the name of that part or file. |
+| `{ "op": "type", "part": "p", "type": "Word" }` | Changes the type of a part. Add `"labels": "new"` when the type has pointers that create labels. The text of the part changes on purpose, also that of named labels inside it (up to the next part), and the byte-exact test checks the bytes. A part with the generated name of the other kind (`binary_X` typed Code, `code_X` or `loc_X` typed Binary, X its start) takes the generated name of its type, with its part note and the text that mentions it; a `type` of the type it already has does only that, which clears `name-type` of `audit --sanity` for a part nobody has read yet. A name of its own in names/ stays. |
+| `{ "op": "to-file", "part": "p", "type": "Tilemap", "group": "system", "scene": "title" }` | Turns a `Binary` part into a file of `files.json`. The types.json entries inside it are removed: a file has no labels. |
 | `{ "op": "file-tail", "file": "f", "at": 828176, "name": "rest", "type": "Byte", "block": "rest_block", "group": "system" }` | Ends a file at `at`; the bytes after it become a part of a new block. |
-| `{ "op": "file", "name": "f", "end": 973309 }` | Edits a file of `files.json` in place (`start`, `end`, `type`, `compressed`, `group`, `scene`, `view` (how a program shows it, core guide 10, "Views"; `null` removes it), and `chain` / `upper`, `null` removes them: `{ "op": "file", "name": "sfx00", "chain": "sfx", "upper": false }` ties records a loader walks one after another, see core guide 10, "Chains"; the files of a chain must lie back to back in the order of their start, in HiROM also on into the same half of the next bank, with one `upper`, each starting in that half). A new name with `group`, `scene`, `start`, `end` and `type` adds one; `{ "op": "file", "name": "f", "remove": true }` removes one. The type must be in `fileTypes.json`. A file may not overlap another file or a part; a split file (`"split": true`) covers only the 32 KiB halves whose bit 15 is that of its start. |
+| `{ "op": "file", "name": "f", "end": 973309 }` | Edits a file of `files.json` in place (`start`, `end`, `type`, `compressed`, `group`, `scene`, `view` (how a program shows it, core guide 10, "Views"; `null` removes it), `sameBank` (a block that is not movable, or a file with `?BANK`, whose bank the file is placed in, for data reached by 2-byte addresses or offsets from it), and `chain` / `upper` / `split`, `null` removes them: `{ "op": "file", "name": "sfx00", "chain": "sfx", "upper": false }` ties records a loader walks one after another, see core guide 10, "Chains"; the files of a chain must lie back to back in the order of their start, in HiROM also on into the same half of the next bank, with one `upper`, each starting in that half). A new name with `group`, `scene`, `start`, `end` and `type` adds one; `{ "op": "file", "name": "f", "remove": true }` removes one. `{ "op": "file", "name": "graphics_04B000", "rename": "title_logo_tiles" }` renames one, alone in its operation: the entry keeps its place, and its block note, the references to it and the text that mentions it (docs, notes) follow; the old name goes to aliases.json. A region that extends this one keeps its own files.json: run the same spec there. The type must be in `fileTypes.json`. A file may not overlap another file or a part; a split file (`"split": true`, HiROM: a record that goes on in the same half of the next bank, such as one of a chain) covers only the 32 KiB halves whose bit 15 is that of its start, and its `end` lies in the next bank. |
 | `{ "op": "add-block", "block": "b", "group": "system", "parts": { "p": { "start": 973312, "end": 974144, "type": "&sprite_set" } } }` | Adds a block over bytes no block or file covers; also `scene`, `movable`, `order`. Parts take `start`, `end`, `type`, `order` and the direct page keys. |
 | `{ "op": "part", "part": "p", "end": 326007 }` | Edits a part in place: `start`, `end`, `type`; `to` (and `create`, as in `move-part`) moves it to another block; `{ "op": "part", "part": "p", "remove": true }` drops it (a block left without parts goes too). No new overlap with another part or a file; generated labels may come and go, and the byte-exact test must pass after it. |
-| `{ "op": "rename", "block": "lib_0100", "to": "text_renderer" }` | Renames a block and its mentions. A block of one part may take the name of that part; the name of any other part is refused. A block named like a part may get more parts later (gaia-core reads it either way). |
+| `{ "op": "rename", "block": "lib_0100", "to": "text_renderer" }` | Renames a block and its mentions, and an `origin` that names it (its own or another block's). A block of one part may take the name of that part; the name of any other part is refused. A block named like a part may get more parts later (gaia-core reads it either way). |
 | `{ "op": "set", "blocks": ["a", "b"], "scene": "engine", "order": 3, "movable": true }` | Sets properties, also `group`, `base` and `origin` (the file or block a table of 2-byte offsets counts from, core guide 08; not together with `base`). `null` removes one. |
 | `{ "op": "set", "blocks": ["field_main"], "direct": 6144 }` or `{ "op": "set", "parts": ["p"], "index": 0, "indexY": 768 }` | gaia-core direct page names: `direct` is D at the start of each routine, `index`/`indexY` the base of the slot in X/Y. On a block or on parts (a part's value wins; parts take only these three). The text changes on purpose, so the rebuild must stay byte-identical. |
 
@@ -172,7 +241,7 @@ When a change makes a block grow, the error says where: "No bank has room for ch
 
 To see why a verified state fails, run `blocks` with `GAIA_BLOCKS_KEEP=1`: it keeps the scratch folder (it prints the path), with the extracts, the ROMs and the logs of the tools (`extract.log`, `rebuild.log`, `byte-exact.log`: which files the pinned layout could not keep in place).
 
-`blocks.json` keeps its form: a block of one part written without `parts` (`"b": { "start": 1, "end": 2, "type": "Code" }`) stays so. `blocks` writes blocks.json in the canonical layout (4-space indent, one line per part and per one-part block); a file in another layout gets a warning, and a spec of no operations (`[]`) rewrites it in that layout and changes nothing else (the dry run says "layout only, 0 blocks changed"). `files.json` keeps, section by section, its indent and entry style. `to-file` leaves the block's other parts in the block, on both sides of the hole.
+`blocks.json` keeps its form: a block of one part written without `parts` (`"b": { "start": 1, "end": 2, "type": "Code" }`) stays so. `blocks` writes blocks.json in the canonical layout (4-space indent, one line per part and per one-part block), files.json with one line per file (4-space indent, `"name": {"start":1,"end":2,"type":"Bitmap"}`) and copdef.json with one line per command (2-space indent, `"Name": {"id":0,"parts":["Byte"]}`, and the `conditions` of a command one per line under it), as iog us has them; keys keep the order of the file. A file in another layout gets a warning, and a spec of no operations (`[]`) rewrites the three in that layout and changes nothing else (the dry run says "layout only, nothing else changed"). `json` adds a key next to one-line objects on one line too. `to-file` leaves the block's other parts in the block, on both sides of the hole.
 
 Five operations change how the extractor reads the ROM instead of the blocks: never write `types.json`, `overrides.json`, `copdef.json`, `rewrites.json` or `labels.json` with a script.
 
@@ -235,6 +304,6 @@ It cuts only `Binary` parts: a run inside a part already typed `Code` is left as
 
 `--targets=<json>` adds what the log cannot show: `branchTargets` (hex offsets of code that is reached in a way the census does not follow, such as a pointer in a COP operand), `pointerTargets` (routines that are pointed at but never ran: a Code part up to the first `RTS`, `RTL`, `RTI`, `JMP`, `JML`, `BRA` or `BRL`, with 16-bit M and X), `keepLabels` (data labels the code refers to, which must stay `binary_X`) `keepRanges` (`{ "X": "Y" }`: data inside a Code run) and `redecide` (labels whose type in `types.json` goes, so that `--resolve` decides them again: after a census that typed them wrongly). Labels typed `Code` in `types.json` count as branch targets. The code from a branch target ends at the next code, the end of the page, or the end of its part, whichever comes first: a part after it, such as padding, stays as it is.
 
-`--resolve` then tries the spec in a scratch folder, again and again. Code discovery follows references out of executed code and may decode data; each pass types as `Binary` the start of every never-executed label that holds an instruction real code cannot have (a COP id without a definition, `WDM`, `STP`, and `BRK` unless the game uses it), then once those that executed code does not reach. That second step is skipped when it would type more than `--unreached-max` percent (25) of the decoded labels, because with a thin log most real code is "not reached"; `--no-unreached` turns it off. When none is left it runs the byte-exact test: a branch into `Binary` types its target `Code`, an error inside never-executed code types that label `Binary`, and so does a block that grows ("No bank has room for <chunk>"): the never-executed label whose instruction needs bytes of the next part (a `JSR` decoded from the last two bytes of a part, a COP whose operands run on) is typed `Binary`, and only when there is none, the label that holds the last instruction of the block. One pass settles every error the test lists. It stops when the test passes (or after `--max`, 30, passes, or at an error it cannot settle, such as a duplicate label, whose places it names) and adds a `types` operation to the spec. `Binary` keeps the bytes, so a wrong decision only hides code. `--log` appends every decision with its reason to a Markdown table.
+`--resolve` then tries the spec in a scratch folder, again and again. Code discovery follows references out of executed code and may decode data; each pass types as `Binary` the start of every never-executed label that holds an instruction real code cannot have (a COP id without a definition, `WDM`, `STP`, and `BRK` unless the game uses it), then once those that executed code does not reach. That second step is skipped when it would type more than `--unreached-max` percent (25) of the decoded labels, because with a thin log most real code is "not reached"; `--no-unreached` turns it off. When none is left it runs the byte-exact test: a branch into `Binary` types its target `Code`, an error inside never-executed code types that label `Binary`, and so does a block that grows ("No bank has room for <chunk>"): the never-executed label whose instruction needs bytes of the next part (a `JSR` decoded from the last two bytes of a part, a COP whose operands run on) is typed `Binary`, and only when there is none, the label that holds the last instruction of the block. One pass settles every error the test lists. It stops when the test passes (or after `--max`, 30, passes, or at an error it cannot settle, such as a duplicate label, whose places it names) and adds a `types` operation to the spec. `Binary` keeps the bytes, so a wrong decision only hides code. What it gives is a list of places to read, not a result: "never executed" and "not reached" say nothing about what the bytes are. Read them and the gaps between the runs before you go on (core guide 06, "Read the gaps"). `--log` appends every decision with its reason to a Markdown table.
 
 Read the spec, then `blocks <spec.json> --dry-run` and `blocks <spec.json>`.

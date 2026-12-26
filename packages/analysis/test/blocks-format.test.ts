@@ -1,6 +1,7 @@
 // The formats `blocks` reads and writes: one-part blocks, files.json layouts, type names with a bank suffix.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeCopdef } from '../src/lib/json-layout.ts';
 import { normalizeBlocks, planBlocks, applyBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson } from './helpers.ts';
@@ -64,28 +65,33 @@ describe('one-part blocks', () => {
     });
 });
 
-describe('files.json layout', () => {
+describe('files.json and copdef.json layout', () => {
+    const canon = '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2,"type":"Bitmap"},\n            "b": {"start":2,"end":3,"type":"Bitmap"}\n        }\n    }\n}\n';
+    test('a file in the layout of iog us keeps it', () => assert.equal(serializeFiles(JSON.parse(canon), canon), canon));
     for (const [what, text] of [
-        ['compact entries, 4 spaces', '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2,"type":"Bitmap"},\n            "b": {"start":2,"end":3,"type":"Bitmap"}\n        }\n    }\n}\n'],
-        ['spaced entries, 2 spaces', '{\n  "gfx": {\n    "s": {\n      "a": { "start": 1, "end": 2, "type": "Bitmap" }\n    }\n  }\n}\n'],
-        ['groups in different styles', '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2}\n        }\n    },\n    "sfx": {\n      "": {\n        "b": { "start": 3, "end": 4 }\n      }\n    }\n}\n'],
-        ['multi-line entries', JSON.stringify({ gfx: { '': { a: { start: 1, end: 2 } } } }, null, 4) + '\n'],
+        ['spaced entries, 2 spaces', '{\n  "gfx": {\n    "": {\n      "a": { "start": 1, "end": 2, "type": "Bitmap" },\n      "b": { "start": 2, "end": 3, "type": "Bitmap" }\n    }\n  }\n}\n'],
+        ['multi-line entries', JSON.stringify(JSON.parse(canon), null, 2) + '\n'],
     ] as const) {
-        test(`round-trips ${what}`, () => assert.equal(serializeFiles(JSON.parse(text), text), text));
+        test(`rewrites ${what} one line per file`, () => assert.equal(serializeFiles(JSON.parse(text), text), canon));
     }
 
-    test('an edited entry keeps its place and style', () => {
-        const text = '{\n    "gfx": {\n        "": {\n            "a": { "start": 1, "end": 2 },\n            "b": { "start": 2, "end": 3 }\n        }\n    }\n}\n';
+    test('keys keep the order of the text, new ones follow', () => {
+        const text = '{\n    "g": {\n        "": {\n            "13": {"start":3,"end":4},\n            "02": {"start":1,"end":2}\n        }\n    }\n}\n';
         const files = JSON.parse(text);
-        files.gfx[''].a.end = 5;
-        assert.equal(serializeFiles(files, text), text.replace('"end": 2', '"end": 5'));
+        files.g['']['1'] = { start: 5, end: 6 };
+        assert.equal(serializeFiles(files, text), text.replace('{"start":1,"end":2}\n', '{"start":1,"end":2},\n            "1": {"start":5,"end":6}\n'));
     });
 
-    test('a new group takes the style of the first', () => {
-        const text = '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2}\n        }\n    }\n}\n';
-        const files = JSON.parse(text);
-        files.unused = { '': { filler: { start: 2, end: 3 } } };
-        assert.equal(serializeFiles(files, text), text.replace(/\n}\n$/, ',\n    "unused": {\n        "": {\n            "filler": {"start":2,"end":3}\n        }\n    }\n}\n'));
+    test('copdef.json: one command per line, in the order of the file', () => {
+        const text = '{\n  "13": {\n    "id": 19,\n    "parts": []\n  },\n  "Go": {\n    "id": 0,\n    "parts": [\n      "&Code"\n    ],\n    "halt": true\n  }\n}\n';
+        const want = '{\n  "13": {"id":19,"parts":[]},\n  "Go": {"id":0,"parts":["&Code"],"halt":true}\n}\n';
+        assert.equal(writeCopdef(JSON.parse(text), text), want);
+        assert.equal(writeCopdef(JSON.parse(want), want), want);
+        assert.equal(writeCopdef({}), '{}\n');
+        const cond = { id: 12, parts: ['Word', '&Code'], conditions: [{ offset: 2, value: 64, parts: ['Word'] }, { offset: 1, value: 8, parts: [] }], halt: true };
+        const withCond = '{\n  "If": {"id":12,"parts":["Word","&Code"],"conditions":[\n    {"offset":2,"value":64,"parts":["Word"]},\n    {"offset":1,"value":8,"parts":[]}\n  ],"halt":true}\n}\n';
+        assert.equal(writeCopdef({ If: cond }), withCond);
+        assert.equal(writeCopdef(JSON.parse(withCond), withCond), withCond);
     });
 });
 
@@ -122,6 +128,24 @@ describe('blocks: file and add-block', () => {
         } finally { r.cleanup(); }
         const gone = await plan([{ op: 'file', name: 'a', remove: true }], files);
         try { assert.deepEqual(gone.errors, []); assert.equal(gone.plan!.w.files.gfx, undefined); } finally { gone.cleanup(); }
+    });
+
+    test('a file takes a new name in its place (blazer-R4)', async () => {
+        const two = { gfx: { '': { a: { start: 1000, end: 2000, type: 'Bitmap' }, b: { start: 2000, end: 2100, type: 'Bitmap' } } } };
+        const r = await plan([{ op: 'file', name: 'a', rename: 'title_logo' }], two);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(Object.keys(r.plan!.w.files.gfx['']), ['title_logo', 'b']);
+            assert.deepEqual([...r.plan!.w.partRenames], [['a', 'title_logo']]);
+        } finally { r.cleanup(); }
+        for (const [ops, message] of [
+            [[{ op: 'file', name: 'a', rename: 'b' }], /already the name of a file, block or part/],
+            [[{ op: 'file', name: 'a', rename: 'c', end: 1500 }], /comes alone/],
+            [[{ op: 'file', name: 'x', rename: 'c' }], /does not exist/],
+        ] as [unknown[], RegExp][]) {
+            const q = await plan(ops, two);
+            try { assert.match(q.errors.join('\n'), message); } finally { q.cleanup(); }
+        }
     });
 
     test('a file of an unknown type, or one that is not there, is refused', async () => {
@@ -195,6 +219,30 @@ describe('chains', () => {
         } finally { r.cleanup(); }
         const off = await plan([{ op: 'file', name: 'sfx13', chain: null, upper: null }], sfx({ chain: 'sfx', upper: false }));
         try { assert.deepEqual(off.errors, []); assert.deepEqual(off.plan!.w.files.sfx[''].sfx13, { start: 357364, end: 395201, type: 'Sound', split: true }); } finally { off.cleanup(); }
+    });
+
+    test('the file op adds a split record across a bank, and sets and removes split (terranigma-R11)', async () => {
+        const add = { op: 'file', name: 'sfx15', group: 'sfx', start: 396000, end: 460768, type: 'Sound', split: true, chain: 'sfx', upper: false };
+        const r = await plan([add], sfx({ chain: 'sfx', upper: false }));
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.files.sfx[''].sfx15, { start: 396000, end: 460768, type: 'Sound', upper: false, split: true, chain: 'sfx' });
+            assert.deepEqual(fileRanges(r.plan!.w.files.sfx[''].sfx15), [[396000, 425984], [458752, 460768]]);
+            assert.deepEqual(chainErrors(r.plan!.w.files, 16), []);
+        } finally { r.cleanup(); }
+        const off = await plan([{ op: 'file', name: 'sfx13', split: null }], sfx());
+        try { assert.deepEqual(off.errors, []); assert.equal('split' in off.plan!.w.files.sfx[''].sfx13, false); } finally { off.cleanup(); }
+        const bad = await plan([{ op: 'file', name: 'sfx12', split: false }], sfx());
+        try { assert.match(bad.errors[0], /'split' must be true or null/); } finally { bad.cleanup(); }
+    });
+
+    test('the file op sets and removes sameBank (terranigma-R12)', async () => {
+        const r = await plan([{ op: 'file', name: 'sfx12', sameBank: 'sound_engine', upper: true }], sfx());
+        try { assert.deepEqual(r.errors, []); assert.deepEqual(r.plan!.w.files.sfx[''].sfx12, { start: 352000, end: 357364, type: 'Sound', upper: true, sameBank: 'sound_engine' }); } finally { r.cleanup(); }
+        const off = await plan([{ op: 'file', name: 'sfx12', sameBank: null }], sfx({ sameBank: 'sound_engine' }));
+        try { assert.deepEqual(off.errors, []); assert.equal('sameBank' in off.plan!.w.files.sfx[''].sfx12, false); } finally { off.cleanup(); }
+        const bad = await plan([{ op: 'file', name: 'sfx12', sameBank: true }], sfx());
+        try { assert.match(bad.errors[0], /'sameBank' must be/); } finally { bad.cleanup(); }
     });
 
     test('a file already in its chain is left as it is', async () => {
@@ -357,6 +405,36 @@ describe('blocks: a block named like its only part', () => {
             assert.deepEqual(r.errors, []);
             assert.equal(r.plan!.w.blocks.engine.tail_block, undefined);
             assert.deepEqual(Object.keys(r.plan!.w.blocks.engine.diary_tail.parts), ['diary_tail']);
+        } finally { r.cleanup(); }
+    });
+
+    test('rename takes the origin that names the block along (terranigma-R10)', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'diary_tail', to: 'tail_block', create },
+            { op: 'set', block: 'tail_block', origin: 'tail_block' },
+            { op: 'rename', block: 'tail_block', to: 'diary_tail' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.equal(r.plan!.w.blocks.engine.diary_tail.origin, 'diary_tail');
+        } finally { r.cleanup(); }
+    });
+
+    test('a type change gives a part with a generated name the generated name of its new type (terranigma-R8)', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'binary_009C72' },
+            { op: 'type', part: 'binary_009C72', type: 'Code' },
+            { op: 'split-part', part: 'code_009C72', at: 40060, name: 'binary_009C7C' },
+            { op: 'part', part: 'binary_009C7C', type: 'Code' },
+            { op: 'type', part: 'binary_009C7C', type: 'Code' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, []);
+            const parts = Object.values<any>(r.plan!.w.blocks.engine).flatMap(b => Object.keys(b.parts));
+            assert.ok(parts.includes('code_009C72') && !parts.includes('binary_009C72'));
+            // a part already Code takes its name with a type operation of the same type
+            assert.ok(parts.includes('code_009C7C') && !parts.includes('binary_009C7C'));
+            assert.deepEqual([...r.plan!.w.partRenames], [['binary_009C72', 'code_009C72'], ['binary_009C7C', 'code_009C7C']]);
         } finally { r.cleanup(); }
     });
 

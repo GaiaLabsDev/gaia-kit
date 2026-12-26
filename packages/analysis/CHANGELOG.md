@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.2.0 (2026-12-26)
+
+- guide: a pointer into the middle of a file gets a rewrite, not a split
+- blocks file: sameBank, for files reached by offsets from a fixed block
+- analysis: a review covers only what was read, and moves with a rename
+- audit --sanity: binary-in-code, Binary entries that the code before runs into
+- blocks file: a split key for a HiROM record across a bank
+- analysis: metrics, review and trace: how much of a region is mapped, supported and explained
+- guide 08: a rewrites entry per target for pushed return addresses
+- guide 10: reads past the end of a file
+- blocks file: rename a file of files.json, with its note, references and mentions
+- CHANGES: blazer-R5
+- AGENTS.md: type row in its columns
+- blocks type: a part with the generated name of the other kind takes that of its type
+- blocks: pointer targets without a label name the pointer, and a target inside a file gets no types spec
+- blocks rename: an origin that names the renamed block follows it
+- blocks: copdef.json conditions one per line under the command
+- blocks: files.json and copdef.json one line per entry, as iog us has them
+- audit --sanity: a lone $00 that code branches to is a BRK trap
+- blocks join-parts: a joined Code part keeps its name
+- blocks copdef: an entry that exists may keep a name that is not an identifier
+- blocks: a reference renamed by a retype is not a new ?INCLUDE gap
+- merge, audit, blocks: the block name of a file ends at its first dot
+- labels on a PEA operand: the word is the address itself
+- blocks to-file takes the types.json entries of its range along
+- audit --sanity: where a map contradicts itself; census leaves out idle types
+- guide: a chain starts at its own page start, by rule
+- blocks: a removed part's references go to the part or file that now starts at its first byte
+
 ## 0.1.3 (2026-12-26)
 
 - guide: a free layout that fails needs references, not a packer feature

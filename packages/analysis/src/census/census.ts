@@ -509,6 +509,8 @@ export async function runCensus(project: Project, cdlPath: string, options: Cens
             if (i >= 0) ops[i] = { op: 'types', set }; else ops.push({ op: 'types', set });
         }
         console.log(`Resolve: ${Object.keys(r.added).length} label type(s); byte-exact test ${r.passed ? 'passes' : `does not pass yet: ${r.message}`}`);
+        const binary = Object.values(r.added).filter(t => t === 'Binary').length;
+        if (binary) console.log(`  ${binary} of them Binary: "not executed" or "not reached" is no evidence that a place is data. Read them, and the gaps between the runs, before the census step counts as done (audit --sanity)`);
         if (options.log) {
             const path = resolve(options.log);
             mkdirSync(dirname(path), { recursive: true });

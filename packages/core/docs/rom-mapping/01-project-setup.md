@@ -78,7 +78,7 @@ All fields are described in [12](12-header-and-checksum.md).
 
 ## A second region
 
-Add it to `regions` in `game.json`, with `"extends": "us"` and `"unfinished": true`, and give it `regions/<region>/config.json` and `blocks.json`. [17](17-game-folders.md#what-a-region-takes-from-the-one-it-extends) lists what it takes over. To get its config and first blocks, run `npm run new` under a temporary ID, move the two files, and delete that folder. Port the map from the finished region, see [04](04-workflow-and-gates.md).
+`npm run new <game> <region> --extends=us` adds it: the header, the vectors and the facts of the ROM go into `game.json`, `config.json` and one `Binary` part per bank. [17](17-game-folders.md#what-a-region-takes-from-the-one-it-extends) lists what it takes over from the other region. Port the map from the finished region, see [04](04-workflow-and-gates.md).
 
 ## Scripts for one game
 
