@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · files.json, copdef.json · layout
+`blocks` writes files.json with one line per file and copdef.json with one line per command (its `conditions` one per line under it), as iog us has them, whatever layout the file had; keys keep their order. A file in another layout gets a warning, and `[]` rewrites blocks.json, files.json and copdef.json in that layout and changes nothing else. `json` adds a key next to one-line objects on one line.
+Run: `npm run blocks -- <a spec of []> --game=<game> --region=<region> --dry-run`. Expect: "format ... files.json: layout only, nothing else changed" (and copdef.json) where the layout differs; then without the dry run, the same JSON in one line per entry.
+
 ## 2026-12-26 · rs1-R13 · labels on PEA
 A `labels.json` entry on the operand of a `PEA` no longer crashes the extract ("Cannot use 'in' operator ... &code_...-1"): the entry reads the word as the address itself, as on a 16-bit immediate, and no code is noted at the address after it. A `PEA` without an entry is read as before, as a return address (`$&label-1`). Guide 08, labels.json.
 Run: `{ "op": "labels", "set": { "<offset of the PEA operand>": "" } }` as a dry run. Expect: `PEA $&<label>` in the text, the byte-exact test passing.

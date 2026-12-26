@@ -141,6 +141,7 @@ import { denormalizeBlocks, normalizeBlocks, verifyRegroup } from './blocks-veri
 export { normalizeBlocks };
 import { DatabaseEdits, TYPE_NAME } from './database-edit.ts';
 import { JsonEdits, JSON_OP_KEYS } from '../json/json-edit.ts';
+import { writeCopdef, writeFiles } from '../lib/json-layout.ts';
 import type { BlocksFile, Snapshot } from './blocks-verify.ts';
 import { relPath } from '../project.ts';
 import type { Project } from '../project.ts';
@@ -977,55 +978,9 @@ export function fileOverlaps(blocks: BlocksFile, files: Work['files']): string[]
     return errors;
 }
 
-/**
- * files.json in the format the project keeps it. A file of one-line entries keeps, group by group and scene by scene, the
- * indent it has and the form of its entries (`{"start":1,"end":2}` or `{ "start": 1, "end": 2 }`): tools have added
- * sections in another form, and an edit must not rewrite them. A file of multi-line entries is written with its indent.
- */
+/** files.json in the layout of lib/json-layout.ts: one line per file, keys in the order `original` has them. */
 export function serializeFiles(files: Work['files'], original: string): string {
-    const q = JSON.stringify;
-    interface Style { g: string; s: string; e: string; compact: boolean }
-    const styles = new Map<string, Style>();
-    let first: Style | null = null;
-    let depth = 0, group = '', scene = '', gi = '', si = '';
-    for (const line of original.split(/\r?\n/)) {
-        const t = line.trim();
-        if (t === '{' && depth === 0) { depth = 1; continue; }
-        if (t.startsWith('}')) { depth--; continue; }
-        const m = /^(\s*)"((?:[^"\\]|\\.)*)":\s*(.*?),?$/.exec(line);
-        if (!m) continue;
-        if (m[3] === '{') {
-            if (depth === 1) { group = JSON.parse(`"${m[2]}"`); gi = m[1]; }
-            else if (depth === 2) { scene = JSON.parse(`"${m[2]}"`); si = m[1]; }
-            depth++;
-            continue;
-        }
-        if (depth === 3 && m[3].startsWith('{') && m[3].endsWith('}')) {
-            const st: Style = { g: gi, s: si, e: m[1], compact: !m[3].startsWith('{ "') };
-            first ??= st;
-            if (!styles.has(`${group}\u0000${scene}`)) styles.set(`${group}\u0000${scene}`, st);
-            if (!styles.has(group)) styles.set(group, st);
-        }
-    }
-    if (first === null) return JSON.stringify(files, null, /^( +|\t)"/m.exec(original)?.[1] ?? '  ') + '\n';
-    const entry = (e: Record<string, any>, compact: boolean) => compact ? q(e) : `{ ${Object.entries(e).map(([k, v]) => `${q(k)}: ${q(v)}`).join(', ')} }`;
-    const lines: string[] = ['{'];
-    const groups = Object.entries(files);
-    groups.forEach(([g, scenes], gIx) => {
-        const gs = styles.get(g) ?? first!;
-        lines.push(`${gs.g}${q(g)}: {`);
-        const sc = Object.entries(scenes);
-        sc.forEach(([s, members], sIx) => {
-            const ss = styles.get(`${g}\u0000${s}`) ?? gs;
-            lines.push(`${ss.s}${q(s)}: {`);
-            const m = Object.entries(members);
-            m.forEach(([n, e], i) => lines.push(`${ss.e}${q(n)}: ${entry(e, ss.compact)}${i < m.length - 1 ? ',' : ''}`));
-            lines.push(`${ss.s}}${sIx < sc.length - 1 ? ',' : ''}`);
-        });
-        lines.push(`${gs.g}}${gIx < groups.length - 1 ? ',' : ''}`);
-    });
-    lines.push('}');
-    return lines.join('\n') + '\n';
+    return writeFiles(files, original);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- command
@@ -1053,6 +1008,9 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     const filesText = existsSync(filesJsonPath) ? readFileSync(filesJsonPath, 'utf-8') : '{}\n';
     const currentFiles = JSON.parse(filesText) as Record<string, Record<string, Record<string, any>>>;
     for (const scenes of Object.values(currentFiles)) for (const scene of Object.values(scenes)) for (const name of Object.keys(scene)) fileNames.add(name);
+    if (existsSync(filesJsonPath) && withEol(serializeFiles(currentFiles, filesText), eolOf(filesText)) !== filesText) warnings.push(`${project.db}/files.json is not in the canonical format (one line per file); the tool will rewrite it in that format (a spec of no operations, [], does only that)`);
+    const copdefPath = join(project.dbDir, 'copdef.json');
+    if (existsSync(copdefPath)) { const c = readFileSync(copdefPath, 'utf-8'); if (withEol(writeCopdef(JSON.parse(c), c), eolOf(c)) !== c) warnings.push(`${project.db}/copdef.json is not in the canonical format (one line per command); a spec of no operations, [], rewrites it in that format`); }
     const fileTypes = project.fileTypes ?? JSON.parse(readFileSync(join(project.dbDir, 'fileTypes.json'), 'utf-8')) as Record<string, unknown>;
     const db = await project.loadDb();
 
@@ -1160,12 +1118,18 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w } = plan;
 
     if (!w.changed && raw.length === 0) {
-        // a spec of no operations puts blocks.json into the canonical format: the same JSON, so nothing to verify
-        const out = withEol(writeBlocks(current, flatBlocks, knownBlocks), blocksEol);
-        if (out !== blocksText) {
-            console.log('  format   blocks.json: layout only, 0 blocks changed');
-            if (!options.dryRun) writeFileAtomic(blocksPath, out);
-            result.filesChanged.push(relPath(project, blocksPath));
+        // a spec of no operations puts blocks.json, files.json and copdef.json into the canonical format: the same JSON, so nothing to verify
+        const layout: [string, string, string][] = [[blocksPath, blocksText, withEol(writeBlocks(current, flatBlocks, knownBlocks), blocksEol)]];
+        if (existsSync(filesJsonPath)) layout.push([filesJsonPath, filesText, withEol(serializeFiles(currentFiles, filesText), eolOf(filesText))]);
+        const copdefPath = join(project.dbDir, 'copdef.json');
+        if (existsSync(copdefPath)) { const c = readFileSync(copdefPath, 'utf-8'); layout.push([copdefPath, c, withEol(writeCopdef(JSON.parse(c), c), eolOf(c))]); }
+        const changed = layout.filter(([, before, after]) => before !== after);
+        if (changed.length > 0) {
+            for (const [path, , out] of changed) {
+                console.log(`  format   ${relPath(project, path)}: layout only, nothing else changed`);
+                if (!options.dryRun) writeFileAtomic(path, out);
+                result.filesChanged.push(relPath(project, path));
+            }
             result.warnings.length = 0;
             result.ok = true;
             return report(project, result, options);

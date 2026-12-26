@@ -1,6 +1,7 @@
 // The formats `blocks` reads and writes: one-part blocks, files.json layouts, type names with a bank suffix.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeCopdef } from '../src/lib/json-layout.ts';
 import { normalizeBlocks, planBlocks, applyBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson } from './helpers.ts';
@@ -64,28 +65,33 @@ describe('one-part blocks', () => {
     });
 });
 
-describe('files.json layout', () => {
+describe('files.json and copdef.json layout', () => {
+    const canon = '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2,"type":"Bitmap"},\n            "b": {"start":2,"end":3,"type":"Bitmap"}\n        }\n    }\n}\n';
+    test('a file in the layout of iog us keeps it', () => assert.equal(serializeFiles(JSON.parse(canon), canon), canon));
     for (const [what, text] of [
-        ['compact entries, 4 spaces', '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2,"type":"Bitmap"},\n            "b": {"start":2,"end":3,"type":"Bitmap"}\n        }\n    }\n}\n'],
-        ['spaced entries, 2 spaces', '{\n  "gfx": {\n    "s": {\n      "a": { "start": 1, "end": 2, "type": "Bitmap" }\n    }\n  }\n}\n'],
-        ['groups in different styles', '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2}\n        }\n    },\n    "sfx": {\n      "": {\n        "b": { "start": 3, "end": 4 }\n      }\n    }\n}\n'],
-        ['multi-line entries', JSON.stringify({ gfx: { '': { a: { start: 1, end: 2 } } } }, null, 4) + '\n'],
+        ['spaced entries, 2 spaces', '{\n  "gfx": {\n    "": {\n      "a": { "start": 1, "end": 2, "type": "Bitmap" },\n      "b": { "start": 2, "end": 3, "type": "Bitmap" }\n    }\n  }\n}\n'],
+        ['multi-line entries', JSON.stringify(JSON.parse(canon), null, 2) + '\n'],
     ] as const) {
-        test(`round-trips ${what}`, () => assert.equal(serializeFiles(JSON.parse(text), text), text));
+        test(`rewrites ${what} one line per file`, () => assert.equal(serializeFiles(JSON.parse(text), text), canon));
     }
 
-    test('an edited entry keeps its place and style', () => {
-        const text = '{\n    "gfx": {\n        "": {\n            "a": { "start": 1, "end": 2 },\n            "b": { "start": 2, "end": 3 }\n        }\n    }\n}\n';
+    test('keys keep the order of the text, new ones follow', () => {
+        const text = '{\n    "g": {\n        "": {\n            "13": {"start":3,"end":4},\n            "02": {"start":1,"end":2}\n        }\n    }\n}\n';
         const files = JSON.parse(text);
-        files.gfx[''].a.end = 5;
-        assert.equal(serializeFiles(files, text), text.replace('"end": 2', '"end": 5'));
+        files.g['']['1'] = { start: 5, end: 6 };
+        assert.equal(serializeFiles(files, text), text.replace('{"start":1,"end":2}\n', '{"start":1,"end":2},\n            "1": {"start":5,"end":6}\n'));
     });
 
-    test('a new group takes the style of the first', () => {
-        const text = '{\n    "gfx": {\n        "": {\n            "a": {"start":1,"end":2}\n        }\n    }\n}\n';
-        const files = JSON.parse(text);
-        files.unused = { '': { filler: { start: 2, end: 3 } } };
-        assert.equal(serializeFiles(files, text), text.replace(/\n}\n$/, ',\n    "unused": {\n        "": {\n            "filler": {"start":2,"end":3}\n        }\n    }\n}\n'));
+    test('copdef.json: one command per line, in the order of the file', () => {
+        const text = '{\n  "13": {\n    "id": 19,\n    "parts": []\n  },\n  "Go": {\n    "id": 0,\n    "parts": [\n      "&Code"\n    ],\n    "halt": true\n  }\n}\n';
+        const want = '{\n  "13": {"id":19,"parts":[]},\n  "Go": {"id":0,"parts":["&Code"],"halt":true}\n}\n';
+        assert.equal(writeCopdef(JSON.parse(text), text), want);
+        assert.equal(writeCopdef(JSON.parse(want), want), want);
+        assert.equal(writeCopdef({}), '{}\n');
+        const cond = { id: 12, parts: ['Word', '&Code'], conditions: [{ offset: 2, value: 64, parts: ['Word'] }, { offset: 1, value: 8, parts: [] }], halt: true };
+        const withCond = '{\n  "If": {"id":12,"parts":["Word","&Code"],"conditions":[\n    {"offset":2,"value":64,"parts":["Word"]},\n    {"offset":1,"value":8,"parts":[]}\n  ],"halt":true}\n}\n';
+        assert.equal(writeCopdef({ If: cond }), withCond);
+        assert.equal(writeCopdef(JSON.parse(withCond), withCond), withCond);
     });
 });
 
