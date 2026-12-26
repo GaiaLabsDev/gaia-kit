@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · rs1-R12 · layout
+Guide only. A chain starting at the start of a bank is not luck: the packer places chains before any other file, each at the start of its own page unless another chain took it. Core guide 10, "Layout on rebuild".
+Run: a normal build of rs1 jp. Expect: the log lines `Chain field_sprite_sheets_13: ... from 098000` and `Chain field_sprite_sheets_14: ... from 0A0000`.
+
 ## 2026-12-26 · evermore-R5 · register names
 The eight SNES register names made only of hex digits are now `A1B0_` to `A1B7_` (the DMA source banks, `$4304`-`$4374`): a Binary line `#A1B1` builds as the bytes $A1 $B1 again, not as $4314. Extracts that refer to those registers print the new names; a patch that writes `STA $A1B0` without a local `!A1B0` tag must write `$A1B0_`. `names` refuses a RAM name made only of hex digit pairs (`BEEF`).
 Run: the `sound-1` blocks dry run again (evermore us). Expect: no difference at 01AF8E, the byte-exact test passing.
