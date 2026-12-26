@@ -88,6 +88,10 @@ describe('files.json and copdef.json layout', () => {
         assert.equal(writeCopdef(JSON.parse(text), text), want);
         assert.equal(writeCopdef(JSON.parse(want), want), want);
         assert.equal(writeCopdef({}), '{}\n');
+        const cond = { id: 12, parts: ['Word', '&Code'], conditions: [{ offset: 2, value: 64, parts: ['Word'] }, { offset: 1, value: 8, parts: [] }], halt: true };
+        const withCond = '{\n  "If": {"id":12,"parts":["Word","&Code"],"conditions":[\n    {"offset":2,"value":64,"parts":["Word"]},\n    {"offset":1,"value":8,"parts":[]}\n  ],"halt":true}\n}\n';
+        assert.equal(writeCopdef({ If: cond }), withCond);
+        assert.equal(writeCopdef(JSON.parse(withCond), withCond), withCond);
     });
 });
 

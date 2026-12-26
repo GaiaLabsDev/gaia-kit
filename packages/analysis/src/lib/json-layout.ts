@@ -1,7 +1,7 @@
 /**
  * The layout of copdef.json and files.json, as iog us keeps them: one line per COP command, one line per file.
  *
- *   copdef.json   2 spaces, `"Name": {"id":0,"parts":["Byte"]},`
+ *   copdef.json   2 spaces, `"Name": {"id":0,"parts":["Byte"]},`; `conditions` one per line under the command (robotrek us)
  *   files.json    4 spaces, group -> scene -> `"name": {"start":1,"end":2,"type":"Bitmap"},`
  *
  * Keys keep the order of the text they come from (JSON.parse puts keys such as "13" first); new keys follow.
@@ -34,7 +34,16 @@ function lines(entries: [string, unknown][], indent: string, value: (k: string, 
 export function writeCopdef(copdef: Record<string, unknown>, original = ''): string {
     const entries = ordered(copdef, spans(original));
     if (entries.length === 0) return '{}\n';
-    return ['{', ...lines(entries, '  ', (_k, v) => q(v)), '}'].join('\n') + '\n';
+    return ['{', ...lines(entries, '  ', (_k, v) => command(v)), '}'].join('\n') + '\n';
+}
+
+/** A command on one line; its `conditions`, when it has any, one per line under it. */
+function command(v: unknown): string {
+    const c = (v as { conditions?: unknown } | null)?.conditions;
+    if (!Array.isArray(c) || c.length === 0) return q(v);
+    const head = q({ ...(v as object), conditions: [] });
+    const at = head.indexOf('"conditions":[') + '"conditions":['.length;
+    return `${head.slice(0, at)}\n${c.map(x => `    ${q(x)}`).join(',\n')}\n  ]${head.slice(at + 1)}`;
 }
 
 /** files.json: groups and scenes on lines of their own, one file per line. `original` gives the order of the keys. */
