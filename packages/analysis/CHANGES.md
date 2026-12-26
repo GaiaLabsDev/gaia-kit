@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · terranigma-R10 · blocks rename
+`rename` also rewrites an `origin` that names the renamed block, its own or that of another block, so a block that is its own origin can be renamed without a `set` after it.
+Run: `[{"op":"rename","block":"<a block that is its own origin>","to":"<new name>"}]` with `--dry-run`. Expect: no "origin ... is not the name of a file or block", and the byte-exact test passing.
+
 ## 2026-12-26 · files.json, copdef.json · layout
 `blocks` writes files.json with one line per file and copdef.json with one line per command (its `conditions` one per line under it), as iog us has them, whatever layout the file had; keys keep their order. A file in another layout gets a warning, and `[]` rewrites blocks.json, files.json and copdef.json in that layout and changes nothing else. `json` adds a key next to one-line objects on one line.
 Run: `npm run blocks -- <a spec of []> --game=<game> --region=<region> --dry-run`. Expect: "format ... files.json: layout only, nothing else changed" (and copdef.json) where the layout differs; then without the dry run, the same JSON in one line per entry.
