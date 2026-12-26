@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PACKAGES } from './release.mjs';
 import { claimBranch, parseRequests, requestGroup } from './requests.mjs';
+import { parseFeedback } from '../packages/analysis/src/plans/plans.ts';
 
 const git = (cwd, ...args) => { const run = spawnSync('git', args, { cwd, encoding: 'utf-8' }); return run.status === 0 ? run.stdout.trimEnd() : ''; };
 const newest = dir => Math.max(0, ...readdirSync(dir, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => statSync(join(f.parentPath, f.name)).mtimeMs));
@@ -27,6 +28,16 @@ export function openRequests(games) {
         const path = join(local, id, 'plans/requests.md');
         return existsSync(path) ? parseRequests(readFileSync(path, 'utf-8'), id).filter(r => !r.done).map(r => ({ ...r, path })) : [];
     });
+}
+
+/** The open feedback of every local/<game>/plans/feedback.md, oldest first: what the mapping agents say about the tools */
+export function openFeedback(games) {
+    const local = join(games, 'local');
+    if (!existsSync(local)) return [];
+    return readdirSync(local).flatMap(id => {
+        const path = join(local, id, 'plans/feedback.md');
+        return existsSync(path) ? parseFeedback(readFileSync(path, 'utf-8')).filter(f => !f.done).map(f => ({ ...f, game: id, path })) : [];
+    }).sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
 }
 
 /** What the list of open requests says for each group, in this order */
@@ -83,5 +94,8 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
         console.log(`  ${GROUPS[group]}`);
         for (const r of rs) console.log(`    ${(r.id ?? r.game).padEnd(16)} ${group === 'claimed' ? `[${claimBranch(r)}] ` : ''}${r.words.length ? `{${r.words.join(' ')}} ` : ''}${r.title}`);
     }
+    const feedback = openFeedback(games);
+    console.log(feedback.length ? '\nFeedback of the mapping agents: answer each with npm run feedback <game> -- kit F<n> <answer> "<text>" (AGENTS.md, "Feedback")' : '\nNo open feedback in local/<game>/plans/feedback.md');
+    for (const f of feedback) console.log(`  ${`${f.game}-${f.short}`.padEnd(16)} ${f.kind ?? '?'}${f.region && f.region !== 'all' ? ` ${f.region}` : ''}: ${f.title}${f.body.length ? `\n${f.body.filter(Boolean).map(b => `                     ${b}`).join('\n')}` : ''}`);
     if (checks.some(c => !c.ok)) process.exitCode = 1;
 }

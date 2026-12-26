@@ -1,6 +1,7 @@
 /**
- * The shared plan files of a game in gaia-games: `local/<game>/plans/requests.md` (requests for the tools) and
- * `plans/messages.md` (messages for whoever works on the game next). Several writers share them: the mapping agent, the
+ * The shared plan files of a game in gaia-games: `local/<game>/plans/requests.md` (requests for the tools),
+ * `plans/messages.md` (messages for whoever works on the game next) and `plans/feedback.md` (what the mapping agent
+ * says about the tools and the process, for the tools agent). Several writers share them: the mapping agent, the
  * agent who works on the tools, and User. These functions read them, change one entry at a time, and find a change that
  * went backwards, such as a status reset by an editor that wrote back an older copy of the whole file.
  *
@@ -52,6 +53,18 @@ export interface Request extends PlanEntry {
     title: string;
 }
 
+/** The kinds of feedback: what helped, what slowed down, a mistake and how it was found, a change to the process */
+export const FEEDBACK_KINDS = ['works', 'friction', 'pitfall', 'idea'] as const;
+
+/** An entry of feedback.md: - [ ] F3 (2026-12-27, jp, pitfall) `blocks --dry-run`: what it is about */
+export interface Feedback extends PlanEntry {
+    date: string | null;
+    region: string | null;
+    kind: string | null;
+    /** The text after the parentheses */
+    title: string;
+}
+
 export interface Message extends PlanEntry {
     /** The text after "- [ ] " */
     title: string;
@@ -97,11 +110,21 @@ export function parseMessages(text: string): Message[] {
     return parseEntries(text).map(e => ({ ...e, title: e.text }));
 }
 
+const FEEDBACK = /^F\d+ \((\d{4}-\d{2}-\d{2}), ([^,)]+), ([^,)]+)\)\s*(.*)$/;
+
+/** Every entry of a feedback.md */
+export function parseFeedback(text: string): Feedback[] {
+    return parseEntries(text).map(e => {
+        const m = FEEDBACK.exec(e.text);
+        return { ...e, date: m?.[1] ?? null, region: m?.[2] ?? null, kind: m?.[3] ?? null, title: m?.[4] ?? e.text };
+    });
+}
+
 /** The date of today on this machine, YYYY-MM-DD */
 export const today = (): string => new Date().toLocaleDateString('sv');
 
 /** The next free id with this letter: one more than the largest */
-export function nextId(entries: PlanEntry[], letter: 'R' | 'M'): string {
+export function nextId(entries: PlanEntry[], letter: 'R' | 'M' | 'F'): string {
     const numbers = entries.map(e => e.short).filter((s): s is string => s?.[0] === letter).map(s => Number(s.slice(1)));
     return `${letter}${Math.max(0, ...numbers) + 1}`;
 }
@@ -163,9 +186,9 @@ export const SIGNED = /^(?:Kit|Retest|Note|Done|Withdrawn) \(\d{4}-\d{2}-\d{2}\b
  * The commands of gaia-games make each change on its own and commit it; this finds a change made by writing back an
  * older copy of the file.
  */
-export function planRegressions(before: string, after: string, kind: 'requests' | 'messages' = 'requests'): string[] {
+export function planRegressions(before: string, after: string, kind: 'requests' | 'messages' | 'feedback' = 'requests'): string[] {
     const problems: string[] = [];
-    const parse = kind === 'requests' ? parseRequests : parseMessages;
+    const parse = kind === 'requests' ? parseRequests : kind === 'feedback' ? parseFeedback : parseMessages;
     const old = parse(before), now = parse(after);
     const count = (entries: PlanEntry[]) => { const seen = new Map<string, number>(); for (const e of entries) if (e.short) seen.set(e.short, (seen.get(e.short) ?? 0) + 1); return seen; };
     const was = count(old);
