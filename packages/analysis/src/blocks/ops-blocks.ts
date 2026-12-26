@@ -239,14 +239,23 @@ export function opType(w: Work, spec: Raw, where: string, errors: string[]): voi
     const p = w.blocks[group][owner].parts[part];
     if (p.type === type) { if (!renameGenerated(w, group, owner, part)) w.log.push(`  =type     ${part} ${type} (already)`); return; }
     w.log.push(`  type     ${part} ${p.type} -> ${type}`);
+    const oldType = p.type;
     if (spec.labels !== undefined && spec.labels !== 'new') { errors.push(`${where}: 'labels' must be "new"`); return; }
     p.type = type;
     w.retyped.add(part);
     if (spec.labels === 'new') w.labelsMayAppear = true;
     w.touched.add(group);
     w.changed = true;
-    const renamed = renameGenerated(w, group, owner, part);
+    const renamed = renameGenerated(w, group, owner, part, oldType);
     if (renamed) w.retyped.add(renamed);
+}
+
+/** `generated-names`: every part named `binary_X`, `code_X` or `loc_X` that has another type takes the generated name of its type */
+export function opGeneratedNames(w: Work): void {
+    // a block of one part is renamed with its part, which is the only one that can change its key: take the list first
+    const parts = Object.entries(w.blocks).flatMap(([group, blocks]) => Object.entries(blocks).flatMap(([owner, block]) => Object.keys(block.parts).map(part => [group, owner, part])));
+    const n = parts.filter(([group, owner, part]) => renameGenerated(w, group, owner, part)).length;
+    w.log.push(`  names    ${n} part(s) took the generated name of their type`);
 }
 
 export function opAddBlock(w: Work, spec: Raw, where: string, errors: string[], fileNames: ReadonlySet<string>): void {

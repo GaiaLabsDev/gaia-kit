@@ -26,6 +26,7 @@ export const ALLOWED: Record<string, string[]> = {
     'split-part': ['op', 'part', 'at', 'name', 'to', 'create', 'row', 'note'],
     'join-parts': ['op', 'part', 'with', 'type', 'row', 'note'],
     'type': ['op', 'part', 'type', 'labels', 'row', 'note'],
+    'generated-names': ['op', 'row', 'note'],
     'rename': ['op', 'block', 'to', 'row', 'note'],
     'to-file': ['op', 'part', 'with', 'type', 'group', 'scene', 'row', 'note'],
     'file-tail': ['op', 'file', 'at', 'name', 'type', 'block', 'group', 'scene', 'createGroup', 'row', 'note'],
