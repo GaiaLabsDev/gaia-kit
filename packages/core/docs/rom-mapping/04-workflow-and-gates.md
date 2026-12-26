@@ -15,7 +15,7 @@
 | 8 | Bank numbers and split pointers | `labels.json`, `rewrites.json` | 08 |
 | 9 | Regroup into modules, movable blocks | Final block structure | 06 |
 | 10 | Names, notes, docs | | 14 |
-| 11 | Second region | | below |
+| 11 | Second region: port the base region | `port` specs, a page of the differences | below |
 
 Research comes early on purpose. Brain Lord added it late and then had to rename and regroup. The game's own text (4) is the best source of names, so do it before naming scenes.
 
@@ -190,7 +190,27 @@ When you make blocks movable or change their sizes, the packer may reorder the R
 
 ## Second region
 
-Port from the finished region; do not map it again. A script may find where something of the first region sits in the second (Brain Lord matches code by instruction patterns with `jp-crosswalk.mjs`), but it only reads, and says how sure each match is. Exact matches (the same instructions and constants, only addresses differ) may go in together, through a spec. Read every other one yourself: does it do the same, and does the shared note still fit? If the routine behaves differently, it gets its own name or note. A match by position alone, such as the same entry of two tables, proves nothing: a region can have more or fewer entries. Never generate or rewrite the second region's files with a script; Brain Lord's `port-to-jp.mjs` is not the way to do it. Share what is equal (structs, RAM names, file types, groups) by spreading the first region's objects, and give each region its own baseline gate. Record the differences in one page. Afterwards run `audit --suspects`: it lists the routines that have a name of the first region and other instructions.
+Map one region to the end first: the base, the region that the others `extend` in `game.json` (usually us). Do not map two regions at the same time: what you learn in one you would do twice, and the second gets it wrong. Then port from the base; do not map the other region again.
+
+`port` of gaia-analysis does the first pass and writes nothing to a map ([the command](../../../analysis/AGENTS.md#port)):
+
+```powershell
+npm run port -- --game=<game> --region=jp --out=local/<game>/specs/port-blocks.json --names=local/<game>/specs/port-names.json
+```
+
+It finds each part and file of the base in the other ROM: by its bytes, and code by its shape (the same instructions and constants, only the address operands differ) where its neighbours moved to. It prints five classes:
+
+| Class | Means | You |
+|---|---|---|
+| exact | Found for certain, and the other map has raw data or a generated name there | Apply the specs it writes: `npm run blocks -- <spec> --game=<game> --region=jp --dry-run`, then without `--dry-run`; the same for `names` |
+| conflict | Found, but the other map says something else (another type, another cut, another name) | One of the two maps is wrong: read both |
+| similar | Most bytes are the same where its neighbours moved | Read it: the same routine with a change, or something else |
+| missing | Neither its bytes nor the same code near its neighbours | A difference of the regions, or code that moved far: record it in the page of differences |
+| same | Both maps say the same | Nothing |
+
+The spec cuts only data, and only where the extract of the other region prints a label; a cut of code is a conflict for you to read, because a cut changes how the rest of a routine reads. Extract the other region first (`npm run extract <game> jp`, with the line tags), or names are only listed as similar. `--diff=<file>` writes how the two ROMs differ as ranges (moved, changed, only in the base), for the site.
+
+A script of your own may still find where something of the base sits (Brain Lord matches code by instruction patterns with `jp-crosswalk.mjs`), but it only reads, and says how sure each match is. Exact matches may go in together, through a spec. Read every other one yourself: does it do the same, and does the shared note still fit? If the routine behaves differently, it gets its own name or note. A match by position alone, such as the same entry of two tables, proves nothing: a region can have more or fewer entries. Never generate or rewrite the second region's files with a script; Brain Lord's `port-to-jp.mjs` is not the way to do it. Share what is equal (structs, RAM names, file types, groups) by spreading the first region's objects, and give each region its own baseline gate. Record the differences in one page. Afterwards run `audit --suspects`: it lists the routines that have a name of the first region and other instructions.
 
 ## Final checklist
 
