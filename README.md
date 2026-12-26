@@ -76,7 +76,7 @@ For maintainers. Each package has its own version.
 
    A kit package that depends on the released one (analysis on view and core, view on core) and changed since its own last release gets `^<new version>` as its range, in the same commit: its new code may use what the release adds. Release it next, in the order core, view, analysis. A dependent that did not change keeps its range and its version.
 3. Push `dev` and open a pull request to `main`. The "Release check" lists what will be published.
-4. Merge. GitHub builds the package and puts it into npm's staging area. A maintainer approves it on npmjs.com. The Git tag follows within a day.
+4. Merge. GitHub builds the package and puts it into npm's staging area. A maintainer approves it on npmjs.com. The Git tag and the GitHub release follow within minutes if you approve within an hour, otherwise within some hours, or at once with Actions, Tag releases, Run workflow.
 
 The report holds Git's ID of the package folder, so any later change to the package makes it invalid: run step 2 again, without `patch`. GitHub cannot run the byte-exact tests, because it has no ROMs.
 
