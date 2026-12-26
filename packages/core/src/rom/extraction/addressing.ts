@@ -71,7 +71,7 @@ export class AddressingModeHandler {
       case 'Absolute':
       case 'AbsoluteIndexedX':
       case 'AbsoluteIndexedY':
-        this.handleAbsoluteMode(code.mnem, undefined, context.nextAddress, reg.value['dataBank'], operands, reg);
+        this.handleAbsoluteMode(code.mnem, undefined, context.nextAddress, reg.value['dataBank'], operands, reg, false, context.xForm1 !== undefined);
         if (code.mode !== 'Absolute') this.markField(operands, code.mode === 'AbsoluteIndexedY');
         if (code.mode === 'AbsoluteIndexedX' || code.mode === 'AbsoluteIndexedY') this.markRecord(operands, code.mode === 'AbsoluteIndexedY');
         break;
@@ -326,9 +326,17 @@ export class AddressingModeHandler {
     dataBank: number | undefined,
     operands: unknown[],
     registers: Registers,
-    isIndexedIndirect: boolean = false
+    isIndexedIndirect: boolean = false,
+    labeled: boolean = false
   ): void {
     let refLoc = this._dataReader.readUShort();
+
+    // A PEA whose operand has a labels.json entry pushes that address itself, not a return address - 1: the entry
+    // reads it as it reads a 16-bit immediate (`"": PEA $&label`, `"#$CBE2"`), and it marks no code there (rs1-R13)
+    if (labeled && mnemonic === 'PEA') {
+      operands.push(new Word(refLoc));
+      return;
+    }
 
     const isPush = this.isPushInstruction(mnemonic);
     if (isPush) {
