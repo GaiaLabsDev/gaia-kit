@@ -166,7 +166,9 @@ export function editText(text: string, path: Key[], op: { set?: unknown; remove?
         const sameLine = !text.slice(members[0].start, lastMember.start).includes('\n') && members.length > 1
             || !text.slice(node.start, lastMember.start).includes('\n');
         const indent = lineIndent(lastMember.start);
-        const entry = `${JSON.stringify(last)}: ${sameLine ? value : pretty(indent)}`;
+        // siblings that are objects or arrays on one line each (copdef.json, files.json) take a new one on one line too
+        const oneLine = lastMember.node.kind !== 'value' && !text.slice(lastMember.node.start, lastMember.node.end).includes('\n');
+        const entry = `${JSON.stringify(last)}: ${sameLine || oneLine ? value : pretty(indent)}`;
         const sep = sameLine ? ', ' : `,${eol}${indent}`;
         return text.slice(0, lastMember.node.end) + sep + entry + text.slice(lastMember.node.end);
     }
