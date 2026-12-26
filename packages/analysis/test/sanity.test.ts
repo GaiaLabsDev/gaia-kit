@@ -1,0 +1,74 @@
+/** The sanity checks of `audit --sanity`, and what the census leaves out of its types. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadAsmTree } from '../src/lib/asm-index.ts';
+import { mapSanity, printSanity, reachesCode } from '../src/audit/sanity.ts';
+import type { SanityInput, SanityPart } from '../src/audit/sanity.ts';
+import { DatabaseEdits } from '../src/blocks/database-edit.ts';
+import { makeProject } from './helpers.ts';
+
+const part = (name: string, start: number, end: number, type: string): SanityPart => ({ name, block: 'chunk', start, end, type });
+
+function sanity(asm: string, parts: SanityPart[], more: Partial<SanityInput> = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'gaia-sanity-'));
+    try {
+        mkdirSync(join(dir, 'g'));
+        writeFileSync(join(dir, 'g', 'chunk.asm'), `?BANK 00\n\n-----\n\n${asm}`);
+        return mapSanity({ tree: loadAsmTree(dir), parts, types: {}, structs: {}, ownStructs: [], offsets: new Map(parts.map(p => [p.name, p.start])), explained: () => false, ...more });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const hits = (r: ReturnType<typeof mapSanity>, id: string) => r.checks.find(c => c.id === id)!.hits.map(h => h.at);
+
+test('code that types.json hides, and a call into hex', () => {
+    const r = sanity('Main {\n    JSR $&code_000010  ; {0}\n    LDA $&binary_000020, X ; {3}\n    JMP ($&binary_000020) ; {6}\n    RTS ; {9}\n}\n\ncode_000010 #A90160\n\nbinary_000020 #0102\n',
+        [part('Main', 0, 16, 'Code'), part('code_000010', 16, 32, 'Code'), part('binary_000020', 32, 34, 'Binary')], { types: { 16: 'Binary' } });
+    assert.deepEqual(hits(r, 'hidden-code'), [16]);
+    assert.deepEqual(hits(r, 'called-hex'), [16], 'a read and a jump through a table are no calls of it');
+    assert.equal(r.binaryBytes, 2);
+});
+
+test('a Binary part between Code parts is an island; a name that contradicts its type is wrong', () => {
+    const r = sanity('Main {\n    RTS ; {0}\n}\n', [part('Main', 0, 4, 'Code'), part('code_000004', 4, 8, 'Binary'), part('binary_000008', 8, 12, 'Code'), part('table', 20, 24, 'Binary'), part('After', 24, 30, 'Code')]);
+    assert.deepEqual(hits(r, 'islands'), [4], 'not the one behind a gap');
+    assert.deepEqual(hits(r, 'name-type'), [4, 8]);
+    assert.deepEqual(hits(r, 'binary'), [4, 20]);
+});
+
+test('a table that runs on into code is wrong, unless its records hold code', () => {
+    const asm = 'word_000000 [\n  #$0001   ;00\n]\n\ncode_000002 {\n    RTS ; {2}\n}\n';
+    assert.deepEqual(hits(sanity(asm, [part('word_000000', 0, 40, 'Word')]), 'runs-on'), [0]);
+    assert.deepEqual(hits(sanity(asm, [part('word_000000', 0, 2, 'Word'), part('code_000002', 2, 40, 'Code')]), 'runs-on'), []);
+    assert.deepEqual(hits(sanity(asm, [part('word_000000', 0, 40, 'actor')], { structs: { actor: { types: ['Byte', 'Code'] } } }), 'runs-on'), []);
+    assert.equal(reachesCode('&list', { list: { types: ['item'] }, item: { types: ['item', 'Word'] } }), false, 'a type that holds itself ends');
+    assert.equal(reachesCode('base', { base: {}, variant: { parent: 'base', types: ['&Code'] } }), true, 'a variant counts');
+});
+
+test('types entries that do nothing: no label, or a label only they make', () => {
+    // 4 is referred to; 6 is not; 8 is not either, but it ends the code before it; nothing is at 99
+    const asm = 'Main {\n    LDA $@binary_000044 ; {0}\n    RTS ; {4}\n}\n\nbinary_000040 #01\n\nbinary_000044 #02\n\nbinary_000046 #03\n\ncode_000048 {\n    RTS ; {72}\n}\n\nbinary_00004A #04\n';
+    const r = sanity(asm, [part('Main', 0, 8, 'Code'), part('binary_000040', 64, 80, 'Binary')], { types: { 68: 'Binary', 70: 'Binary', 74: 'Binary', 99: 'Binary' } });
+    assert.deepEqual(hits(r, 'stale-types'), [99]);
+    assert.deepEqual(hits(r, 'orphan-types'), [70]);
+});
+
+test('the report gives a reason and a remedy for each check that found something', () => {
+    const out = printSanity(sanity('Main {\n    RTS ; {0}\n}\n', [part('Main', 0, 4, 'Code'), part('code_000004', 4, 8, 'Binary')])).join('\n');
+    assert.match(out, /50\.0 % of the bytes/);
+    assert.equal(out.match(/Why it matters:/g)?.length, out.match(/Do:/g)?.length);
+    assert.match(out, /1 {2}wrong {2}name-type/);
+});
+
+test('a range that becomes a file takes its types entries along', () => {
+    const p = makeProject();
+    try {
+        const edits = new DatabaseEdits(p.project, { types: { 9: 'Binary', 10: 'Binary', 19: 'Word', 20: 'Binary' } } as any);
+        assert.equal(edits.dropTypes(10, 20), 2);
+        assert.deepEqual(edits.after('types'), { 9: 'Binary', 20: 'Binary' });
+        assert.equal(edits.size - edits.idle, 0, 'the checks of the regroup stay as strict as without them');
+        edits.apply({ op: 'types', set: { 20: 'Code' } }, '#1', []);
+        assert.equal(edits.size - edits.idle, 1);
+    } finally { p.cleanup(); }
+});

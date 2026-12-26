@@ -7,7 +7,7 @@
 | 0 | Setup or migration | Repository runs | 01, 02 |
 | 1 | Baseline: everything `Binary` | Recorded SHA-1, ROM boots | 04 |
 | 2 | Research and scene list | `docs/walkthrough/`, `groups.json` | 05 |
-| 3 | Boot, main loop, code/data log, warp sweep | Code ranges | 03, 06 |
+| 3 | Boot, main loop, code/data log, warp sweep | Code ranges, and every gap between them read | 03, 06 |
 | 4 | Text | String types, readable text | 09 |
 | 5 | Compression and assets | `files.json` | 10, 11 |
 | 6 | Scene loader and its tables | Structs, scene assignments | 05, 07 |
@@ -20,6 +20,40 @@
 Research comes early on purpose. Brain Lord added it late and then had to rename and regroup. The game's own text (4) is the best source of names, so do it before naming scenes.
 
 Keep an action plan in `plans/mapping/mapping-action-plan.md`: check boxes, evidence, SHA-1 per phase, a progress log with dates, and open questions with ids.
+
+## Byte-exact is not mapped
+
+A ROM that is one `Binary` part passes every step of the gate. The gate proves that the bytes come back; whether the map says what they are, only reading proves. A review of all seven games (December 2026) found maps that passed every step with thousands of places that contradict each other. Nobody had asked whether the map was good, because the gate was green and `npm start` said "finished".
+
+**What good looks like:** Illusion of Gaia (US). 864 blocks in 30 groups, nearly each with a note; 6 `Binary` parts in the whole ROM; a `types.json` of 67 entries. Few large parts, each typed for what it is. Open it when you are not sure how far to go.
+
+| What the review found | Why it is not acceptable | Correct it |
+|---|---|---|
+| `Binary` where a log saw nothing run (Terranigma: 17,867 entries, Evermore: 34,790) | "Did not run" is a fact about the playthrough. Written down as a type, it reads as "this is data", and it hides the code from everybody after you | Read the bytes with their neighbors: [read a gap](06-code.md#read-the-gaps) |
+| Code, `Binary`, code, `Binary` in one run of routines | The cuts are the edges of a log, not of anything in the ROM. Nobody can read a routine in five pieces | Join what is one routine or one run of routines, type the tables between |
+| A routine that is called and printed as hex | The map contradicts itself: a `JSR` lands on code | Remove the `Binary` entry, or find out why the caller is not code |
+| `binary_X` typed `Code`, `code_X` typed `Binary` | A decision was changed and not finished. The name now misleads | Decide by reading, then name it |
+| A table that runs on to the next known part (Robotrek: 6 words, typed for 8,692 bytes of code) | The end was not looked at | End it at its last entry |
+| Thousands of entries at offsets with no label, left behind when their range became a file | They do nothing, and nobody finds the few entries that count among them | Remove them all in one spec |
+| `Binary` entries that cut a table short, removed by hand each time one got in the way | The next one waits. The same repair twice means that the cause is somewhere else | `audit --sanity`, `orphan-types`: go through them bank by bank |
+| `unk17`, `chunk_008000`, `data_01A3` in a map that is called finished | The knowledge of the reader who typed it is lost | Name it after the code that uses it, [14](14-naming-notes-docs.md) |
+
+### Check yourself
+
+`npm run audit -- --sanity --game=<game> --region=<region>` counts these, with the reason, the remedy and the places. The gate prints the counts of each step, and warns when your step added contradictions.
+
+- `wrong` is a contradiction. It must reach 0, and no step may add to it.
+- `read` needs a reader. It goes down when you know what a place is, never by another type that says as little: `Binary` retyped `Byte` is the same gap with a better count.
+
+The command cannot see everything. **Every ten steps, and before you call a phase or a region done**, answer these in the plan, in one line each:
+
+1. Open three files of the extract at random. Could somebody who does not know this ROM say what each part does?
+2. Which of my last ten steps came from reading bytes, and which from a rule or a log? For the second kind: which five results did I check by reading?
+3. Do I repeat one repair by hand (the same stale entry, the same cut)? Then the cause is somewhere else. Repair that.
+4. Did a number go down because I understood something, or because I called it something else?
+5. Put a block of mine next to one of Illusion of Gaia of the same kind. What does mine lack?
+
+An answer you do not like is the next item of the plan, before new ground.
 
 ## Before each iteration: check the tools
 
@@ -154,6 +188,8 @@ Port from the finished region; do not map it again. A script may find where some
 ## Final checklist
 
 - [ ] Coverage complete, no `Binary` part left without a reason
+- [ ] `audit --sanity`: every `wrong` count is 0, every `read` place is settled or has a note
+- [ ] The five questions of [Check yourself](#check-yourself) answered in the plan
 - [ ] `npm test` passes: byte-exact
 - [ ] 0 undefined references, no unknown opcodes, no stray `BRK`/`COP`/`WDM`/`STP`
 - [ ] M/X and data bank correct at entry points reached through tables

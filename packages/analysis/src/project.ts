@@ -81,6 +81,8 @@ export interface Project {
     aliasesPath: string | null;
     /** File types of the region with those it takes over from another one. Null: <db>/fileTypes.json has them all. */
     fileTypes: Record<string, unknown> | null;
+    /** Structs of the region with those it takes over from another one. Null: <db>/structs.json has them all. */
+    structs: Record<string, any> | null;
     /** Notes of the region with those it takes over from another one. Null: `notesDir` has them all. */
     sharedNotes: { blockNotes: Record<string, string>; partNotes: Record<string, string> } | null;
     textDirs: string[];
@@ -141,6 +143,7 @@ export function resolveProject(root: string, config: ProjectConfig, regionName?:
         namesIndexPath: abs(namesIndex),
         aliasesPath: null,
         fileTypes: null,
+        structs: null,
         sharedNotes: null,
         textDirs: [...new Set([...(config.textDirs ?? [baserom, 'docs']), r.db].map(abs))],
         docsDirs: [abs('docs')],
@@ -255,6 +258,7 @@ export async function loadGameProject(folder: string, options: GameProjectOption
         namesIndex: null, namesIndexPath: null,
         aliasesPath: join(dbDir, 'aliases.json'),
         fileTypes: module.fileTypes as Record<string, unknown>,
+        structs: (module.structs ?? {}) as Record<string, any>,
         sharedNotes: { blockNotes: module.blockNotes ?? {}, partNotes: module.partNotes ?? {} },
         textDirs: [dbDir, baseromDir, join(folder, 'docs')],
         docsDirs: [join(folder, 'docs')],

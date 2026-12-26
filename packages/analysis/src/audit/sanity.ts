@@ -1,0 +1,157 @@
+/**
+ * `audit --sanity`: does the map say what the ROM holds? The byte-exact test passes for a ROM that is one `Binary` part,
+ * so it proves nothing about that. These checks find places where the map contradicts itself or leaves out what it knows.
+ * Each has the reason why it is not acceptable and what to do, since a count alone invites hiding it.
+ */
+import type { AsmTree } from '../lib/asm-index.ts';
+
+export interface SanityPart { name: string; block: string; start: number; end: number; type: string }
+export interface SanityInput {
+    tree: AsmTree;
+    /** All parts of blocks.json, in any order */
+    parts: SanityPart[];
+    /** types.json: file offset -> type */
+    types: Readonly<Record<string, string>>;
+    /** All structs, also those the region takes over from another one */
+    structs: Readonly<Record<string, { types?: unknown; parent?: string }>>;
+    /** The structs of the region's own file: only these count as unnamed here */
+    ownStructs: readonly string[];
+    /** Label -> file offset, for labels whose name does not tell it (the names files) */
+    offsets: ReadonlyMap<string, number>;
+    /** Whether a part has a part note, or its block a block note */
+    explained(part: SanityPart): boolean;
+}
+export interface SanityHit { at: number; label: string; text: string }
+export interface SanityCheck {
+    id: string;
+    /** `wrong`: the map contradicts itself, the goal is 0. `read`: each place needs a decision by a reader. */
+    level: 'wrong' | 'read';
+    what: string;
+    why: string;
+    fix: string;
+    hits: SanityHit[];
+}
+export interface SanityReport { checks: SanityCheck[]; counts: Record<string, number>; bytes: number; binaryBytes: number }
+
+const FLOW = /^\s+(?:JSR|JSL|JMP|JML|BRA|BRL|BCC|BCS|BEQ|BNE|BMI|BPL|BVC|BVS)\s+\$?[&@]?(?:\w+\.)?([A-Za-z_]\w*)\s*(?:;|$)/;
+const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+
+/** Whether a record of this type can hold code of its own: then code inside its part is expected */
+export function reachesCode(type: string, structs: SanityInput['structs'], seen = new Set<string>()): boolean {
+    for (const [name] of type.matchAll(/[A-Za-z][\w-]*/g)) {
+        if (name === 'Code') return true;
+        if (seen.has(name)) continue;
+        seen.add(name);
+        const members = structs[name]?.types;
+        if (members !== undefined && reachesCode(JSON.stringify(members), structs, seen)) return true;
+        for (const [child, s] of Object.entries(structs)) if (s.parent === name && reachesCode(child, structs, seen)) return true;
+    }
+    return false;
+}
+
+export function mapSanity({ tree, parts, types, structs, ownStructs, offsets, explained }: SanityInput): SanityReport {
+    const sorted = [...parts].sort((a, b) => a.start - b.start);
+    const byStart = new Map(sorted.map(p => [p.start, p]));
+    const offsetOf = (label: string) => { const m = /_([0-9A-F]{6})$/.exec(label); return m ? parseInt(m[1], 16) : offsets.get(label); };
+    const partAt = (at: number) => {
+        let lo = 0, hi = sorted.length - 1;
+        while (lo <= hi) { const mid = (lo + hi) >> 1, p = sorted[mid]; if (at < p.start) hi = mid - 1; else if (at >= p.end) lo = mid + 1; else return p; }
+        return null;
+    };
+
+    // `afterHex`: labels whose neighbor before them is hex too. After code or a table, a Binary entry is what ends it
+    const labelled = new Set<number>(), hexUnits = new Set<string>(), afterHex = new Set<number>();
+    for (const file of tree.files.values()) for (const [i, unit] of file.units.entries()) {
+        const own = offsetOf(unit.label);
+        if (own !== undefined && i > 0 && hexUnits.has(file.units[i - 1].label)) afterHex.add(own);
+        for (const label of [unit.label, ...unit.subLabels]) { const at = offsetOf(label); if (at !== undefined) labelled.add(at); }
+        if (/^\w+\s+#[0-9A-F]*/.test(unit.body[0])) hexUnits.add(unit.label);
+    }
+
+    const referenced = new Set<number>();
+    for (const r of tree.refs) if (r.to !== r.fromLabel) { const at = offsetOf(r.to); if (at !== undefined) referenced.add(at); }
+    const named = new Set(offsets.values());
+
+    const hidden: SanityHit[] = [], stale: SanityHit[] = [], orphans: SanityHit[] = [];
+    for (const [key, type] of Object.entries(types)) {
+        const at = Number(key), part = byStart.get(at);
+        if (type === 'Binary' && part?.type === 'Code') hidden.push({ at, label: part.name, text: `Code in blocks.json, Binary in types.json, which wins` });
+        else if (part) continue;
+        else if (!labelled.has(at)) stale.push({ at, label: hex(at), text: `${type}, no label there` });
+        else if (type === 'Binary' && partAt(at)?.type === 'Binary' && !referenced.has(at) && !named.has(at) && afterHex.has(at)) orphans.push({ at, label: hex(at), text: `nothing refers to it, in ${partAt(at)!.name}` });
+    }
+
+    const called = new Map<string, SanityHit>();
+    for (const file of tree.files.values()) for (const unit of file.units) if (unit.kind === 'code') for (const line of unit.body) {
+        const label = FLOW.exec(line)?.[1];
+        if (label && hexUnits.has(label) && !called.has(label)) called.set(label, { at: offsetOf(label) ?? -1, label, text: `${line.trim().split(/\s/)[0]} in ${unit.label}` });
+    }
+
+    const misnamed: SanityHit[] = [], islands: SanityHit[] = [], binary: SanityHit[] = [];
+    let bytes = 0, binaryBytes = 0;
+    for (let i = 0; i < sorted.length; i++) {
+        const p = sorted[i], before = sorted[i - 1], after = sorted[i + 1];
+        bytes += p.end - p.start;
+        if (/^binary_[0-9A-F]{6}$/.test(p.name) && p.type === 'Code' || /^(?:code|loc)_[0-9A-F]{6}$/.test(p.name) && p.type === 'Binary') misnamed.push({ at: p.start, label: p.name, text: `typed ${p.type}` });
+        if (p.type !== 'Binary') continue;
+        binaryBytes += p.end - p.start;
+        if (!explained(p)) binary.push({ at: p.start, label: p.name, text: `${p.end - p.start} bytes` });
+        if (before?.type === 'Code' && after?.type === 'Code' && before.end === p.start && after.start === p.end) islands.push({ at: p.start, label: p.name, text: `${p.end - p.start} bytes between ${before.name} and ${after.name}` });
+    }
+
+    const wide = new Map<SanityPart, { first: number; count: number }>(), withCode = new Map<string, boolean>();
+    for (const file of tree.files.values()) for (const unit of file.units) {
+        const at = unit.kind === 'code' ? offsetOf(unit.label) : undefined, part = at === undefined ? null : partAt(at);
+        if (at === undefined || !part || part.start === at || part.type === 'Binary') continue;
+        if (!withCode.has(part.type)) withCode.set(part.type, reachesCode(part.type, structs));
+        if (withCode.get(part.type)) continue;
+        const w = wide.get(part);
+        if (w) { w.first = Math.min(w.first, at); w.count++; } else wide.set(part, { first: at, count: 1 });
+    }
+
+    const checks: SanityCheck[] = [
+        { id: 'hidden-code', level: 'wrong', what: 'Code part(s) that types.json turns back into Binary', hits: hidden,
+            why: 'One of the two is false. The extract prints the routine as hex, so nobody reads, names or checks it.',
+            fix: 'Read the bytes. Code: a `types` operation of `blocks` that sets the offset to null. Data: retype the part.' },
+        { id: 'called-hex', level: 'wrong', what: 'label(s) that code jumps to or calls, printed as hex', hits: [...called.values()],
+            why: 'What a JSR, JSL, JMP or branch lands on is code, whether or not a log saw it run. If it is not, the caller is no code either.',
+            fix: 'Read the caller, then the target. Type the target Code (remove its types entry, or a `part` operation), or the caller data.' },
+        { id: 'name-type', level: 'wrong', what: 'part(s) named binary_X and typed Code, or code_X and typed Binary', hits: misnamed,
+            why: 'The name is the first thing a reader believes. It says which decision was changed and never finished.',
+            fix: 'Decide which one is right by reading. Then give the routine or the table a name that says what it does.' },
+        { id: 'runs-on', level: 'wrong', what: 'data part(s) that run on into code', hits: [...wide].map(([p, w]) => ({ at: p.start, label: p.name, text: `${p.type}, ${p.end - p.start} bytes; code from ${hex(w.first)}, ${w.count} routine(s) in it` })),
+            why: 'The table ends where its last entry ends, not where the next known part starts. The map claims code is a table.',
+            fix: 'End the part at its last entry (`split-part`), and type the rest Code.' },
+        { id: 'stale-types', level: 'wrong', what: 'types.json entr(ies) at an offset with no label', hits: stale,
+            why: 'They do nothing: most lie in ranges that are files now. They bury the entries that count, and come back to life if the range is code or data again.',
+            fix: 'Remove all of them in one `types` operation (null); the byte-exact test proves it. Offsets: `audit --sanity --json=<path>`.' },
+        { id: 'orphan-types', level: 'read', what: 'Binary entr(ies) of types.json that nothing refers to, inside a Binary part', hits: orphans,
+            why: 'The entry is the only reason for its label: it cuts data into pieces at places that mean nothing, mostly targets of garbage that was once read as code.',
+            fix: 'Remove them after the stale ones, one or a few banks per spec, with --dry-run. Where the byte-exact test then fails, an entry holds something: read that place and type it.' },
+        { id: 'islands', level: 'read', what: 'Binary part(s) between two Code parts', hits: islands,
+            why: 'A log saw both sides run and not the middle. "Did not run" is a fact about the playthrough, not about the bytes: most are branches not taken, or small tables.',
+            fix: 'Read each with its neighbors. Code: join the three parts. A table: type it. Neither: say in a part note what was tried.' },
+        { id: 'binary', level: 'read', what: 'Binary part(s) without a note', hits: binary,
+            why: 'Binary means "nobody has looked". Left without a reason, the next reader has to start over.',
+            fix: 'Type it. What stays Binary gets a part note: what it probably is, and what would settle it.' },
+        { id: 'unk-structs', level: 'read', what: 'struct(s) named unkN', hits: ownStructs.filter(n => /^unk\d+$/.test(n)).map(n => ({ at: -1, label: n, text: 'says nothing about the record' })),
+            why: 'A number tells a reader that a layout exists, not what it is for.',
+            fix: 'Read the code that reads the record, and name the struct after what it does.' },
+    ];
+    for (const c of checks) c.hits.sort((a, b) => a.at - b.at);
+    return { checks, counts: Object.fromEntries(checks.map(c => [c.id, c.hits.length])), bytes, binaryBytes };
+}
+
+/** The report as text: a line for each check that found something, its reason, what to do, and the first places */
+export function printSanity(report: SanityReport, top = 5): string[] {
+    const { checks, bytes, binaryBytes } = report, out = [`Sanity: ${((100 * binaryBytes) / (bytes || 1)).toFixed(1)} % of the bytes in blocks.json are Binary (${binaryBytes} of ${bytes})`];
+    for (const c of checks) {
+        out.push(`  ${String(c.hits.length).padStart(6)}  ${c.level.padEnd(5)}  ${c.id.padEnd(12)} ${c.what}`);
+        if (!c.hits.length) continue;
+        out.push(`          Why it matters: ${c.why}`, `          Do: ${c.fix}`);
+        for (const h of c.hits.slice(0, top)) out.push(`            ${h.label}: ${h.text}`);
+        if (c.hits.length > top) out.push(`            ... ${c.hits.length - top} more (--top=N, --json=<path> for all)`);
+    }
+    out.push('  "wrong" must reach 0. "read" goes down by reading, never by renaming a type: Binary retyped Byte only hides the gap.');
+    return out;
+}

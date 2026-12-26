@@ -53,6 +53,17 @@ export class DatabaseEdits {
 
     get size(): number { return [...this.edits.values()].reduce((n, e) => n + e.set.size, 0); }
 
+    /** Entries that `dropTypes` removed. They had no effect any more, so they do not count as a change of how the ROM is read */
+    idle = 0;
+
+    /** Removes the types.json entries in a range that becomes a file: a file has no labels, so they would stay for nothing. */
+    dropTypes(start: number, end: number): number {
+        const inside = Object.keys(this.after('types') ?? this.current('types')).filter(k => Number(k) >= start && Number(k) < end);
+        const edit = this.file('types');
+        for (const k of inside) { if (!edit.set.has(k)) this.idle++; edit.set.set(k, null); }
+        return inside.length;
+    }
+
     private file(name: DatabaseFile): FileEdit {
         let edit = this.edits.get(name);
         if (!edit) {
