@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · requests, messages · one entry at a time
+`plans/requests.md` and `plans/messages.md` are changed with `npm run request` and `npm run message` of gaia-games (with its next tool update), never with an editor: an editor writes back the copy it read, and that reset statuses and lost `Kit` lines. Each call locks the file, changes one entry and commits that file in `local/<game>/` at once. `npm run commit` refuses a change to them that goes backwards: a status, a tick, or a `Kit`, `Retest`, `Note`, `Done` or `Withdrawn` line that is gone. Your own Case text may still change.
+Run: `npm run request <game>`. Expect: your open requests. Then, for a retest, `npm run request <game> -- done R<n>` or `-- reopen R<n> "<what you saw>"`; it says "changed ..., and committed there".
+
 ## 2026-12-26 · metrics · fewer false disputes
 `BRK` no longer makes code disputed in a game whose BRK vector leads to a handler (Robotrek, Terranigma, Evermore, Soul Blazer): it can run there. `audit --suspects` still lists it. The row "Verified" is called "Accuracy", as in the gate. A trace made with another ROM is left out with a warning, and no longer stops the gate.
 Run: `npm run metrics terranigma eu`. Expect: no "has a BRK" under Disputed, and a row "Accuracy".
