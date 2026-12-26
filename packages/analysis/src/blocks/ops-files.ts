@@ -35,6 +35,10 @@ export function opToFile(w: Work, spec: Raw, where: string, errors: string[], fi
     ((w.files[group] ??= {})[scene] ??= {})[part] = { start: p.start, end, type, ...(crossPage ? { crossPage: true } : {}) };
     fileNames.add(part);
     w.toFiles.add(part);
+    // the note of the part is now that of the file: a part note keyed by a label that no longer exists would be an orphan
+    const partNote = w.partNotes.get(part);
+    if (partNote !== undefined && w.notes.has(part)) w.log.push(`  !note    ${part} has a part note and a block note: the part note stays, and merge --check lists it; fold it into the block note`);
+    else if (partNote !== undefined) { w.notes.set(part, partNote); w.movedPartNotes.add(part); w.log.push(`  note     the part note of ${part} becomes the block note of the file`); }
     w.log.push(`  to-file  ${part} (${p.start}..${end}) -> files.json ${group}/${scene || '-'} ${type}${crossPage ? ' crossPage' : ''}`);
     const dropped = w.database.dropTypes(p.start, end);
     if (dropped) w.log.push(`  types    ${dropped} entr${dropped === 1 ? 'y' : 'ies'} inside ${part} removed: a file has no labels`);

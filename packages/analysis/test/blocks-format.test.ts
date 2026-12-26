@@ -130,6 +130,23 @@ describe('blocks: file and add-block', () => {
         try { assert.deepEqual(gone.errors, []); assert.equal(gone.plan!.w.files.gfx, undefined); } finally { gone.cleanup(); }
     });
 
+    test('to-file makes the part note the block note of the file, and keeps it through a rename (terranigma-R13)', async () => {
+        const p = makeProject();
+        const blocks = JSON.parse(readFileSync(join(p.root, 'db-us/blocks.json'), 'utf-8'));
+        blocks.engine.blob_013880 = { start: 80000, end: 80100, type: 'Binary', scene: 'engine' };
+        writeJson(p.root, 'db-us/blocks.json', blocks);
+        writeJson(p.root, 'notes/partNotes/bank01.json', { blob_013880: 'Tiles of the diary.' });
+        const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [], log = console.log; console.log = () => {};
+        try {
+            const r = await planBlocks(project, [{ op: 'to-file', part: 'blob_013880', type: 'Bitmap', group: 'gfx' }, { op: 'file', name: 'blob_013880', rename: 'diary_tiles' }], errors, warnings);
+            assert.deepEqual(errors, []);
+            assert.equal(r!.w.notes.get('diary_tiles'), 'Tiles of the diary.');
+            assert.deepEqual([...r!.w.movedPartNotes], ['blob_013880']);
+            assert.match(r!.w.log.join('\n'), /the part note of blob_013880 becomes the block note of the file/);
+        } finally { console.log = log; p.cleanup(); }
+    });
+
     test('a file takes a new name in its place (blazer-R4)', async () => {
         const two = { gfx: { '': { a: { start: 1000, end: 2000, type: 'Bitmap' }, b: { start: 2000, end: 2100, type: 'Bitmap' } } } };
         const r = await plan([{ op: 'file', name: 'a', rename: 'title_logo' }], two);

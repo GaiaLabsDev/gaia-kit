@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · terranigma-R13 · blocks
+`to-file` makes the part note of the part the block note of the new file, in the bank of the file's first byte, and a `file` rename takes it along: no orphan part note for `merge --check` any more. Where the part also had a block note, the part note stays and the log says so.
+Run: a `to-file` dry run of a part with a part note. Expect: "note     the part note of <part> becomes the block note of the file" in the log, and afterwards `merge --check` without an orphan.
+
 ## 2026-12-26 · guide 10 · codecs of a game and how to check them
 A codec of a game stays in the game's code module and gives a view format (indexed-image, palette, tilemap) where it can, so that render draws it. Check every codec with your eyes, not only with the byte test: render for a view format, Board and encodePng of @gaialabs/view in a local script for a scene. No PNG encoders or renderers of your own.
 Run: `npm run render -- --game=<game> --region=<region> <a file whose view is a codec of the game>`. Expect: a PNG, or "render cannot draw" for a format of the game's own, which a script with Board draws.
