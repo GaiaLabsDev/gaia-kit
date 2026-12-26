@@ -32,7 +32,10 @@ export interface GameRegion {
     extends?: string;
     /** Shared files that are not taken from the region in `extends` */
     own?: string[];
-    /** The mapping is not expected to pass the byte-exact test yet */
+    /**
+     * No longer used: whether a region must pass the byte-exact test follows from its earlier results. Older game folders
+     * may still have it.
+     */
     unfinished?: boolean;
 }
 

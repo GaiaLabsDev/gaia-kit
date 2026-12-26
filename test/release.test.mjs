@@ -21,7 +21,7 @@ test('a report counts only for the folder and version it was made with, and core
     report('core');
     assert.equal(states().analysis.state, 'ready');
     assert.match(states().core.notes.join(), /not tested with any game/);
-    report('core', { games: { demo: { us: 'pass', jp: 'unfinished' } } });
+    report('core', { games: { demo: { us: 'pass', jp: 'may fail', eu: 'unfinished' } } });
     assert.equal(states().core.state, 'ready');
     report('core', { games: { demo: { us: 'pass' }, other: { us: 'not tested' } } });
     assert.deepEqual([states().core.state, states().core.notes], ['blocked', ['other us: not tested']]);

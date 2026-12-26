@@ -13,6 +13,9 @@ import { runAudit } from './audit/audit.ts';
 import { applyBlocks } from './blocks/blocks-edit.ts';
 import { runCensus } from './census/census.ts';
 import { applyJson } from './json/json-edit.ts';
+import { runMetrics } from './metrics/metrics.ts';
+import { runReview } from './metrics/review.ts';
+import { runTrace } from './metrics/trace.ts';
 
 type Values = Record<string, string | boolean | undefined>;
 interface Command {
@@ -83,6 +86,33 @@ const COMMANDS: Record<string, Command> = {
             const gap = num(v.gap), max = num(v.max);
             if (args.length !== 1 || typeof v.out !== 'string' || [gap, max].some(n => n !== undefined && (!Number.isInteger(n) || n < 0))) return null;
             return runCensus(project, args[0], { out: v.out, gap, max, targets: str(v.targets), resolve: v.resolve === true, unreached: v['no-unreached'] !== true, unreachedMax: num(v['unreached-max']), log: str(v.log) });
+        },
+    },
+    metrics: {
+        usage: 'metrics [--top=N] [--json=<path>] [--test=pass|fail] [--traces=<dir>]',
+        summary: 'measure how much is mapped, how much of it is verified, and how much is documented (read-only)',
+        options: { top: text, json: text, test: text, traces: text },
+        async run(project, args, v) {
+            const top = v.top === undefined ? undefined : Number(v.top);
+            if (args.length > 0 || (top !== undefined && (!Number.isInteger(top) || top < 1)) || (v.test !== undefined && v.test !== 'pass' && v.test !== 'fail')) return null;
+            return runMetrics(project, { top, json: str(v.json), test: v.test as 'pass' | 'fail' | undefined, traces: str(v.traces) });
+        },
+    },
+    review: {
+        usage: 'review <part or file>... --by=<handle or role> [--person] [--checked=type,name,note] [--verified="<reason>"] [--dry-run] | review <part or file>... --remove | review --list',
+        summary: 'record that somebody read a part or file and what they checked',
+        options: { by: text, person: flag, checked: text, verified: text, remove: flag, list: flag, 'dry-run': flag },
+        run(project, args, v) {
+            if (v.list ? args.length > 0 : args.length === 0) return null;
+            return runReview(project, args, { by: str(v.by), person: v.person === true, checked: str(v.checked), verified: str(v.verified), remove: v.remove === true, list: v.list === true, dryRun: v['dry-run'] === true });
+        },
+    },
+    trace: {
+        usage: 'trace <file.cdl> --what="<what was played>" [--name=<name>] [--out=<path>] [--unchecked]',
+        summary: 'keep what an emulator ran as ranges, which the metrics count as evidence',
+        options: { what: text, name: text, out: text, unchecked: flag },
+        run(project, args, v) {
+            return args.length !== 1 ? null : runTrace(project, args[0], { what: str(v.what), name: str(v.name), out: str(v.out), unchecked: v.unchecked === true });
         },
     },
 };

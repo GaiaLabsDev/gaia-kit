@@ -114,7 +114,7 @@ function readBlockDefs(project: Project): BlockDef[] {
     return defs;
 }
 
-function loadNotes(project: Project, kind: string, shared = true): Record<string, string> {
+export function loadNotes(project: Project, kind: string, shared = true): Record<string, string> {
     const dir = join(project.notesDir, kind);
     const merged: Record<string, string> = { ...(shared && (kind === 'blockNotes' || kind === 'partNotes') ? project.sharedNotes?.[kind] : undefined) };
     if (!existsSync(dir)) return merged;

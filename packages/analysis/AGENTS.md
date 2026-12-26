@@ -28,7 +28,7 @@ npm run merge -- --check
 npm run names -- --check
 ```
 
-There are two builds. `npm test` is the byte-exact test of gaia-core: it rebuilds the extract alone (no `baserom/` patches, no modules) with every file and block pinned at its original place, and compares it with the original ROM. It must always pass. `npm run rebuild` is the normal build: it applies `baserom/`, drops filler and places blocks where it likes, so a block may group parts from anywhere in the ROM, by what they do. Organize `blocks.json` for it and for the people who read it. Never set `pinnedLayout` in `config.json` to make the test pass: the test sets it by itself. An unfinished region may have it so that its normal build boots, until its pointer tables are mapped.
+There are two builds. `npm test` is the byte-exact test of gaia-core: it rebuilds the extract alone (no `baserom/` patches, no modules) with every file and block pinned at its original place, and compares it with the original ROM. It must always pass. `npm run rebuild` is the normal build: it applies `baserom/`, drops filler and places blocks where it likes, so a block may group parts from anywhere in the ROM, by what they do. Organize `blocks.json` for it and for the people who read it. Never set `pinnedLayout` in `config.json` to make the test pass: the test sets it by itself. A region may have it so that its normal build boots, until its pointer tables are mapped.
 
 Names and notes never change either SHA-1. A regroup may change the normal build's SHA-1, never the test's result: `blocks` checks both.
 
@@ -46,6 +46,9 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | Find names and code that are likely wrong | `audit --suspects` |
 | Turn an emulator code/data log into Code parts | `census`, then `blocks` |
 | Fix a character of a string map, a struct member, a file type or a group | `json` |
+| Measure how much is mapped, supported and explained, and find what is not | `metrics` |
+| Record that you read a part and what you checked | `review` |
+| Keep what an emulator ran as evidence for the map | `trace` |
 
 `--region=<name>` selects another region of the project (pass it to the `--check` commands too), `--project=<dir>` another project folder.
 
@@ -100,6 +103,52 @@ The byte-exact test cannot see a wrong name or note, or data that is typed `Code
 The findings name the 2-byte references from other files to movable blocks (bank-base hazard R-2): the packer chooses the bank of such a block, so code that assumes the bank of its own may break. A reference whose bank the same routine also takes from that label (`LDA #$&x` with `LDA #$^x` or `#$*x`) moves with it and is not listed. A command of a string (`[TypingSoundStop]`) is never a reference, even where a routine has that name, and neither is a `!label` member of a module type for R-2.
 
 Prefer `--json` when you want to process the result. That file is the only thing audit ever writes.
+
+## metrics
+
+Read-only. Three numbers for a region, never added up, because each can be high while the others are not. It needs the ROM and a fresh extract; with the extract of the main region it also compares the two.
+
+```
+metrics                  the numbers, and the first places of each list (--top=N)
+metrics --json=<path>    the full report: every list, the numbers per group, a picture of the ROM
+metrics --test=pass      put the result of the byte-exact test into the report
+metrics --traces=<dir>   other traces than metrics/<game>/traces
+```
+
+| Number | Counts |
+|---|---|
+| **Mapped** | Bytes whose type says what they are, of all bytes of the ROM. The most specific entry decides: part, then types.json, then file. `Binary` and `Unknown` never count, nor does a table of pointers to `Binary`, which shares its part with what it points at. Filler counts when it is one value throughout |
+| **Accuracy** | Bytes that something independent supports, of the mapped ones. Code: reached from a CPU vector or from code a trace saw run, along branches, calls, COP operands and pointer tables. Data, text and files: something reached refers to them, and the range fits the type (a whole number of records; text without unknown bytes and with an end; a packed file that unpacks, packs and unpacks to the same) |
+| **Named** | Top-level labels with a name of their own. **Described** and **Reviewed** are in the report too |
+
+Work from its lists; each one names the places:
+
+- **Disputed:** the bytes speak against the type. A trace ran bytes typed as data, code holds a `BRK`, `WDM` or `STP`, or a file does not unpack. Settle these first.
+- **Does not fit:** reached, but the end or the type is wrong. Most are one record too long or too short.
+- **Nothing refers to it:** typed data without a reference. Mostly the map lacks a link, not the data a use: a pointer that is still a number (`labels`, `rewrites`, a pointer type in a struct), or a `chain`. Whole areas behind one missing link stay unverified, so the largest places come first.
+
+Low accuracy is not a wrong map. It says that nothing shows yet that the map is right. Do not raise a number by typing `Binary` as `Byte`: Mapped goes up and accuracy down, and the change is in the history.
+
+## review
+
+Records in `notes/<region>/reviews.json` that somebody read a part of blocks.json or a file of files.json. Only this command writes that file.
+
+```
+review <name>... --by=<handle or role> [--checked=type,name,note]     default: all three
+review <name>... --by=... --verified="<what shows that the type is right>"
+review <name>... --remove
+review --list                                                         every record, and which are void
+```
+
+A record counts until the start, end or type of the part changes, or an entry of `types.json` inside it. A file in its range is not covered: review it by its own name. `names` and `blocks` take a record along when they rename its part or file. `--verified` makes the bytes count as verified although nothing leads to them, so it needs a reason that another reader can check. It never overrules a dispute. Add `--person` only when a person did the reading: the two are counted apart. `--by` takes a handle or a role, never a person's name. Review what you read, not what you typed: a record for every part you touched is worth nothing.
+
+## trace
+
+```
+trace <file.cdl> --what="<what was played>" [--name=<name>]     writes metrics/<game>/traces/<region>-<name>.json
+```
+
+Keeps the ranges that ran in a Mesen2 code/data log, not the log. `metrics` counts them as evidence: code that ran is verified, with everything it leads to, and data that ran is disputed. Use a log of the original ROM only: a normal rebuild has its code elsewhere. A log of another ROM is refused by its CRC; one that has no CRC (0) needs `--unchecked`, when you know what it ran.
 
 ## names
 

@@ -25,7 +25,7 @@ const { extractedDir, romVariable } = gameWorkspace(game.folder, game.region);
 | | Files |
 |---|---|
 | Taken over, entry by entry; an own entry replaces the whole entry | `config`, `structs`, `stringTypes`, `fileTypes`, `groups`, `mnemonics`, `copdef`, and the notes in `blockNotes` and `partNotes` |
-| Never taken over: they depend on the addresses or labels of one ROM | `blocks`, `files`, `names`, `labels`, `overrides`, `rewrites`, `types`, `transforms`, `byteExact`, `aliases`, `comments`, patches |
+| Never taken over: they depend on the addresses or labels of one ROM | `blocks`, `files`, `names`, `labels`, `overrides`, `rewrites`, `types`, `transforms`, `byteExact`, `aliases`, `comments`, `notes/<region>/reviews.json` (the records of `gaia-analysis review`), patches |
 | Never taken over from the notes | Those on a name made from an address, such as `code_0080DF`: in the other ROM it is something else |
 | Never taken over from `config` | Vectors (`native…`, `emulation…`, `vector…`), `entryPoints`, `allowCrossBank` |
 

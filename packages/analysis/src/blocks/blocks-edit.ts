@@ -145,6 +145,7 @@ import { DatabaseEdits, TYPE_NAME } from './database-edit.ts';
 import { JsonEdits, JSON_OP_KEYS } from '../json/json-edit.ts';
 import { writeCopdef, writeFiles } from '../lib/json-layout.ts';
 import type { BlocksFile, Snapshot } from './blocks-verify.ts';
+import { renamedReviews } from '../metrics/review.ts';
 import { relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 
@@ -1327,6 +1328,9 @@ export async function applyBlocks(project: Project, specPath: string, options: B
             for (const s of stale) warnings.push(`${s} is named after a renamed block: rename the file by hand`);
         }
     }
+
+    const reviews = renamedReviews(project, textMap);
+    if (reviews) { writes.set(reviews.path, reviews.text); perFile.push([rel(reviews.path), reviews.count]); }
 
     for (const p of writes.keys()) result.filesChanged.push(rel(p));
     for (const [f, n] of perFile.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} note/text  ${f}`);
