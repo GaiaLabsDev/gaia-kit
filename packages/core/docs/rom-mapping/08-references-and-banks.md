@@ -61,7 +61,7 @@ Written byte by byte (a DMA source, for example), it needs three:
     LDA #$>enemy_table     ; ">03A000"
     STA $A1T4H
     LDA #$^enemy_table     ; "^03A000"
-    STA $A1B4
+    STA $A1B4_
 ```
 
 ### Bank numbers in code

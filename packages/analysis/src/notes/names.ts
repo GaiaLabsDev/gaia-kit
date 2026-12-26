@@ -262,6 +262,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
             const ram = parseRam(e.ram);
             if (ram === null) { fail(`${where}: 'ram' must be "$1207", "$7F9E00" or a decimal integer`); return; }
             if (!isRamName(e.new)) { fail(`${where}: 'new' must be an identifier (letters, digits, _), or one with a hex offset of another RAM name ('storyFlags+2')`); return; }
+            if (/^(?:[0-9A-Fa-f]{2})+$/.test(e.new.split(/[+-]/)[0])) { fail(`${where}: '${e.new}' is made only of hex digits, so a Binary line or an operand reads it as bytes; add a marker ('${e.new.split(/[+-]/)[0]}_')`); return; }
             if (/^(?:D|F|FL)_/.test(e.new)) { fail(`${where}: '${e.new}' starts with D_, F_ or FL_, which the extraction adds itself`); return; }
             const old = e.old ?? null;
             if (old !== null && !isRamName(old)) { fail(`${where}: 'old' must be a RAM name or null`); return; }
