@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-26 · rs1-R16 · string delimiters
+The rebuild takes what may follow a label, and what ends a symbol, from the delimiters of the region's string types instead of a fixed list of `` ` ``, `~` and `|`: a fourth string type with a delimiter such as `¦` assembles. A delimiter that means something else in the asm (`@`, `$`, `#`, `[`, a letter ...), or two types with the same one, stops the load with an error that names it (core guide 09, "delimiter"). The analysis commands read the delimiters from the region's `stringTypes.json` too (and `blocks` from a string type its spec adds), so notes, names, port and the label check of `blocks` see such a label.
+Run: the Case of rs1-R16 (`local/rs1/specs/r161-staff-roll.json` with `"delimiter": "¦"`). Expect: the dry run passes, with the byte-exact test, and no "named label(s) disappear: staff_roll_text".
+
 ## 2026-12-26 · robotrek-R6 · rebuild of strings
 The rebuild writes a character that a `modifiers` byte makes (dakuten: `が`) as its base character and that byte, as the ROM has it; before, it dropped the character and everything after it moved. A character the string type cannot write now stops the rebuild with "'<c>' is in no layer of the type, and no modifier makes it" instead of vanishing.
 Run: the Case of robotrek-R6 (`local/robotrek/specs/jp-unk36-end.json` as a dry run). Expect: the kana grid at 01E71A rebuilt byte for byte; the byte-exact test no longer lists chunk_018000 from 01E787 (68 bytes differ instead of 5997, none of them in a string).

@@ -14,6 +14,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { opcodeTable } from '../lib/overruns.ts';
+import { labelOpeners } from '../lib/notes-common.ts';
 import { buildMap, isRawType, readMapInput } from '../metrics/map.ts';
 import type { MapEntry, MapInput } from '../metrics/map.ts';
 import type { Project } from '../project.ts';
@@ -378,7 +379,7 @@ export function readNames(gameDir: string, region: string): Map<number, string> 
 export function extractLabels(dir: string): Map<number, string> {
     const labels = new Map<number, string>();
     if (!existsSync(dir)) return labels;
-    const LABEL = /^(?:(\w+) [{[#`~|]|\s{2}(\w+):)/, TAG = /;\s*\{(\d+)\}/;
+    const LABEL = new RegExp(`^(?:(\\w+) [${labelOpeners()}]|\\s{2}(\\w+):)`), TAG = /;\s*\{(\d+)\}/;
     for (const f of readdirSync(dir, { recursive: true, withFileTypes: true })) {
         if (!f.isFile() || !f.name.endsWith('.asm')) continue;
         let pending: string | null = null;

@@ -1,5 +1,6 @@
 /** Instructions of an extract that need more bytes than their part has (a block that grows), and instruction sizes. */
 import { readFileSync } from 'node:fs';
+import { labelOpeners } from './notes-common.ts';
 
 /** Operand bytes after the opcode, by addressing mode; 'm' / 'x' = immediate sized by M / X, 'c' = COP. */
 export function opcodeTable(addressingModes: Record<string, { size: number; instructions?: Record<string, number> }>): (number | 'm' | 'x' | 'c')[] {
@@ -24,7 +25,7 @@ export interface Overrun { file: string; label: string; first: number; at: numbe
  */
 export function findOverruns(files: string[], rom: Uint8Array, opcodes: (number | 'm' | 'x' | 'c')[]): Overrun[] {
     const found: Overrun[] = [];
-    const TOP = /^(\w+) [{\[#`~|]/, SUBL = /^\s{2}(\w+):/, TAGGED = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/;
+    const TOP = new RegExp(`^(\\w+) [${labelOpeners()}]`), SUBL = /^\s{2}(\w+):/, TAGGED = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/;
     for (const file of files) {
         let label = '', first = -1;
         let prev: { at: number; op: string; size: number; label: string; first: number } | null = null;
