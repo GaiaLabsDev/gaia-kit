@@ -10,8 +10,8 @@
  * A short code piece may count through its parent instead (blazer-F5, `PIECE_MAX`): see `measureDocumented`. A leaf of an
  * explained data table (`namedThroughParent`, blazer-F4) counts through the table. A data unit that only one explained table
  * refers to counts through that table (terranigma-F6), a text that a fully documented routine shows counts through the
- * routine (blazer-F10), and a text with a name of its own counts when any documented unit refers to it (blazer-R9): see
- * `measureDocumented`. None of these rules makes a unit a parent for another.
+ * routine (blazer-F10), a text with a name of its own counts when any documented unit refers to it (blazer-R9), and a data
+ * unit with a generated name counts when only documented data units refer to it (brainlord-F15): see `measureDocumented`. None of these rules makes a unit a parent for another.
  *
  * Block notes of blocks.json and notes on sub-labels count nothing. The metric measures that the explaining was done,
  * never that it is right: that is what Accuracy and reviews are for.
@@ -54,8 +54,9 @@ export interface DocumentedCount {
     onlyName?: number;
     /** Units that fail their own test and count through a parent, by rule: a code piece (blazer-F5), a leaf of an explained
      *  table (blazer-F4), a record that only one explained table refers to (terranigma-F6), a text a documented routine shows (blazer-F10)
-     *  or, with a name of its own, any documented unit refers to (blazer-R9) */
-    through?: { pieces: number; leaves: number; records: number; texts: number };
+     *  or, with a name of its own, any documented unit refers to (blazer-R9), a record with a generated name that only documented data units reach
+     *  (`parents`, brainlord-F15; absent in reports from before) */
+    through?: { pieces: number; leaves: number; records: number; texts: number; parents?: number };
     /** The rule this report was measured with */
     rule: { noteWords: number; commentEvery: number; commentFrom: number };
 }
@@ -173,6 +174,12 @@ export function unrolledInstructions(body: readonly string[]): number {
  * counts as documented by the rules above refers to it: a code piece through its parent, a table on its own, a record. Its
  * words are readable; the name is what it must bring itself. A text with a generated name never counts this way.
  *
+ * brainlord-F15/F16: a data unit with a generated name (`frame_def_X`, `map_entry_X`, `event_list_X`) and no part note,
+ * that is no text, counts as well when at least one unit refers to it and every reference to it comes from data units that
+ * count as documented by the rules above: on their own (an animation, a table) or through a parent (a record of one table).
+ * One reference from code (a routine reads it directly), from a unit that is not documented, or from a unit that counts by
+ * this rule itself, and it needs its own name and note. Applied once, after the other rules.
+ *
  * Strict: a parent passes on its own. A unit that counts through a parent is never the parent of another. Named does not
  * change with these two rules: only leaves of explained tables count as named through a parent.
  */
@@ -222,7 +229,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const explained = (part: string) => !AUTO_LABEL.test(part) && noteCounts(own(partNotes, part) ?? own(blockNotes, wholeBlock(part)), part);
     const count: DocumentedCount = {
         bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 },
-        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, through: { pieces: 0, leaves: 0, records: 0, texts: 0 }, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
+        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, through: { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0 }, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
     };
     // first each unit on its own, then the pieces whose parent passes on its own
     const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [], onlyName: DocumentedPlace[] = [];
@@ -282,7 +289,8 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     };
     const shownByRoutine = (i: number) => isText(i) && fromOf(i).some(at => at !== undefined && list[at].code && missed[at].why.length === 0);
     // a leaf, record or text with a note of its own that fails the test stays undocumented: its note is to repair, not to hide
-    const rules = list.map((p, i) => !missed[i].why.length ? null : throughParent(i) ? 'pieces' as const : p.asmKey === null || !missed[i].note ? undefined : leaves.has(p.asmKey) ? 'leaves' as const
+    type Rule = keyof NonNullable<DocumentedCount['through']> | null | undefined;
+    const rules: Rule[] = list.map((p, i): Rule => !missed[i].why.length ? null : throughParent(i) ? 'pieces' as const : p.asmKey === null || !missed[i].note ? undefined : leaves.has(p.asmKey) ? 'leaves' as const
         : p.code || p.file ? undefined : throughTable(i) ? 'records' as const : shownByRoutine(i) ? 'texts' as const : undefined);
     // blazer-R9: a text with a name of its own that any unit documented by the rules above refers to (a piece through its
     // parent, a table on its own). Its words are readable; a generated name never counts this way
@@ -291,6 +299,13 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         if (rules[i] !== undefined || p.asmKey === null || p.code || p.file || !missed[i].note || missed[i].name || !isText(i)) continue;
         if (fromOf(i).some(at => at !== undefined && at !== i && documentedBefore[at])) rules[i] = 'texts';
     }
+    // brainlord-F15/F16: a record with a generated name that only documented data units reach (frames of an animation, the
+    // lists of a map entry). Once, after the rules above: what counts this way is never the parent of another
+    for (const [i, p] of list.entries()) {
+        if (rules[i] !== undefined || p.asmKey === null || p.code || p.file || !missed[i].note || !missed[i].name || isText(i)) continue;
+        const from = fromOf(i);
+        if (from.length && from.every(at => at !== undefined && at !== i && !list[at].code && documentedBefore[at])) rules[i] = 'parents';
+    }
     for (const [i, p] of list.entries()) {
         const { why, thin } = missed[i], unnamed = missed[i].name;
         const side = p.code ? count.code : count.data;
@@ -298,7 +313,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         const rule = rules[i];
         if (rule !== undefined) {
             good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes;
-            if (rule) count.through![rule]++;
+            if (rule) count.through![rule] = (count.through![rule] ?? 0) + 1;
             continue;
         }
         if (missed[i].name) count.missing.name++;

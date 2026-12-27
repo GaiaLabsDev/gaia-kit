@@ -633,12 +633,12 @@ describe('Documented', () => {
         const e = evidence(asm, blocks);
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Thin_Far: 'Jumps to Main.' }, blockNotes: {} });
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Jump_U', 'Thin_Far', 'Three', 'Undoc']);
-        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0 });
+        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0, parents: 0 });
         // with Undoc documented, Jump_U counts too
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Undoc: note }, blockNotes: {} }).count.through!.pieces, 4);
     });
 
-    test('terranigma-F6: a data unit that only one explained data part refers to counts through it, with no chains', () => {
+    test('terranigma-F6: a data unit that only one explained data part refers to counts through it', () => {
         const asm = ['Table [\n  &word_000020   ;00\n  &word_000030   ;02\n]', 'Other [\n  &word_000030   ;00\n]', 'Plain [\n  &word_000040   ;00\n]',
             'word_000020 [\n  &word_000080   ;00\n]', 'word_000030 [\n  #$0001   ;00\n]', 'word_000040 [\n  #$0001   ;00\n]', 'word_000050 [\n  #$0001   ;00\n]',
             'Main {\n    LDA $&word_000060 ; {96}\n    LDA $&Table ; {99}\n}', 'word_000060 [\n  #$0001   ;00\n]', 'word_000080 [\n  #$0001   ;00\n]',
@@ -649,17 +649,40 @@ describe('Documented', () => {
         });
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Table: note, Other: note, Main: note, Rows: note }, blockNotes: {} });
         // word_000020: only Table refers to it; text_000090: only Rows. word_000030: two tables. word_000040: a table without a note.
-        // word_000050: nothing refers to it. word_000060: Table and code. word_000080: only word_000020, which counts through a parent itself
-        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'word_000030', 'word_000040', 'word_000050', 'word_000060', 'word_000080']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0 });
+        // word_000050: nothing refers to it. word_000060: Table and code. word_000080: only word_000020, which counts through a parent itself.
+        // word_000030 and word_000080 count all the same by brainlord-F15: only documented data reaches them
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'word_000040', 'word_000050', 'word_000060']);
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0, parents: 2 });
         // Named does not change: none of them is a leaf of an explained table
         assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], []);
         // a record with a note of its own that fails the test stays undocumented, so that its note shows up to be repaired
         const own = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Table: note, Other: note, Main: note, Rows: note, word_000020: 'Not known yet.' }, blockNotes: {} });
         assert.ok(own.undocumented.some(p => p.name === 'word_000020'));
         assert.equal(own.count.through!.records, 1);
+        assert.ok(own.undocumented.some(p => p.name === 'word_000080'), 'brainlord-F15: what only that record reaches stays too');
     });
 
+    test('brainlord-F15/F16: a record with a generated name that only documented data reaches counts, once', () => {
+        // RunAnim and JumpAnim are explained animations in parts of their own. frame_def_000040: both refer to it. frame_def_000048:
+        // only RunAnim, a record of one table (terranigma-F6); tile_pieces_000060: only frame_def_000048, so one step past a record;
+        // word_000068: only tile_pieces_000060, which counts by this rule itself. frame_def_000050: RunAnim and a routine that
+        // reads it. frame_def_000058: only an animation without a note. Named: JumpAnim and that animation
+        const asm = ['RunAnim [\n  &frame_def_000040   ;00\n  &frame_def_000048   ;02\n  &frame_def_000050   ;04\n]', 'JumpAnim [\n  &frame_def_000040   ;00\n  &Named   ;02\n]',
+            'Bare [\n  &frame_def_000058   ;00\n  &Named   ;02\n]', 'frame_def_000040 [\n  #$0001   ;00\n]', 'frame_def_000048 [\n  &tile_pieces_000060   ;00\n]', 'frame_def_000050 [\n  #$0001   ;00\n]',
+            'frame_def_000058 [\n  #$0001   ;00\n]', 'tile_pieces_000060 [\n  &word_000068   ;00\n]', 'word_000068 [\n  #$0001   ;00\n]', 'Named [\n  #$0001   ;00\n]', 'Main {\n    LDA $&frame_def_000050 ; {128}\n}'].join('\n\n') + '\n';
+        const e = evidence(asm, {
+            RunAnim: [0, 8, '&Word'], JumpAnim: [8, 16, '&Word'], Bare: [16, 24, '&Word'], frame_def_000040: [0x40, 0x48, 'Word'], frame_def_000048: [0x48, 0x50, '&Word'],
+            frame_def_000050: [0x50, 0x58, 'Word'], frame_def_000058: [0x58, 0x60, 'Word'], tile_pieces_000060: [0x60, 0x68, '&Word'], word_000068: [0x68, 0x70, 'Word'],
+            Named: [0x70, 0x78, 'Word'], Main: [0x80, 0x88, 'Code'],
+        });
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note, Main: note }, blockNotes: {} });
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Bare', 'Named', 'frame_def_000050', 'frame_def_000058', 'word_000068']);
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 1, texts: 0, parents: 2 });
+        // a frame with a note of its own that fails the floor stays, so that its note is repaired
+        const thin = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note, Main: note, frame_def_000040: 'A frame.' }, blockNotes: {} });
+        assert.ok(thin.undocumented.some(p => p.name === 'frame_def_000040'));
+        assert.equal(thin.count.through!.parents, 1);
+    });
 
     test('blazer-F10: a text that a fully documented routine shows counts through it; its own words never', () => {
         const asm = ['Main {\n    LDA $&text_000070 ; {0}\n}', 'Thin {\n    LDA $&text_000078 ; {4}\n}', 'text_000070 `Hello there`', 'text_000078 `Goodbye`',
@@ -674,7 +697,7 @@ describe('Documented', () => {
         // text_000070: Main shows it. text_000098: Both shows it, a table without a note refers to it as well. text_000078: its
         // routine has a thin note. text_000088: only a table without a note. word_0000A0: a routine reads it, but it is no text
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'Thin', 'Words', 'text_000078', 'text_000088', 'word_0000A0']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 2 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 2, parents: 0 });
         // without the delimiters of the string types no unit is a text
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: {} }).count.through!.texts, 0);
     });
@@ -695,7 +718,7 @@ describe('Documented', () => {
         // PieceText: a piece documented through Main shows it. PageText: a table documented on its own refers to it.
         // text_000078 and text_000098: the same, but generated names. ByThin: only a routine with a thin note. Noted: a thin note of its own
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['ByThin', 'Noted', 'Thin', 'text_000078', 'text_000098']);
-        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2 });
+        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2, parents: 0 });
     });
 
     test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ load }) => {
@@ -740,6 +763,7 @@ describe('raw blocks with references inside', () => {
         const [b] = innerReferences(tree2, map, new Map([['stats', 0x100], ['r1', 0x110], ['r2', 0x120], ['r3', 0x130]]));
         assert.deepEqual([b.name, b.fields, b.stride, b.offsets], ['stats', [], 0x10, 4]);
     });
+
 
     test('a bare array counts as mapped with a name of its own, a note above the floor and nothing read inside it', async () => {
         const { explainedArrays, mappedOf: _m } = await import('../src/metrics/metrics.ts');
