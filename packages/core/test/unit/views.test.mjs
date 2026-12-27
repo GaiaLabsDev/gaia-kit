@@ -118,3 +118,37 @@ test('a game folder brings its codecs in the module of its code', async () => {
     assert.equal(typeof (await loadGameFolder(dir, 'us', { allowCode: true })).module.codecs.rooms.decode, 'function');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+/** BRR blocks: a header (range, filter, repeat, end), then 16 values of 4 bits, all the same */
+const brr = (...blocks) => Uint8Array.from(blocks.flatMap(([header, value]) => [header, ...Array(8).fill(value * 17)]));
+
+test('snes-brr: the values, whether it repeats, and the same bytes back', () => {
+  const data = brr([0x40, 1], [0x43, 2]), view = decodeView(data, { codec: 'snes-brr' });
+  assert.deepEqual([view.format, view.pcm.length, view.pcm[0], view.pcm[31], view.rate, view.repeats, view.loopStart, view.played], ['sample', 32, 16, 32, 32000, true, undefined, undefined]);
+  roundTrip(Uint8Array.from([18, 0, ...data, 7]), { codec: 'snes-brr', skip: 2 });
+  const any = Uint8Array.from([...noise(90), 1, 2, 3]);                              // also blocks whose bytes the sound does not tell
+  for (let at = 0; at < 90; at += 9) any[at] = any[at] & 0xFE | Number(at === 81);
+  roundTrip(any, { codec: 'snes-brr' });
+  assert.equal(decodeView(brr([0x41, 1]), { codec: 'snes-brr' }).repeats, false);
+  assert.equal(decodeView(data, { codec: 'snes-brr', rate: 16000 }).rate, 16000);
+});
+test('snes-brr: a repeated part that goes on from other values is written out until it comes again', () => {
+  const steady = decodeView(brr([0x40, 1], [0x43, 2]), { codec: 'snes-brr', loop: 9 });
+  assert.deepEqual([steady.loopStart, steady.played.loopStart, steady.played.pcm.length - steady.played.loopStart], [16, 16, 16]);
+  // filter 1 in the loop block: it falls slowly from what came before
+  const view = decodeView(brr([0x90, 7], [0x07, 0]), { codec: 'snes-brr', loop: 9 }), { pcm, loopStart } = view.played;
+  assert.deepEqual([...pcm.subarray(0, 32)], [...view.pcm]);
+  assert.ok(pcm.length > 32 && loopStart > 16);
+  assert.notDeepEqual(pcm.subarray(16, 32), pcm.subarray(32, 48));
+  const again = decodeView(brr([0x90, 7], ...Array(pcm.length / 16 - 2 + (pcm.length - loopStart) / 16).fill([0x06, 0]), [0x07, 0]), { codec: 'snes-brr' }).pcm;
+  assert.deepEqual(again.subarray(pcm.length), pcm.subarray(loopStart), 'and then the same as the chip');
+});
+test('snes-brr: what cannot be right is refused, and a changed sound too', () => {
+  const data = brr([0x40, 1], [0x43, 2]), view = decodeView(data, { codec: 'snes-brr' });
+  for (const spec of [{ loop: 5 }, { loop: 18 }, { rate: 0 }, { start: 1 }]) assert.throws(() => decodeView(data, { codec: 'snes-brr', ...spec }), /snes-brr/);
+  assert.throws(() => decodeView(brr([0x41, 1]), { codec: 'snes-brr', loop: 0 }), /does not repeat/);
+  for (const wrong of [Uint8Array.from([18, 0, ...brr([0x40, 2], [0x43, 2])]), brr([0x40, 1], [0x40, 2]), brr([0x41, 1], [0x43, 2]), new Uint8Array(4)]) assert.throws(() => decodeView(wrong, { codec: 'snes-brr' }), /not one sample/);
+  const pcm = view.pcm.slice(); pcm[3] = 99;
+  assert.throws(() => encodeView({ ...view, pcm }, { codec: 'snes-brr' }), /was changed/);
+  assert.throws(() => encodeView({ ...view, blocks: undefined }, { codec: 'snes-brr' }), /no blocks/);
+});

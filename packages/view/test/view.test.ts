@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { decodeView, type IndexedImageView, type TilemapView, type View } from '@gaialabs/core';
-import { Board, dictionaryOf, greys, numberColor, paintNumbers, paintTiles, tileRows, toFloats, tokens, waveform, type Scene } from '../src/index.ts';
+import { decodeView, type IndexedImageView, type SampleView, type TilemapView, type View } from '@gaialabs/core';
+import { Board, dictionaryOf, greys, numberColor, paintNumbers, paintSample, paintTiles, extended, tileRows, toFloats, tokens, waveform, type Scene } from '../src/index.ts';
 
 const decoded = (bytes: Uint8Array, spec: any): { view: View } => ({ view: decodeView(bytes, spec) });
 /** Two 4bpp tiles: the first is all color 1, but for its top left pixel, which is 3; the second is all color 2 */
@@ -107,4 +107,18 @@ test('a picture becomes a PNG that zlib reads back, scaled when asked', async ()
     const length = v.getUint32(33), raw = inflateSync(png.subarray(41, 41 + length));
     assert.deepEqual([raw.length, raw[0], ...raw.subarray(5, 9)], [2 * 13, 0, 255, 0, 0, 255]);
     await assert.rejects(encodePng(blank(0, 1)), /at least one pixel/);
+});
+test('a sample that repeats is made longer from its loop, one that stops ends in silence', () => {
+    const view: SampleView = { format: 'sample', pcm: Int16Array.of(1, 2, 3), rate: 32000, repeats: true, loopStart: 1 };
+    assert.deepEqual([...extended(view, 8)], [1, 2, 3, 2, 3, 2, 3, 2]);
+    assert.deepEqual([...extended({ ...view, played: { pcm: Int16Array.of(1, 2, 3, 4), loopStart: 3 } }, 7)], [1, 2, 3, 4, 4, 4, 4]);
+    assert.deepEqual([...extended({ ...view, repeats: false }, 5)], [1, 2, 3, 0, 0]);
+    assert.deepEqual([...extended({ ...view, loopStart: undefined }, 5)], [1, 2, 3, 0, 0]);
+    assert.deepEqual([...extended(view, 2)], [1, 2]);
+});
+test('a sample as a picture: its outline, and a line where it repeats', () => {
+    const view: SampleView = { format: 'sample', pcm: Int16Array.of(32767, 0, 0, -32768), rate: 32000, repeats: true, loopStart: 2 }, out = paintSample(view, 4, 8);
+    const lit = (x: number, y: number) => pixel(out, x, y)[0] === 122;
+    assert.deepEqual([out.width, out.height, lit(0, 0), lit(1, 0), lit(3, 7), lit(0, 7)], [4, 8, true, false, true, false]);
+    assert.deepEqual(pixel(out, 2, 0), [240, 180, 80, 255]);
 });

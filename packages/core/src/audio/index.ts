@@ -24,5 +24,5 @@ export {
 export { pitchCurve, type PitchChange } from './midi/pitch';
 export { expandSlides, type ValueChange } from './midi/slides';
 export { buildSoundFont, buildSoundFontFromSfxDir, exportSampleWavs, instrumentSamples, type DecodedSample } from './sf2/writer';
-export { decodeBrr, pcmToWav, resampleLinear, extendLoopedPreview } from './brr/decode';
+export { brrByteOffsetToSampleIndex, decodeBrr, decodeBrrLooped, pcmToWav, resampleLinear, extendLoopedPreview } from './brr/decode';
 export * from './constants';

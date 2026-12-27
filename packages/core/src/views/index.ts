@@ -1,5 +1,6 @@
 import type { View, ViewCodec, ViewSpec } from './types';
 import { bgr555 } from './palette';
+import { snesBrr } from './sample';
 import { mode7Map, snesTilemap } from './tilemap';
 import { mode7Tiles, snesPlanar } from './tiles';
 
@@ -12,6 +13,7 @@ export const ViewCodecs: Record<string, ViewCodec> = {
   'mode7-map': mode7Map,
   'bgr555': bgr555,
   'snes-tilemap': snesTilemap,
+  'snes-brr': snesBrr,
 };
 
 /** The codec of a view spec: one of the game itself (its code module, `codecs`) before the built-in ones. */

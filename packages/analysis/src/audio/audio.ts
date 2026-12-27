@@ -10,7 +10,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import type { DbFile } from '@gaialabs/core';
+import type { DbFile, SampleView } from '@gaialabs/core';
 import type { GaiaCore, Project } from '../project.ts';
 
 export interface AudioOptions { out?: string }
@@ -48,10 +48,20 @@ export async function runAudio(project: Project, names: string[], o: AudioOption
     }
     const wanted = (file: DbFile) => !names.length || names.includes(file.name);
 
-    const samples = new Map<string, Uint8Array>(), songs: DbFile[] = [], other: string[] = [];
+    const samples = new Map<string, Uint8Array>(), views = new Map<string, SampleView>(), songs: DbFile[] = [], other: string[] = [];
     for (const file of all.values()) {
         if (kind(file) === 'Music') songs.push(file);
         if (kind(file) !== 'Sound') continue;
+        // The view of a file knows its layout, and may know its rate and loop. Without one, the bytes have to look like a sample
+        const spec = core.viewOf(file, root.fileTypes[file.type]);
+        if (spec) {
+            const view = core.decodeView(bytesOf(file), spec, module.codecs);
+            if (view.format === 'sample') {
+                views.set(file.name, view);
+                if (view.blocks) samples.set(file.name, view.blocks);
+                continue;
+            }
+        }
         const brr = brrOf(bytesOf(file));
         if (brr) samples.set(file.name, brr); else if (wanted(file)) other.push(file.name);
     }
@@ -62,13 +72,16 @@ export async function runAudio(project: Project, names: string[], o: AudioOption
     if (o.out === undefined) write('.gitignore', new TextEncoder().encode('*\n'));
     let ok = true, wavs = 0, unknownLoops = 0;
 
-    for (const [name, brr] of samples) {
+    for (const name of new Set([...samples.keys(), ...views.keys()])) {
         if (!wanted(all.get(name)!)) continue;
         const known = table ? core.SAMPLE_TABLE.find(s => sampleFile(s.id) === name) : undefined;
-        const { pcm, looped, loopSample } = core.decodeBrr(brr, known?.loopStartOffset);
-        if (looped && loopSample === undefined) unknownLoops++;
+        const view = views.get(name) ?? core.decodeView(samples.get(name)!, { codec: 'snes-brr' }) as SampleView, { repeats } = view;
+        // With a loop, the passes are written out until they come again, so that the WAV repeats as the console does
+        const played = view.played ?? (repeats && known ? core.decodeBrrLooped(samples.get(name)!, known.loopStartOffset) : undefined);
+        const pcm = played?.pcm ?? view.pcm, loop = played?.loopStart ?? (repeats ? view.loopStart : undefined);
+        if (repeats && loop === undefined) unknownLoops++;
         const label = known ? `_${known.name.replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '_').toLowerCase()}` : '';
-        write(join('samples', `${name}${label}.wav`), core.pcmToWav(pcm, core.BRR_SAMPLE_RATE, loopSample));
+        write(join('samples', `${name}${label}.wav`), core.pcmToWav(pcm, view.rate, loop));
         wavs++;
     }
     if (wavs) console.log(`${wavs} samples as WAV, ${core.BRR_SAMPLE_RATE} Hz${unknownLoops ? `; ${unknownLoops} of them repeat in the game, but where is not in the sample, so the WAV has no loop mark` : ''}`);

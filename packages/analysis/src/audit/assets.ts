@@ -64,13 +64,14 @@ export function typeOfView(view: unknown): string | undefined {
         case 'bgr555': return 'Palette';
         case 'room-map': case 'mode7-map': return 'Tilemap';
         case 'metatiles': return 'Tileset';
+        case 'snes-brr': return 'Sound';
         case 'snes-tilemap': return block ? 'Tileset' : 'Tilemap';
         default: return undefined;
     }
 }
 
 /** Codecs whose type is certain: a file type of another type contradicts them */
-const CERTAIN_CODECS = new Set(['snes-planar', 'mode7-tiles', 'bgr555', 'room-map', 'mode7-map', 'metatiles']);
+const CERTAIN_CODECS = new Set(['snes-planar', 'mode7-tiles', 'bgr555', 'room-map', 'mode7-map', 'metatiles', 'snes-brr']);
 
 export function fileTypeHits(fileTypes: Readonly<Record<string, FileTypeEntry>>): SanityHit[] {
     const hits: SanityHit[] = [];
