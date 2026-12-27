@@ -81,6 +81,8 @@ Then `self_test`, and `list_recipes` to see the recipes of your game's kit. A se
 
 In Brain Lord `emu.setInput` inside a `run_script` did not reach the game, while `play_input` did. RS1 uses `emu.setInput` inside an `inputPolled` event callback in test-runner mode (`play-probe.mjs`). If input seems dead, try the other way before you doubt the game.
 
+**Call `list_recipes` before you write a `run_script`.** It lists the recipes of the server and of your game's kit, with their arguments: `warp` (Illusion of Gaia: go to a scene and return the player state), `census_pc` (the most frequent program counters), `exec_coverage` (executions per address in a range), `tas_title_skip`, `tas_rng_scan`. Run one with `run_recipe {name, args}`; it takes `fromReset` like `run_script`. A script of your own for what a recipe does costs runs and finds less. A recipe your game needs and does not have belongs in its kit (`--mcp-lib-dir`, above), so that the next agent can run it.
+
 ### Report a problem or ask for a tool
 
 A GaiaMesen tool that fails, gives a wrong result, hangs, or lacks something you need is a request, like a request for the mapping tools, in `local/<game>/plans/requests.md` of gaia-games (format: `AGENTS.md` there, "A request"). Use the topic `mesen`, so that it goes to GaiaMesen and not to gaia-kit:
@@ -114,7 +116,7 @@ A black screen: check the vectors first, see [12](12-header-and-checksum.md#vect
 ## Code/data log
 
 1. `reset_cdl`, then boot, title, new game, first town, menu. Save it under a name that says what ran.
-2. Warp through all scenes (below) and save that as a second log.
+2. Warp through all scenes (below) and save that as a second log. Where the game has a warp recipe, tour the scenes with it rather than by playing: `run_recipe {name: "warp", args: {scene: <n>}}` for each scene of Illusion of Gaia gave a trace of every map.
 3. Later, make one log per subsystem as you trace it: battle, shop, save, boss.
 4. Keep the raw logs and a note of how each was made. Merge into a new file.
 
