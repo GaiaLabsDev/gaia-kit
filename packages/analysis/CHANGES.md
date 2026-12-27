@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · evermore-F3 · strings, codecs
+A string type whose delimiter is also a character of its map now warns when the game loads, with the type, the character and the byte: `Warning: stringTypes.json of us: PackedText: its delimiter ~ is a character of its map, byte 7E; ...`. Extraction warns once per type and character when a text really uses a map character that the asm cannot hold as it is (the delimiter, `[ { ~ ^`): `Warning: Text byte 7B in a string at <offset> is '{' in its map; ...`. Such a text does not build back to its bytes. A codec of the game (`compression` export) whose `expand` or `compact` returns no `Uint8Array` now stops with `compact of <codec> returned an Array; a codec returns a Uint8Array`. Nothing that is extracted or built changes. Core guide 09, "Characters a text cannot hold"; guide 11, "A new algorithm".
+Run: `npm test <game>`. Expect: no new warning for a type whose delimiter is not in its map and whose texts use none of these characters; otherwise one line per character, and the fix is another delimiter or another character for that byte.
+
 ## 2026-12-27 · blazer-F4 · metrics
 Documented counts a leaf of an explained data table through the table, by the same rule as Named: a data unit with a generated name, no code label, that starts inside a part whose type is not `Code`, when the part's own label has a name of its own and a note above the floor. Its bytes count as documented, and it no longer shows under "Undocumented". A table without such a note keeps its leaves undocumented. Core guide 04, "Documented".
 Run: `npm run metrics blazer us`. Expect: `Documented 89.8 %  4052 of 6107 units`, data 93.2 %, `missing: 110 a name` (86.6 %, 2963 units, data 89.6 %, 1199 before).
