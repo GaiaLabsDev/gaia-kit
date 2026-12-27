@@ -52,6 +52,9 @@ export class DatabaseEdits {
     private readonly db: DbGameRomModule;
     constructor(project: Project, db: DbGameRomModule) { this.project = project; this.db = db; }
 
+    /** The keys a spec sets in one file (not those it removes), in its order */
+    setKeys(name: DatabaseFile): string[] { return [...(this.edits.get(name)?.set ?? new Map()).entries()].filter(([, v]) => v !== null).map(([k]) => k); }
+
     get size(): number { return [...this.edits.values()].reduce((n, e) => n + e.set.size, 0); }
 
     /** Entries that `dropTypes` removed. They had no effect any more, so they do not count as a change of how the ROM is read */

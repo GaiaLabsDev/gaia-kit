@@ -94,6 +94,7 @@ export function printOverrides(report: OverrideAudit, top = 20): string[] {
     if (report.instructions === 0) return [...out, '  The extract has no address tags: run the extract of npm run extract (gaia-games), then this again.'];
     const by = (w: DeadOverride['where']) => report.dead.filter(d => d.where === w);
     out.push(`  ${String(report.dead.length).padStart(6)}  dead: at no instruction the extractor reads, so they do nothing (remove them: a blocks spec of { "op": "overrides", "set": { "<offset>": null } })`);
+    out.push('  --state adds what the extractor reads: needed, partly, redundant or dead per entry, and --spec=<path> writes the clean-up.');
     for (const [w, what] of [['not-an-instruction', 'in a Code part, but no instruction starts there'], ['data', 'in a data part'], ['file', 'in a file'], ['outside', 'outside the map']] as const) {
         const list = by(w);
         if (!list.length) continue;

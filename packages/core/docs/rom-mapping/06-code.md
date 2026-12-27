@@ -162,6 +162,19 @@ The state falls through: inside a part it runs on from instruction to instructio
 
 Signs of a wrong state: an immediate too long or short, then nonsense instructions, a `BRK` or `COP` in ordinary code, a branch into the middle of an instruction. Go **back** to where the state was last certain and place one override there; it carries forward. An override on every bad line hides the cause.
 
+### When an override is right, and when a link is missing
+
+An override is right where the state really cannot be followed: code reached only through a table, a computed jump or a stored handler address that the map does not type, the instruction after a call whose routine returns in another size, a loop head that only a branch back reaches. One entry there, and the state runs on from it.
+
+It is wrong, or a sign of something missing, when:
+
+- **It changes nothing.** The state already arrives with that value on every way in: the entry only hides where the state really comes from, and a later change of the code before it goes unnoticed.
+- **It sits at every instruction** (a trace dump: `{ "M": 1, "X": 1 }` on each line). The log knew the state at each step; the map should know it from the few places where it is set. Keep the entries at entries of routines and after calls, and let the state flow.
+- **It sits at the entry of a routine that a typed pointer, a jump table or a `JSR` could reach.** The missing piece is the link: type the table (`&Code`) or the pointer, and the state arrives with the reference, from every caller, with the warning when two disagree.
+- **It sits where no instruction is read** (data, a file, the middle of an instruction). It does nothing now, and acts with an unchecked state when the place is read as code later.
+
+`audit --overrides` lists the last kind from the extract. `audit --overrides --state` runs the extractor with core's override diagnostic and gives every entry a verdict: `needed` (some read arrives with another value, or none known), `partly` (some keys needed: trim to those), `redundant` (every read already has the values) or `dead` (never read). `--spec=<path>` writes a `blocks` spec of one `overrides` operation that removes and trims them, made in rounds and checked after each that the asm of every block stays the same; its dry run checks the bytes and the labels once more. A `blocks` dry run that adds an entry which changes nothing says so in a warning. After the clean-up, `needed` entries at places a reference could reach are the next work: find the reference, type it, and see whether the entry becomes redundant.
+
 Check in bulk rather than by eye. `check-immediates.mjs` (Brain Lord) compares every immediate with the logged state; it confirmed 89,844 instructions with 0 errors.
 
 The `type` and `name` keys of an override are deprecated. The code still reads them, so an old entry has an effect: move it to `types.json` or the names files.

@@ -142,7 +142,8 @@ import { join, resolve } from 'node:path';
 import { addAliases } from '../lib/aliases.ts';
 import { bankFileName, loadJsonFile, serializeJson } from '../lib/notes-common.ts';
 import { replaceWords } from '../lib/asm-index.ts';
-import { normalizeBlocks, verifyRegroup } from './blocks-verify.ts';
+import { moduleOf, normalizeBlocks, verifyRegroup } from './blocks-verify.ts';
+import { statesOf } from '../audit/override-state.ts';
 export { normalizeBlocks };
 import { DatabaseEdits } from './database-edit.ts';
 import { JsonEdits } from '../json/json-edit.ts';
@@ -362,6 +363,13 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);
     if (errors.length > 0) return report(project, result, options);
+
+    // an overrides entry the spec sets that changes nothing: a warning, since the verdict holds for the map as it is now
+    const setOverrides = w.database.setKeys('overrides').map(Number);
+    if (setOverrides.length) {
+        const states = statesOf(project, moduleOf(db, after), new Uint8Array(readFileSync(project.romPath())), setOverrides);
+        for (const s of states) if (s.verdict !== 'needed') warnings.push(`overrides ${s.at}: ${s.verdict === 'dead' ? 'no instruction is read there, so the entry never acts' : s.verdict === 'redundant' ? 'the state already arrives there with these values on every read; the entry changes nothing (a link may be what is missing: guide 06)' : `only ${Object.keys(s.keep ?? {}).join(', ')} change(s) what is read; the other keys arrive with their values already`}`);
+    }
 
     // a new block name must not be a label (unless the label is the block's own first part, as in meta_tables_008000)
     const oldNames = new Set(Object.values(current).flatMap(m => Object.keys(m)));
