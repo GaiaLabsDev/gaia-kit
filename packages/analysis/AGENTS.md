@@ -235,7 +235,7 @@ audio <file>...                     only these samples and songs
 
 It prints a line for each kind, and names what it left out. "not single BRR samples" are sound effects or sets of samples; when you know that a file is one sample, its start or end is wrong. The other way round, a short effect can look like a sample by chance (three of brainlord do). Vibrato is only an amount in the MIDI file, and pitch envelopes and pitch slides are not in it.
 
-The files are made from the ROM: keep them in `local/`, never commit them.
+The files are made from the ROM: keep them in `local/`, never commit them. The folder gets a `.gitignore` that leaves out everything in it.
 
 ## names
 

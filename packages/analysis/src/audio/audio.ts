@@ -58,6 +58,8 @@ export async function runAudio(project: Project, names: string[], o: AudioOption
     const table = hasSampleTable(core, samples);
     const folder = o.out ?? join(dirname(dirname(project.extractedDir)), 'reports', 'audio', project.region);
     const write = (path: string, bytes: Uint8Array) => { mkdirSync(dirname(join(folder, path)), { recursive: true }); writeFileSync(join(folder, path), bytes); };
+    // local/<game> may be a Git repository of its own: nothing made from the ROM may get into it
+    if (o.out === undefined) write('.gitignore', new TextEncoder().encode('*\n'));
     let ok = true, wavs = 0, unknownLoops = 0;
 
     for (const [name, brr] of samples) {
