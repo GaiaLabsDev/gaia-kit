@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-27)
 
 - audio: new command that writes the sounds of a game as WAV files, and for Illusion of Gaia its songs as MIDI with a SoundFont
 - render: draws samples. census: joins known code in another M/X state where it reads the same, and lists left-out paths in `--log`
