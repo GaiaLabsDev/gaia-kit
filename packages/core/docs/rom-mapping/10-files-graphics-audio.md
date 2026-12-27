@@ -23,7 +23,8 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 |---|---|
 | `start`, `end`, `type` | Required. The type is a key of `fileTypes.json` |
 | `compressed`, `compression` | Override the type, see [11](11-compression.md) |
-| `struct`, `base` | Override the type |
+| `base` | Overrides the type: the address the 2-byte pointers inside the file count from. A sprite set that the game reads from the ROM (not from a packed copy in RAM) points with addresses of its own bank half, so each such file needs its own: its start address AND `$FFFF` (`spriteset_npc_props` at `$CE:DA00`: `55808`). Set it with `to-file` or the `file` operation of `blocks` (`{ "op": "to-file", "part": "spriteset_npc_props", "type": "SpritemapRaw", "group": "tables", "base": 55808 }`); the dry run prints `base $DA00` and its byte-exact test proves it. The base stays that number when the normal build moves the file |
+| `struct` | Extraction reads it from the entry, but the rebuild reads a file as asm only when its **file type** has a struct, so an entry with a struct of its own does not rebuild. Put the struct on a file type (one type for all files of the format) and give each file its `base`; `blocks` refuses `struct` on one file |
 | `upper` | HiROM: `true` places the file only in upper halves of banks (`$8000`-`$FFFF`), `false` only in lower halves. Unset: either |
 | `crossPage` | May cross a 32 KB page **at its original place**. Only with `pinnedLayout`, and only while its size is unchanged. Without `pinnedLayout` it is packed like any other file (see below) |
 | `split` | HiROM: the data uses one half of a bank and goes on in the same half of the next (`$C4:FFFF` → `$C5:8000`). The extracted file is joined |

@@ -147,6 +147,49 @@ describe('blocks: file and add-block', () => {
         } finally { console.log = log; p.cleanup(); }
     });
 
+    test('the file op sets and removes the base of a file, and refuses a struct of one file (iog-R5)', async () => {
+        const r = await plan([{ op: 'file', name: 'a', base: 0xDA00 }, { op: 'file', name: 'b', group: 'gfx', scene: '', start: 2000, end: 2100, type: 'Bitmap', base: 0x8000 }], files);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.files.gfx[''], { a: { start: 1000, end: 2000, type: 'Bitmap', base: 0xDA00 }, b: { start: 2000, end: 2100, type: 'Bitmap', base: 0x8000 } });
+            assert.match(r.plan!.w.log.join('\n'), /file {5}a 1000\.\.2000 Bitmap -> 1000\.\.2000 Bitmap base \$DA00/);
+        } finally { r.cleanup(); }
+        const off = await plan([{ op: 'file', name: 'a', base: null, struct: null }], { gfx: { '': { a: { start: 1000, end: 2000, type: 'Bitmap', base: 0xDA00, struct: '&sprite-set' } } } });
+        try { assert.deepEqual(off.errors, []); assert.deepEqual(off.plan!.w.files.gfx[''].a, { start: 1000, end: 2000, type: 'Bitmap' }); } finally { off.cleanup(); }
+        for (const [op, message] of [
+            [{ op: 'file', name: 'a', base: -1 }, /'base' must be an address from 0 to 16777215 \(0xFFFFFF\) or null/],
+            [{ op: 'file', name: 'a', base: '0xDA00' }, /'base' must be an address/],
+            [{ op: 'file', name: 'a', struct: '&sprite-set' }, /'struct' goes on the file type, not on one file/],
+        ] as [unknown, RegExp][]) {
+            const q = await plan([op], files);
+            try { assert.match(q.errors.join('\n'), message); } finally { q.cleanup(); }
+        }
+    });
+
+    test('to-file gives the new file a base of its own, and refuses a struct (iog-R5)', async () => {
+        const toFile = async (ops: unknown[]) => {
+            const p = makeProject();
+            const blocks = JSON.parse(readFileSync(join(p.root, 'db-us/blocks.json'), 'utf-8'));
+            blocks.engine.spriteset_npc_props = { start: 80000, end: 80832, type: 'Binary' };
+            writeJson(p.root, 'db-us/blocks.json', blocks);
+            const project = { ...p.project, fileTypes: { SpritemapRaw: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+            const errors: string[] = [], warnings: string[] = [], log = console.log; console.log = () => {};
+            try { return { plan: await planBlocks(project, ops, errors, warnings), errors }; } finally { console.log = log; p.cleanup(); }
+        };
+        const r = await toFile([{ op: 'to-file', part: 'spriteset_npc_props', type: 'SpritemapRaw', group: 'tables', base: 0xDA00 }]);
+        assert.deepEqual(r.errors, []);
+        assert.deepEqual(r.plan!.w.files.tables[''].spriteset_npc_props, { start: 80000, end: 80832, type: 'SpritemapRaw', base: 0xDA00 });
+        assert.match(r.plan!.w.log.join('\n'), /to-file {2}spriteset_npc_props \(80000\.\.80832\) -> files\.json tables\/- SpritemapRaw base \$DA00/);
+        const s = await toFile([{ op: 'to-file', part: 'spriteset_npc_props', type: 'SpritemapRaw', group: 'tables', struct: '&sprite-set' }]);
+        assert.match(s.errors.join('\n'), /'struct' goes on the file type, not on one file/);
+        const op = (base: number) => ({ op: 'to-file', part: 'spriteset_npc_props', type: 'SpritemapRaw', group: 'tables', base });
+        const again = await toFile([op(0xDA00), op(0xDA00)]);
+        assert.deepEqual(again.errors, []);
+        assert.match(again.plan!.w.log.join('\n'), /=to-file {2}spriteset_npc_props SpritemapRaw base \$DA00 \(already\)/);
+        const other = await toFile([op(0xDA00), op(0x8000)]);
+        assert.match(other.errors.join('\n'), /already a file of type SpritemapRaw base \$DA00: change it with the file operation/);
+    });
+
     test('a file takes a new name in its place (blazer-R4)', async () => {
         const two = { gfx: { '': { a: { start: 1000, end: 2000, type: 'Bitmap' }, b: { start: 2000, end: 2100, type: 'Bitmap' } } } };
         const r = await plan([{ op: 'file', name: 'a', rename: 'title_logo' }], two);
