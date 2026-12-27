@@ -61,6 +61,8 @@ Read the whole routine before you write. Quote counts only when you counted.
 
 **Length:** a part note has up to about 400 characters, a block note up to about 1,200. What needs more goes into a page of `docs/code/`, and the note names that page.
 
+**What counts as documented:** the metric Documented counts a routine, part or file only with a name of its own, a part note of 15 words or more that says more than its label, and, in a routine of more than 16 instructions, a comment on one instruction of each 8 ([04, Documented](04-workflow-and-gates.md#documented)). A note that repeats a template of other notes, or holds a TODO or `??`, does not count. `npm run metrics <game> <region>` lists the thin notes and the largest undocumented units; `npm run audit` counts the notes below the floor. Comments: still only what the instruction does not show. A comment that reads the mnemonic aloud ("load A") counts for the number and tells nobody anything; write the meaning of the value, the field, the flag.
+
 **Notes that are thin, wrong or too long:** repair them when you work on that block, not in a pass of their own. What you cannot settle now goes into `local/<game>/plans/revisit.md`: the label, what is doubtful, and what would settle it.
 
 Note text is written into the `.asm`. Notes on blocks with `transforms` can stop a transform from matching; `merge` refuses those.

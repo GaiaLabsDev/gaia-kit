@@ -10,9 +10,11 @@ import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
+import { commentProblem, measureDocumented } from '../src/metrics/documented.ts';
+import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import type { MapInput } from '../src/metrics/map.ts';
-import { mappedOf, measureRegion, metricsLine, mixedFillers, percent, regionConflicts, typeSizer } from '../src/metrics/metrics.ts';
+import { mappedOf, measureRegion, metricsLine, mixedFillers, percent, printMetrics, regionConflicts, typeSizer } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
 import { applyNames } from '../src/notes/names.ts';
 import { executedRanges, runTrace } from '../src/metrics/trace.ts';
@@ -73,7 +75,7 @@ function evidence(asm: string, blocks: Record<string, [number, number, string]>,
             size: at => size[rom[at]] ?? 1, halts: id => id === 9, typeSize: t => (t === 'Word' || t[0] === '&' ? 2 : null), strings: [{ delimiter: '`', hexCommands: new Set(['0A']) }],
             executed: [], files: { broken: new Map(), loose: new Map() }, chains: new Map(), impossible: new Map(), brk: false, reviewed: new Set(), ...more,
         });
-        return { ...result, at: (...offsets: number[]) => offsets.map(o => result.state[o]) };
+        return { ...result, map: built, tree: loadAsmTree(dir), at: (...offsets: number[]) => offsets.map(o => result.state[o]) };
     } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -285,3 +287,58 @@ describe('a whole region', () => {
 });
 
 test('executed ranges', () => assert.deepEqual(executedRanges(Uint8Array.from([1, 0x11, 2, 0, 1])), [[0, 2], [4, 5]]));
+
+describe('Documented', () => {
+    const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
+
+    test('the floor of a note: words, more than the label, no placeholder, no template', () => {
+        assert.equal(noteProblem(note, 'ReadPad'), null);
+        assert.match(noteProblem('Reads the pad.', 'ReadPad')!, /3 word\(s\), the floor is 15/);
+        assert.match(noteProblem('Read pad routine: the read pad routine reads the pad, the pad is read by this read pad routine for the pad.', 'ReadPad')!, /little more than its label/);
+        assert.match(noteProblem(`${note} TODO: check the second read.`, 'ReadPad')!, /placeholder \("TODO"\)/);
+        const many = Array.from({ length: 11 }, (_, i) => `Handler for the actor of this room number ${i}, which moves it along its path and turns at walls.`);
+        const templates = templateLeads(many);
+        assert.equal(templates.size, 1);
+        assert.match(noteProblem(many[0], 'ActorHandler', templates)!, /one of 11 that begin "handler for the actor of this"/);
+        assert.equal(noteProblem(many[0], 'ActorHandler', templateLeads(many.slice(1))), null, 'ten that share a beginning are no template');
+    });
+
+    test('comments: one for each 8 instructions, in routines of more than 16', () => {
+        assert.equal(commentProblem(16, 0), null, 'the note covers a short routine');
+        assert.equal(commentProblem(24, 3), null);
+        assert.match(commentProblem(17, 0)!, /0 of 17 instructions have a comment, the floor is 3/);
+        assert.match(commentProblem(24, 2)!, /2 of 24 instructions have a comment, the floor is 3/);
+    });
+
+    test('a unit counts with a name, a note above the floor and its comments; block notes count nothing', () => {
+        const nops = (from: number, n: number, commented: number) => Array.from({ length: n }, (_, i) => `    NOP ; {${from + i}}${i < commented ? ' a comment' : ''}`).join('\n');
+        const asm = [`Good {\n${nops(0, 12, 3)}\n}`, `Sparse {\n${nops(16, 12, 1)}\n}`, `code_000020 {\n${nops(32, 4, 0)}\n}`, `Thin {\n${nops(48, 4, 0)}\n}`, 'Words [\n  #$0001   ;00\n]', 'Bare [\n  #$0001   ;00\n]'].join('\n\n') + '\n';
+        const e = evidence(asm, { Good: [0, 16, 'Code'], Sparse: [16, 32, 'Code'], code_000020: [32, 48, 'Code'], Thin: [48, 64, 'Code'], Words: [64, 80, 'Word'], Bare: [80, 96, 'Word'] });
+        const partNotes = { Good: note, Sparse: note, code_000020: note, Thin: 'Waits a frame.', Words: `${note} Each word is one frame.` };
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: { chunk: note }, comments: { every: 8, from: 8 } });   // short routines here, so a lower start
+        assert.deepEqual([d.count.bytes, d.count.units, d.count.ofUnits], [32, 2, 6], 'Good and Words');
+        assert.deepEqual(d.count.missing, { name: 1, note: 1, thinNote: 1, comments: 1 });
+        assert.deepEqual([d.count.code, d.count.data], [{ bytes: 16, of: 64 }, { bytes: 16, of: 32 }]);
+        assert.deepEqual(d.undocumented.map(p => [p.name, p.why]), [
+            ['Sparse', '1 of 12 instructions have a comment, the floor is 2'], ['code_000020', 'no name of its own'], ['Thin', 'the note has 3 word(s), the floor is 15'], ['Bare', 'no part note'],
+        ]);
+        assert.deepEqual(d.thinNotes.map(p => p.name), ['Thin']);
+        assert.deepEqual([d.byte[0], d.byte[16], d.byte[64]], [1, 0, 1]);
+        // a block of one part: its block note is the note of the part
+        const one = evidence('Only [\n  #$0001   ;00\n]\n', { Only: [0, 16, 'Word'] });
+        assert.equal(measureDocumented({ map: one.map, units: one.units, tree: one.tree, partNotes: {}, blockNotes: { chunk: note } }).count.units, 1);
+    });
+
+    test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Byte' } } } } }, async ({ load }) => {
+        const r = await measureRegion(await load());
+        assert.equal(r.format, 2);
+        assert.deepEqual([r.documented.bytes, r.documented.of, r.documented.ofUnits], [0, 0x7FC0, 5]);
+        assert.deepEqual(r.lists.undocumented!.map(p => p.name), ['rest', 'code_000011', 'code_000006', 'Main', 'code_000010'], 'the largest first');
+        assert.match(r.lists.undocumented![1].why, /^no name of its own; no part note$/);
+        assert.match(metricsLine(r), /named [\d.]+ %, documented 0\.0 %/);
+        assert.ok(printMetrics(r).some(l => /^  Documented +0\.0 %/.test(l)));
+        // a report of format 1 has no Documented: the line leaves it out
+        const { bytes: _b, of: _o, ...old } = r.documented;
+        assert.doesNotMatch(metricsLine({ ...r, documented: old }), /documented/);
+    }));
+});

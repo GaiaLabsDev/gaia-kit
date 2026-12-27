@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · metrics
+A fourth number, **Documented**: the share of mapped bytes whose routine, part or file has a name of its own, a part note above the floor (15 words or more, 5 words beyond its label, no TODO or `??`, not one of more than 10 notes that begin alike) and, in a routine of more than 16 instructions, a comment on one instruction of each 8. Block notes count nothing. It starts low in every game and says nothing about whether the notes are right (guide 04, "Documented"). The report is format 2 and lists the undocumented units, the largest first, and the thin notes; `audit` counts the notes below the floor. A drop only warns.
+Run: `npm run metrics <game> <region>`. Expect: `documented N %` in the first line, a `Documented` line with what the units miss, and the lists "Undocumented, the largest first" and "Thin notes".
+
 ## 2026-12-27 · audit --sanity
 Two new `read` checks for the rule that blocks describe code and text only (core guides 07 and 10). `file-types`: file types whose `type` is not built in, or is `Binary` while their view or name says what they hold, or contradicts their view, each with the built-in type to use. `asset-parts`: data parts of blocks.json whose struct or name says graphics, map, palette, sprite layout or sound (`&PaletteAnimStep`, `sprite-set`, `MenuBgPalette`, `SpcDriverBlock`); parts under 16 bytes and names of indexes (pointer, id, table, list, entry, track, script, ...) are left out. Both guess from words: read each place before you act.
 Run: `npm run audit -- --game=<game> --sanity --region=<region>`. Expect: the two lines `file-types` and `asset-parts` with their places (blazer us: 2 and 7, `PaletteAnimLists` among them). Set a type with `json`; make an asset part a file with `to-file` and a file type of that type.

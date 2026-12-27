@@ -29,6 +29,7 @@ import { AUTO_LABEL, loadAsmTree, listAssetNames } from '../lib/asm-index.ts';
 import type { AsmFile, AsmTree, AsmUnit } from '../lib/asm-index.ts';
 import { loadJsonFile } from '../lib/notes-common.ts';
 import type { Project } from '../project.ts';
+import { noteProblem, templateLeads } from './note-floor.ts';
 import { dataAsCode, unlikeTwins } from './suspects.ts';
 import type { Suspect } from './suspects.ts';
 import { mapSanity, printSanity } from './sanity.ts';
@@ -374,6 +375,8 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
     out.push('');
     out.push(`Labels: ${totals.topLabels} top-level + ${totals.subLabels} sub = ${totals.topLabels + totals.subLabels}; auto-named ${totals.autoTop} + ${totals.autoSub} = ${totals.autoTop + totals.autoSub}; named ${totals.topLabels + totals.subLabels - totals.autoTop - totals.autoSub}`);
     out.push(`Notes: ${totals.blockNotes} block notes, ${totals.partNotesTop + totals.partNotesSub} part notes on extracted labels (${Object.keys(partNotes).length} stored), ${Object.keys(loadNotes(project, 'comments')).length} stored comments, ${totals.commented} commented instructions of ${totals.instructions}`);
+    const templates = templateLeads(Object.values(partNotes).filter(n => typeof n === 'string')), thin = Object.entries(partNotes).filter(([label, n]) => typeof n === 'string' && noteProblem(n, label, templates)).length;
+    out.push(`Part notes below the floor of Documented (15 words, more than the label, no template or placeholder): ${thin} of ${Object.keys(partNotes).length}; npm run metrics lists the largest`);
     out.push(`Blocks: ${totals.blocks} (${totals.movable} movable), ${totals.parts} parts in blocks.json`);
     out.push(`References: ${tree.refs.length} (${internalRefs} inside a file, ${crossRefs} across files in ${filePairs.length} file pairs)`);
     out.push('');
