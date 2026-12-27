@@ -37,6 +37,7 @@ import { auditOverrides, instructionStarts, printOverrides } from './overrides.t
 import type { OverrideAudit } from './overrides.ts';
 import type { FileTypeEntry } from './assets.ts';
 import type { SanityPart, SanityReport } from './sanity.ts';
+import { span } from '../lib/timing.ts';
 
 export interface AuditOptions {
     group?: string;
@@ -197,7 +198,7 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
         return true;
     }
 
-    const sanity = sanityOf(project, tree);
+    const sanity = span('sanity checks', () => sanityOf(project, tree));
     if (options.sanity) {
         console.log(printSanity(sanity, options.top).join('\n'));
         if (options.json) {

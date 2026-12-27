@@ -78,6 +78,21 @@ describe('game folders', () => {
         assert.deepEqual(aliases(root), { unreleased: { flags: 'storyFlags' } });
     }));
 
+    test('with GAIA_TIMINGS a command prints the same, and gives its spans to the run of GAIA_TIMINGS_FILE', () => withGame(root => {
+        const file = join(root, 'run.json'), names = (s: any): any[] => [s.name, ...s.children.map(names)];
+        const cli = (env: Record<string, string>, ...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf-8', env: { ...process.env, GAIA_TIMINGS: '', GAIA_TIMINGS_FILE: '', ...env } });
+        for (const args of [['merge', '--check'], ['names', '--check'], ['audit', '--sanity']]) {
+            const off = cli({}, ...args, '--game=mini', '--region=us'), on = cli({ GAIA_TIMINGS: '1', GAIA_TIMINGS_FILE: file, GAIA_TIMINGS_PARENT: '1-a.2' }, ...args, '--game=mini', '--region=us');
+            assert.equal(on.status, off.status, on.stderr);
+            assert.equal(on.stdout, off.stdout);
+        }
+        const runs = readText(root, 'run.json.parts').trim().split('\n').map(l => JSON.parse(l));
+        assert.deepEqual(runs.map(r => r.parent), ['1-a.2', '1-a.2', '1-a.2']);
+        assert.deepEqual(names(runs[0].tree).slice(1), [['analysis merge', ['parse arguments'], ['load project', ['load game folder']], ['run merge', ['read extract']]]]);
+        assert.deepEqual(names(runs[2].tree)[1][3], ['run audit', ['read extract', ['list files'], ['read files'], ['parse files'], ['index labels and references']], ['sanity checks']]);
+        assert.equal(runs[2].tree.children[0].children[2].children[0].children[1].count, 7);
+    }));
+
     test('the command line finds a game by --game and from inside its folder', () => withGame(root => {
         const cli = (cwd: string, ...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf-8' });
         const a = cli(root, 'merge', '--check', '--game=mini', '--region=us'), b = cli(join(root, GAME, 'notes'), 'merge', '--check', '--region=us');

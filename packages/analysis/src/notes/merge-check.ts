@@ -25,6 +25,7 @@ import {
 import { collectLabels } from './merge.ts';
 import { TransformGuard } from './transform-guard.ts';
 import { relPath } from '../project.ts';
+import { span } from '../lib/timing.ts';
 import type { Project } from '../project.ts';
 
 export type NoteKind = 'blockNotes' | 'partNotes' | 'comments';
@@ -154,7 +155,7 @@ export function runCheck(project: Project, options: { bank?: number } = {}): Che
     const tagIndex = new Map<string, Array<{ file: AsmFile; line: number }>>();
     const labelIndex = new Map<string, Array<{ file: AsmFile; line: number }>>();
     const filesByName = new Map<string, AsmFile[]>();
-    for (const abs of listAsmFiles(extractedDir)) {
+    span('read extract', () => { for (const abs of listAsmFiles(extractedDir)) {
         const lines = readFileSync(abs, 'utf-8').split(/\r?\n/);
         const file: AsmFile = {
             rel: relative(extractedDir, abs).split(sep).join('/'),
@@ -175,7 +176,7 @@ export function runCheck(project: Project, options: { bank?: number } = {}): Che
         }
         if (!filesByName.has(file.name)) filesByName.set(file.name, []);
         filesByName.get(file.name)!.push(file);
-    }
+    } });
     // files.json assets (graphics, palettes): a block note may document one
     const assetWalk = (dir: string) => {
         for (const e of readdirSync(dir, { withFileTypes: true })) {

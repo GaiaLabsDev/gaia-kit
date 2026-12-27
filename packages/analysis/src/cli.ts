@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import type { ParseArgsConfig } from 'node:util';
 import { CONFIG_FILES, findGameFolder, findProjectRoot, loadGameProject, loadProject } from './project.ts';
 import type { Project } from './project.ts';
+import { loadTiming, span } from './lib/timing.ts';
 import { merge } from './notes/merge.ts';
 import { mergeCheckCli, pruneNotes } from './notes/merge-check.ts';
 import { applyNames, checkNames } from './notes/names.ts';
@@ -173,6 +174,11 @@ function printHelp(name?: string): boolean {
 }
 
 async function main(argv: string[]): Promise<boolean> {
+    await loadTiming();
+    return span(`analysis ${argv[0] ?? ''}`.trim(), () => run(argv));
+}
+
+async function run(argv: string[]): Promise<boolean> {
     const [name, ...rest] = argv;
     if (name === undefined || name === '--help' || name === '-h') return printHelp();
     if (name === 'help') return printHelp(rest[0]);
@@ -181,7 +187,7 @@ async function main(argv: string[]): Promise<boolean> {
 
     const usage = (message?: string) => { console.error(`${message ? `${message}\n` : ''}Usage: ${command.usage}\nDetails: help ${name}`); return false; };
     let parsed;
-    try { parsed = parseArgs({ args: rest, options: { ...COMMON, ...command.options }, allowPositionals: true }); } catch (e) { return usage((e as Error).message); }
+    try { parsed = span('parse arguments', () => parseArgs({ args: rest, options: { ...COMMON, ...command.options }, allowPositionals: true })); } catch (e) { return usage((e as Error).message); }
     const values = parsed.values as Values;
     if (values.help) return printHelp(name);
 
@@ -189,11 +195,11 @@ async function main(argv: string[]): Promise<boolean> {
     let project: Project;
     const root = id === undefined ? str(values.project) ?? findProjectRoot(from) : null;
     const game = id !== undefined || root === null || !CONFIG_FILES.some(f => existsSync(join(root, f))) ? findGameFolder(from, id) : null;
-    if (game !== null) project = await loadGameProject(game, { region });
+    if (game !== null) project = await span('load project', () => loadGameProject(game, { region }));
     else if (id !== undefined) { console.error(`There is no games/${id}/game.json in this folder or above it.`); return false; }
     else if (root === null) { console.error('No gaia.config.ts in this folder or above it; use --project=<dir>, or --game=<id> in a repository with game folders.'); return false; }
     else project = await loadProject(root, region);
-    const ok = await command.run(project, parsed.positionals, values);
+    const ok = await span(`run ${name}`, () => command.run(project, parsed.positionals, values));
     return ok ?? usage();
 }
 
