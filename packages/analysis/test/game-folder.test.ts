@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { addAliases } from '../src/lib/aliases.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
 import { findGameFolder, loadGameProject } from '../src/project.ts';
+import { parseAsmFile } from '../src/lib/asm-index.ts';
+import { labelOpeners, TOP_LABEL } from '../src/lib/notes-common.ts';
 import { FIXTURE, quiet, readText, writeJson, writeText } from './helpers.ts';
 
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
@@ -39,6 +41,16 @@ describe('game folders', () => {
         mkdirSync(join(root, 'docs'));
         assert.equal(findGameFolder(join(root, 'docs'), 'mini'), join(root, GAME));
         assert.equal(findGameFolder(join(root, GAME, 'notes')), join(root, GAME));
+    }));
+
+    test('the delimiters of the string types are read with --game, also one that is not ASCII (rs1-R18, terranigma-R16)', () => withGame(async root => {
+        const label = 'menutext_12AFA5 \u00a7ABC\u00a7';
+        assert.doesNotMatch(label, new RegExp(`^(\\w+)\\s+[${labelOpeners()}]`));
+        writeJson(root, `${GAME}/regions/us/stringTypes.json`, { MenuText: { delimiter: '\u00a7', layers: [{ base: 32, map: ['A', 'B', 'C'] }], commands: {} } });
+        await project(root);
+        const units = parseAsmFile(`${label}\nnext_label [\n]\n`, 'menu', 'menu.asm');
+        assert.deepEqual([units.units.map(u => u.label), units.oddLines], [['menutext_12AFA5', 'next_label'], []]);
+        assert.match(label, TOP_LABEL);
     }));
 
     test('a rename needs no names index, and is recorded for mods', () => withGame(async root => {

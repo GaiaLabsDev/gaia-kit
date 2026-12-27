@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R18, terranigma-R16 · string delimiters
+rs1-R16 gave the delimiters of `stringTypes.json` to the readers of the extract only for `gaia.config.ts` projects and for `blocks`. With `--game` (every game in gaia-games) `audit`, `audit --sanity`, `names`, `merge` and `port` still knew only `` ` ``, `~` and `|`: a label followed by another delimiter (`¦`, `§`) was a stray column-0 line, and its offset had no label. Now they read the delimiters of the region's string types with `--game` too.
+Run: `npm run audit -- --game=rs1 --region=jp`. Expect: no "unexpected column-0 lines ... staff_roll_text ¦". With a string type whose delimiter is `§`, `audit --sanity` reports no `stale-types` "no label there" at its labels.
+
 ## 2026-12-27 · brainlord-R5 · metrics, audit, blocks
 A reference with a bank mirror suffix (`$@sound_ids.b80`, `.b00`, `.b40`, `.bC0`, guide 08) refers to its label. Before, the reader of the extract took `sound_ids.b80` for a label `b80` of a block `sound_ids` and dropped it: `metrics` listed such data under "nothing refers to" and did not verify it, and `audit` and `blocks` did not count the reference either. `block.label.b80` was read right already.
 Run: `npm run metrics brainlord us -- --top=400`. Expect: `sound_ids` (08B9E9, 130 bytes) no longer under "Typed data that nothing refers to", and that count one lower.
