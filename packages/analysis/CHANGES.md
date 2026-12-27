@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R30 · direct-page
+After `BRA` or `BRL`, a label that no forward branch reaches and that is no routine entry (no hard `Code` there) now keeps the D from before the branch: it is a loop head that a branch back from below reaches (`LDX #$1F00`, `PHX`, `PLD`, `BRA` to the test). Before, it started with D of the part, and its direct page operands took the names of the wrong page. After `JMP` and `RTS` nothing changes. A branch back that arrives with another D warns: `Warning: <offset> keeps D $1F00 from before the BRA above it, but the branch back at <offset> arrives with D ...; give it a D override in overrides.json` (no game has one today). The bytes do not change; only rs1 jp changes, 2 lines. Core guide 06, "Direct page names".
+Run: `npm run extract rs1 jp`. Expect: in SoundSampleSlotsUpdate the loops at loc_020501 and loc_020523 print `LDY $40, X` and `LDY $C0, X` (were `$D_sampleSlotIds`, `$D_sampleDirList`), and no such warning.
+
 ## 2026-12-27 · rs1-R29 · mnemonics
 An absolute operand below `$2000` under data bank `$7E` (not a jump) now takes the mnemonics.json name of that address, as under bank `$00`: `$7E:0000-$1FFF` is the same low WRAM. Before, it kept its number (the lookup used `$7E100B`, but mnemonics.json keys low RAM by its offset). Every game: the extract shows names where it showed numbers, the bytes do not change (rs1 jp 36 lines, blazer jp 89, blazer us 6, evermore us 73, iog jp 20, iog us 18, robotrek jp 1). Core guide 06, "Data bank".
 Run: `npm run extract rs1 jp`. Expect: `FieldSub_Vehicle` shows `STA $vehicleRidden` (was `STA $10FC`); `npm test rs1` byte-exact as before.
