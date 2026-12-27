@@ -32,7 +32,7 @@ import { readTraces } from './trace.ts';
 export const METRICS_FORMAT = 2;
 /** Bytes of one cell of the map picture (`cells`), and the longest list of data without a reference in a report */
 export const CELL = 512;
-const UNREFERENCED_MAX = 100, UNREFERENCED_FROM = 64;
+const UNREFERENCED_MAX = 100;
 
 export interface GroupMetrics {
     bytes: number; mapped: number; verified: number;
@@ -340,7 +340,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         groups: Object.fromEntries(Object.entries(groups).sort(([a], [b]) => (a < b ? -1 : 1))),
         lists: {
             disputed: evidence.disputed, unfit: evidence.unfit, conflicts,
-            unreferencedData: evidence.unreferenced.filter(f => f.bytes >= UNREFERENCED_FROM).slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
+            unreferencedData: evidence.unreferenced.slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
             mixedFillers: map.mixed,
             undocumented: documented.undocumented, thinNotes: documented.thinNotes,
         },
@@ -385,8 +385,10 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     const list = (title: string, items: { name: string; at?: number; bytes?: number; why?: string }[], total = items.length) => {
         if (!total) return;
         out.push(`  ${title}: ${total}`);
-        for (const f of items.slice(0, top)) out.push(`    ${f.name}${f.at === undefined ? '' : ` (${f.at.toString(16).toUpperCase().padStart(6, '0')}, ${f.bytes} bytes)`}${f.why ? `: ${f.why}` : ''}`);
-        if (total > top) out.push(`    ... ${total - top} more (--top=N, --json=<path>)`);
+        const shown = items.slice(0, top);
+        for (const f of shown) out.push(`    ${f.name}${f.at === undefined ? '' : ` (${f.at.toString(16).toUpperCase().padStart(6, '0')}, ${f.bytes} bytes)`}${f.why ? `: ${f.why}` : ''}`);
+        // a report keeps the largest 100 of a long list: say so, rather than send the reader to --top for more
+        if (total > shown.length) out.push(`    ... ${total - shown.length} more (${items.length < total ? `the report keeps the largest ${items.length}; --top=N shows up to those` : '--top=N, --json=<path>'})`);
     };
     list('Disputed: the bytes speak against the type', r.lists.disputed);
     list('Reached, but the range does not fit the type', r.lists.unfit);

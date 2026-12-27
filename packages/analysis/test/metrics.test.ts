@@ -209,6 +209,16 @@ describe('a whole region', () => {
         assert.deepEqual(r.cells, ['.'.repeat(64)]);
     }));
 
+    test('data nothing refers to is listed however small, and a list says when the report keeps only its largest (blazer-R7)', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, lost: { start: 0x20, end: 0x28, type: 'Byte' }, rest: { start: 0x28, end: 0x7FC0, type: 'Byte' } } } } }, async ({ load }) => {
+        const r = await measureRegion(await load());
+        assert.deepEqual(r.lists.unreferencedData.map(f => [f.name, f.bytes]), [['rest', 0x7F98], ['lost', 8]]);
+        assert.equal(r.unreferenced.places, 2);
+        const lines = (report: typeof r, top?: number) => { const all = printMetrics(report, top), at = all.findIndex(l => l.startsWith('  Typed data that nothing refers to')), end = all.findIndex((l, i) => i > at && /^  \S/.test(l)); return all.slice(at + 1, end < 0 ? undefined : end); };
+        assert.deepEqual(lines(r, 1), ['    rest (000028, 32664 bytes)', '    ... 1 more (--top=N, --json=<path>)']);
+        // a count beyond what the report keeps: the line names the limit, not --top
+        assert.deepEqual(lines({ ...r, unreferenced: { ...r.unreferenced, places: 150 } }, 1).at(-1), '    ... 149 more (the report keeps the largest 2; --top=N shows up to those)');
+    }));
+
     test('one Code part: all mapped, next to nothing verified', () => withGame({ g: { all: { start: 0, end: 0x7FC0, type: 'Code' } } }, async ({ folder, load, extract }) => {
         const r = await measureRegion(await load(), { test: 'pass', folder: 'abc' });
         assert.equal(r.mapped.bytes, 0x8000);
