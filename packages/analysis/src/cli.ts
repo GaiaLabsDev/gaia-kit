@@ -86,7 +86,7 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     census: {
-        usage: 'census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>] [--log=<file.md>]]',
+        usage: 'census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--log=<file.md>] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>]]',
         summary: 'turn a Mesen2 code/data log into a blocks spec: Code parts, M/X overrides, label types',
         options: { out: text, gap: text, targets: text, resolve: flag, max: text, 'no-unreached': flag, 'unreached-max': text, log: text },
         async run(project, args, v) {

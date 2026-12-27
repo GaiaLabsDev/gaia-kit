@@ -29,7 +29,7 @@
  */
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, appendFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { loadAsmTree, AUTO_LABEL } from '../lib/asm-index.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
 import { planBlocks } from '../blocks/blocks-edit.ts';
@@ -354,7 +354,7 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     if (inline.unknown.length) hints.push(`inlineTables.json names routines that have no offset here: ${inline.unknown.join(', ')}; a call to them goes on into the next byte`);
     if (inCode > bytes) hints.push(`${inCode} bytes of the runs lie in parts the map already types Code, which census does not cut: if those parts are a skeleton (whole ranges typed Code), retype them Binary first with a blocks spec (\`type\` or \`part\`; also in a region that does not build yet)`);
     if (coverage < 0.5) hints.push('the log covers less than half of the code the map has: --resolve skips the "not reached" pass when it would type more than --unreached-max (25 %) of the labels; prefer --no-unreached until the log is broader');
-    return { ops, summary, skipped, flags: log, typeSet, hints, brk: followed.brk };
+    return { ops, summary, skipped, flags: log, typeSet, hints, brk: followed.brk, left: followed.left };
 }
 
 const LABEL = /^(\w+) \{/, OP = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/;
@@ -511,8 +511,17 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
     }
 }
 
+const LOG_HEAD = '# Code census: label types\n\nWritten by `gaia-analysis census --resolve`.\n\n| Offset | Type | Why |\n|---|---|---|\n';
+
+/** The paths left out, as a Markdown section of the --log file */
+export function leftOutTable(cdlPath: string, left: readonly { at: number; mx: number; why: string; by: readonly number[] }[]): string {
+    const rows = [...left].sort((a, b) => a.at - b.at).map(l =>
+        `| ${hex(l.at)} | M=${l.mx & M8 ? 1 : 0} X=${l.mx & X8 ? 1 : 0} | ${l.why} | ${[...l.by].sort((a, b) => a - b).map(hex).join(', ')} |`);
+    return `\n## Paths left out (${basename(cdlPath)}, ${left.length})\n\nCode that executed (or followed) code leads to, not taken over. Reached from: the instructions that branch, jump or call there.\n\n| Start | Reached with | Why | Reached from |\n|---|---|---|---|\n${rows.join('\n')}\n\n`;
+}
+
 export async function runCensus(project: Project, cdlPath: string, options: CensusOptions): Promise<boolean> {
-    const { ops, summary, skipped, flags, typeSet, hints, brk } = await buildCensus(project, cdlPath, options);
+    const { ops, summary, skipped, flags, typeSet, hints, brk, left } = await buildCensus(project, cdlPath, options);
     console.log(`Census: ${summary}`);
     for (const h of hints) console.log(`  ${h}`);
     if (skipped.length) console.log(`  skipped: ${skipped.slice(0, 20).join('; ')}${skipped.length > 20 ? `; ... (+${skipped.length - 20})` : ''}`);
@@ -530,11 +539,21 @@ export async function runCensus(project: Project, cdlPath: string, options: Cens
         if (options.log) {
             const path = resolve(options.log);
             mkdirSync(dirname(path), { recursive: true });
-            if (!existsSync(path)) writeFileSync(path, '# Code census: label types\n\nWritten by `gaia-analysis census --resolve`.\n\n| Offset | Type | Why |\n|---|---|---|\n');
+            if (!existsSync(path)) writeFileSync(path, LOG_HEAD);
+            // after a table of paths left out, the decisions get a table of their own again
+            else if (/\n## Paths left out[^\n]*\n(?![\s\S]*\n## )/.test(readFileSync(path, 'utf-8'))) appendFileSync(path, `## Label types (${basename(cdlPath)})\n\n| Offset | Type | Why |\n|---|---|---|\n`);
             appendFileSync(path, r.decisions.join('\n') + (r.decisions.length ? '\n' : ''));
             console.log(`  decisions: ${options.log}`);
         }
         ok = r.passed;
+    }
+    if (options.log && left.length) {
+        // the paths the census did not take over, each with the instructions that lead there: places to read (harvestmoon-F5)
+        const path = resolve(options.log);
+        mkdirSync(dirname(path), { recursive: true });
+        if (!existsSync(path)) writeFileSync(path, LOG_HEAD);
+        appendFileSync(path, leftOutTable(cdlPath, left));
+        console.log(`  paths left out: ${left.length}, with the instructions that lead there, in ${options.log}`);
     }
     const out = resolve(options.out);
     mkdirSync(dirname(out), { recursive: true });
