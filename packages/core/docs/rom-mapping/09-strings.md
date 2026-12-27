@@ -156,6 +156,19 @@ asciistring_024F4E |[10] あーあ˳[N] また はずれちゃったな···˳[
 
 `NameString(A)` is a field of `$A` bytes, padded with the end byte, or 0 without one. The number is **hex in a type name** and **decimal in the `.asm`** (`` `Albert`(10) ``). A table of names is one part of this type.
 
+## Read text that is already typed
+
+**The extract is the first place to read decoded text,** before you decode bytes with a map or a decoder of your own. A typed text part prints each string with its type: layers, dictionaries and commands, with the kanji and words that a decoder of only the character map leaves out. Search the extract for a fragment of the name you look for:
+
+```powershell
+npm run extract rs1 jp
+```
+```powershell
+Get-ChildItem local/rs1/extracted/jp -Recurse -File | Select-String 'ソード' -List
+```
+
+(In Git Bash: `grep -rl 'ソード' local/rs1/extracted/jp`.) The extract is in `local/<game>/extracted/<region>/` (under `GAIA_LOCAL` when that is set). This finds `system/text/item_technique_name_table.asm`, with every item and technique name as the game prints it: `アイアンソード`, and also `弓`, a kanji that the `map` of `NameString` alone does not give: it comes from the dictionary of the type. In RS1 an agent decoded these names by hand without the kanji, and named the bow attack after a club. Decode by hand only bytes that no text type covers yet, and then make that type (below), so that the extract prints them.
+
 ## Procedure
 
 1. Find the text routine: break on writes to the tilemap or font upload, and read how it handles a byte.
