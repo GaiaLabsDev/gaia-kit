@@ -108,7 +108,7 @@ The rebuild does not recalculate the count. When you add an item in the `.asm`, 
 
 Bit 7 of member 1 adds a colour record, bit 6 a tile list, bit 5 one byte. Each bit decides alone, so any mix of the sections reads as one record; variants would need one struct per combination. The index is decimal, counts from 0, and must name an earlier `Byte` or `Word` member of the same record that is present; the mask is `0x` hex or decimal. Write a single nested record as `Type[1]` (`map_colour[1]?[...]`): a struct type without `[1]` reads records up to the next label or the end of the part. A counted member can be optional too (`Byte[@0]?[@1 & 0x20]`).
 
-An absent member is not in the text: `map_record < #00, #00, [ ... ] >` when no bit is set. The rebuild takes the flags from the values written in the record, so when you set a bit in the `.asm`, add the member at its place; when you clear one, remove it. A last member of a struct type without a delimiter (`map_args` above) runs to the next label or the end of the part ([below](#a-list-that-ends-after-a-record-not-at-a-delimiter)).
+An absent member is not in the text: `map_record < #00, #00, [ ... ] >` when no bit is set. The rebuild takes the flags from the values written in the record, so when you set a bit in the `.asm`, add the member at its place; when you clear one, remove it. A last member of a struct type without a delimiter (`map_args` above) runs to the next label or the end of the part ([below](#a-list-that-ends-after-a-record-not-at-a-delimiter)). A record that ends with its part has none of it: the member is an empty list, written `[` and `]` with nothing between, and the rebuild writes no byte for it.
 
 ### Variants
 
