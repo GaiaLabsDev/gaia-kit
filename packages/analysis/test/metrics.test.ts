@@ -496,6 +496,9 @@ describe('Documented', () => {
         assert.deepEqual(['Steps', 'Plain', 'Thin', 'Main', 'word_000010'].map(d.explained), [true, false, false, true, false], 'a name of its own and a note above the floor');
         // Plain has no note, Thin a thin one, Main is code: a data label in a code part, and a code piece, keep their own test
         assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], ['chunk\nword_000010']);
+        // and documented through it: Steps, word_000010 and Main pass, and code_000070 in Main's span (blazer-F5); the leaves of Plain and Thin and the data label in Main do not
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'Thin', 'word_000030', 'word_000050', 'word_000068']);
+        assert.deepEqual(d.count.missing.name, 3, 'word_000010 is not missing a name');
     });
 
     test('blazer-F5: a code piece of 6 instructions or fewer that only its fully documented parent reaches counts through it', () => {

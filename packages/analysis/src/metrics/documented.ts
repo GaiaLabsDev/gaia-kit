@@ -6,12 +6,13 @@
  *   - a part note above the floor of `audit` (audit/note-floor.ts); a file may have it as its block note,
  *   - for a routine of more than COMMENT_FROM instructions: a line comment for each COMMENT_EVERY instructions.
  *
- * A short code piece may count through its parent instead (blazer-F5, `PIECE_MAX`): see `measureDocumented`.
+ * A short code piece may count through its parent instead (blazer-F5, `PIECE_MAX`): see `measureDocumented`. A leaf of an
+ * explained data table (`namedThroughParent`, blazer-F4) counts through the table.
  *
  * Block notes of blocks.json and notes on sub-labels count nothing. The metric measures that the explaining was done,
  * never that it is right: that is what Accuracy and reviews are for.
  *
- * `namedThroughParent` gives Named (metrics.ts) the leaves of explained tables, which count as named (blazer-F4).
+ * `namedThroughParent` gives Named (metrics.ts) the leaves of explained tables, which count as named (blazer-F4) and documented.
  */
 import type { AsmTree } from '../lib/asm-index.ts';
 import { AUTO_LABEL } from '../lib/asm-index.ts';
@@ -164,11 +165,13 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         const parent = spanOf[i];
         return parent >= 0 && parent !== i && piece(i) && [...callers.get(list[i].asmKey!) ?? []].every(from => { const at = placeOf.get(from); return at !== undefined && spanOf[at] === parent; });
     };
+    // blazer-F4: a leaf of an explained data table, by the same rule as Named
+    const leaves = namedThroughParent(map, units, tree, explained);
     for (const [i, p] of list.entries()) {
         const { why, thin } = missed[i], unnamed = missed[i].name;
         const side = p.code ? count.code : count.data;
         side.of += p.bytes; count.of += p.bytes;
-        if (!why.length || throughParent(i)) { good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes; continue; }
+        if (!why.length || throughParent(i) || (p.asmKey !== null && leaves.has(p.asmKey))) { good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes; continue; }
         if (missed[i].name) count.missing.name++;
         if (missed[i].note) count.missing.note++;
         if (thin) count.missing.thinNote++;
