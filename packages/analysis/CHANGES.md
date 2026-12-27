@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · evermore-R8, terranigma-R15 · rebuild, module member types
+A module member reference into a file, `!file+N` (hex, also `-N`), now builds: the rebuild splits the offset off the label and calls the member type's `write()` with `target.location` = the file's location plus N, and no `target.size`, as `&file+N` already worked. The extraction printed this form before; only the rebuild stopped on it with `Unknown label '!file+N'`. A plain `!label` builds as before (core guide 08, "Module member types").
+Run: the parked dry run of your Case (evermore us `sprite-bundles-1.json`, terranigma eu `c13-map-meta-pointers.json`). Expect: no `Unknown label '!...+N'`; the byte-exact test of the region passes.
+
 ## 2026-12-27 · brainlord-F1 · review
 `review --verified` prints the reason as it was stored, so an address a shell took for a variable (`$CF:8000` in double quotes) shows as missing right away. AGENTS.md writes the option in single quotes.
 Run: `npm run review -- <part> --by=<you> --checked=type --verified='Read at $CF:8000 in the trace: ...' --dry-run`. Expect: a line `verified: "Read at $CF:8000 ..."` with the dollar sign.
