@@ -19,6 +19,30 @@ export interface MemberTypeContext {
     memoryMode: MemoryMapMode
     /** The CPU address of a ROM location, as the rebuild writes a 3-byte pointer (memory map, FastROM bank, config.bankMirror) */
     address(location: number): number
+    /**
+     * The ROM location of a label of the map being read or built: a table's start, when the value is an offset into a
+     * table that does not hold it. Extraction knows the names of names/*.json, the blocks and parts of blocks.json and
+     * the files of files.json; the rebuild every label of the build. Throws for a label it does not know.
+     */
+    locationOf(label: string): number
+}
+
+/** Extraction: name (upper case) → ROM location of the names, parts and files a map declares (context.locationOf) */
+const declaredLocations = new WeakMap<object, Map<string, number>>();
+export function declaredLocation(root: { names?: Record<number, string>; overrides?: Record<number, Record<string, unknown>>; blocks: { name: string; location: number; parts: { name?: string; start: number }[] }[]; files: { name: string; start: number }[] }, label: string): number | undefined {
+    let map = declaredLocations.get(root);
+    if (!map) {
+        map = new Map();
+        const add = (name: unknown, at: number) => { if (typeof name === 'string' && name && !map!.has(name.toUpperCase())) map!.set(name.toUpperCase(), at); };
+        for (const [at, name] of Object.entries(root.names ?? {})) add(name, Number(at));
+        for (const [at, values] of Object.entries(root.overrides ?? {})) add(values.name, Number(at));
+        for (const block of root.blocks) for (const part of block.parts) add(part.name, part.start);
+        for (const block of root.blocks) add(block.name, block.location);
+        for (const file of root.files) add(file.name, file.start);
+        declaredLocations.set(root, map);
+    }
+    const dot = label.indexOf('.');
+    return map.get((dot > 0 ? label.substring(dot + 1) : label).toUpperCase());
 }
 
 /**
@@ -35,7 +59,8 @@ export interface DbMemberType {
     read(rom: Uint8Array, position: number, context: MemberTypeContext): number | { target: number }
     /**
      * Rebuild: the bytes, little end first as they go in the ROM, that refer to `target` from `position`. `size` is
-     * that of the file or block the label names, undefined for a label inside one. Throws if the game cannot reach it.
+     * that of the file or the blocks.json part the label names, in bytes as built; undefined for another label inside
+     * one, and for `!label+N`. Throws if the game cannot reach it.
      */
     write(target: { location: number; size?: number }, position: number, context: MemberTypeContext): number[]
     /**

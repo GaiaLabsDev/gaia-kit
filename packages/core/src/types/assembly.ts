@@ -29,7 +29,7 @@ export class Op extends OpCode {
 /** What the rebuild needs of a module member type (`DbMemberType`) */
 export interface ModuleMemberWriter {
   size: number;
-  write(target: { location: number; size?: number }, position: number, context: { part: { location: number }; members: (number | { target: number } | undefined)[]; pinned: boolean; memoryMode: import('./addressing').MemoryMapMode; address(location: number): number }): number[];
+  write(target: { location: number; size?: number }, position: number, context: { part: { location: number }; members: (number | { target: number } | undefined)[]; pinned: boolean; memoryMode: import('./addressing').MemoryMapMode; address(location: number): number; locationOf(label: string): number }): number[];
   encode?(value: number): number[];
 }
 

@@ -394,6 +394,34 @@ export class RomWriter {
    *
    * An error ends its own label only: a caller that passes `shared` throws them, otherwise this does at the end.
    */
+  /** blocks.json part names of a root (rebuild) */
+  private static partNames = new WeakMap<DbRoot, Set<string>>();
+
+  /**
+   * The size as built of the blocks.json part whose label opens `block`: its block and those after it in the file up to
+   * the next part's label. Undefined when the label is not that of a part (a label inside one).
+   */
+  public static partSize(root: DbRoot, block: AsmBlock): number | undefined {
+    let names = RomWriter.partNames.get(root);
+    if (!names) {
+      names = new Set();
+      for (const b of root.blocks) {
+        // a block without named parts is one part, labelled with the block's name
+        if (!b.parts.some(part => part.name)) names.add(b.name.toUpperCase());
+        for (const part of b.parts) if (part.name) names.add(part.name.toUpperCase());
+      }
+      RomWriter.partNames.set(root, names);
+    }
+    if (!block.label || !names.has(block.label.toUpperCase())) return undefined;
+    const blocks = block.file?.parts ?? [block];
+    let ix = blocks.indexOf(block);
+    if (ix < 0) return block.size;
+    let size = 0;
+    do size += blocks[ix++].size;
+    while (ix < blocks.length && !(blocks[ix].label && names.has(blocks[ix].label!.toUpperCase())));
+    return size;
+  }
+
   public static parseAssembly(root: DbRoot, blocks: AsmBlock[], fileLookup: Record<string, number>, includeLookup: Record<string, AsmBlock>, outBuffer: Uint8Array, addrOffset?: number, crossBank?: CrossBankCheck, fileSizes?: Record<string, number>, shared?: BuildErrors): void {
     const errors = shared ?? new BuildErrors();
     if (!blocks) {
@@ -451,13 +479,21 @@ export class RomWriter {
             const base = local ? local.location : fileLookup[upper];
             if (base === undefined) throw new Error(`Unknown label '!${ref.label}' in ${block.label ?? block.file.name}`);
             const location = base + offset;
-            const size = local || opIx > 0 ? undefined : fileSizes?.[upper];
+            // the size of a file, or of the blocks.json part the label names; none for another label inside one (R13)
+            const size = opIx > 0 ? undefined : local ? RomWriter.partSize(root, local) : fileSizes?.[upper];
             const bytes = ref.type.write({ location, size }, position, {
               part: { location: ref.part?.location ?? block.location },
               members: [],
               pinned: root.config.pinnedLayout === true,
               memoryMode: root.config.memoryMode,
               address: at => Address.fromLocation(at, root.config.memoryMode, root.config.cpuMode, root.config.bankMirror).toInt(),
+              locationOf: label => {
+                const dot = label.indexOf('.');
+                const key = (dot > 0 ? label.substring(dot + 1) : label).toUpperCase();
+                const at = includeLookup[key]?.location ?? fileLookup[key];
+                if (at === undefined) throw new Error(`Member type ${ref.typeName} for '!${ref.label}' in ${block.label ?? block.file.name}: locationOf('${label}'): no label of that name in the build`);
+                return at;
+              },
             });
             if (bytes.length !== ref.size) throw new Error(`Member type ${ref.typeName} wrote ${bytes.length} bytes for '!${ref.label}', not ${ref.size}`);
             for (let i = 0; i < bytes.length; i++) outBuffer[position + i] = bytes[i] & 0xFF;
