@@ -764,6 +764,22 @@ describe('raw blocks with references inside', () => {
         assert.deepEqual([b.name, b.fields, b.stride, b.offsets], ['stats', [], 0x10, 4]);
     });
 
+    test('rs1-F13: +1 on a Word array read with the same index as +0 is the high byte of the word, no field', async () => {
+        const { innerReferences } = await import('../src/metrics/inner-refs.ts');
+        const map = buildMap(input({ blocks: { g: { loops: { start: 0x100, end: 0x200, type: 'Word' }, bytes: { start: 0x200, end: 0x300, type: 'Byte' }, code: { start: 0, end: 0x100, type: 'Code' } } } }));
+        const unit = (label: string, body: string[]) => ({ label, kind: 'code', fileName: 'f', leading: [], body: [label, ...body], subLabels: [], instructions: body.length, commented: 0 });
+        const labels = new Map([['loops', { file: 'f', top: 'loops', sub: false, kind: 'data' }], ['bytes', { file: 'f', top: 'bytes', sub: false, kind: 'data' }]]);
+        const found = (units: ReturnType<typeof unit>[]) => innerReferences({ root: '', files: new Map([['f', { name: 'f', rel: 'f.asm', group: 'g', scene: '', includes: [], units, lines: 0, hasBlockNoteText: false, bank: 0, oddLines: [] }]]), labels, refs: [], duplicates: new Map() } as any,
+            map, new Map([['loops', 0x100], ['bytes', 0x200]])).map(b => [b.name, b.refs, b.fields]);
+        // the 8-bit read of a word: +1 after +0 or before it, with the same index, also written with a block and spaces
+        assert.deepEqual(found([unit('upload', ['  LDA $&g.loops, Y', '  STA $00', '  LDA $&g.loops+1, Y', '  LDA bytes,X', '  LDA bytes+1,X'])]), [['bytes', 1, [1]]], 'a Byte array keeps its field');
+        assert.deepEqual(found([unit('upload', ['  LDA loops+1,X', '  LDA loops,X'])]), []);
+        // another index, no index, +0 only in another unit, or +3: still a field
+        assert.deepEqual(found([unit('a', ['  LDA loops,Y', '  LDA loops+1,X'])]), [['loops', 1, [1]]]);
+        assert.deepEqual(found([unit('a', ['  LDA loops', '  LDA loops+1'])]), [['loops', 1, [1]]]);
+        assert.deepEqual(found([unit('a', ['  LDA loops,Y']), unit('b', ['  LDA loops+1,Y'])]), [['loops', 1, [1]]]);
+        assert.deepEqual(found([unit('a', ['  LDA loops,Y', '  LDA loops+1,Y', '  LDA loops+3,Y'])]), [['loops', 1, [3]]]);
+    });
 
     test('a bare array counts as mapped with a name of its own, a note above the floor and nothing read inside it', async () => {
         const { explainedArrays, mappedOf: _m } = await import('../src/metrics/metrics.ts');
