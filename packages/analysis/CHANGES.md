@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R24 · rebuild, structs
+A last struct member without a delimiter (`map_args` of a map record) that starts where its part ends is now empty: the extraction no longer reads one record from the byte behind the part, so the rebuild no longer writes that byte. It prints as an empty list, `[ ]` on two lines, and writes nothing. A join that makes a record end with its part therefore keeps its size. No region that passed before changes.
+Run: the parked join dry run of your Case (rs1 jp, `map_record_FB91` or `map_record_A755` joined into one `map-record` part, `blocks --dry-run`). Expect: `rebuild: OK ... (identical to the current build)` and `byte-exact test: passes`, no "104 bytes; was 103".
+
 ## 2026-12-27 · rebuild, structs
 A list of plain values inside a record (`Byte[@0]`, `Byte[2]`) no longer takes away the delimiter of the untyped list the record stands in: when such a record was the last of a delimited list, the rebuild dropped the list's end byte (`02 07 08 09 FF` became `02 07 08 09`). No region that passed before changes.
 Run: `npm test <game>`. Expect: the same PASS as before; a struct with a counted member as the last record of a list now rebuilds byte-exact.
