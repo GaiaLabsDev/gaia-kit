@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · harvestmoon-F5 · census
+A path that executed code leads to and that runs into known code in another M/X state is now taken over where that code reads the same in both states (each instruction the same size up to where it sets M/X or ends, an `RTS` alone too); the join keeps the state the log saw with an M/X entry. Before, it was left out as "meets known code in another M/X state", and called code between runs stayed Binary. `--log=<file.md>` now also lists every path still left out, with the M/X it is reached with, why, and the instructions that lead there; it works without `--resolve` too. harvestmoon us, us-play-warp1.cdl on the map of 2026-12-27: 66 paths left out before (43 different ones, 42 of them joining code that reads the same), 1 now (6 more Code parts; the dry run byte-exact, no new M/X warning).
+Run: `npm run census -- <log.cdl> --out=<spec.json> --log=<file.md> --game=<game> --region=<region>`, then `blocks <spec.json> --dry-run`. Expect: fewer "path(s) left out" in the summary, the rest under "Paths left out" in the log file with their callers; the dry run passes.
+
 ## 2026-12-27 · rebuild, strings
 A text that holds `;`, `--` or `//` builds back also when a comment follows it on the line (the index comment `;0A` of a list). Before, the rebuild kept the comment and stopped with "Unknown instruction ';0A'". No game had such a text yet.
 Run: `npm test <game>`. Expect: PASS as before.
