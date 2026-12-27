@@ -71,8 +71,10 @@ In gaia-games, `npm run compare <game> <region>` then shows what a change to cor
 
 For maintainers. Each package has its own version.
 
-1. Commit your work on `dev`. If you like, describe it under `## Unreleased` in the `CHANGELOG.md` of the package; otherwise the commits are listed.
+1. Commit your work on `dev`. Run `npm run release:notes`: it shows what the changelog of each package would say, from the `Change-<package>:` lines of the commits since its last release (AGENTS.md, "Change notes"), and which commits have no note. To say it differently, write the whole text under `## Unreleased` in the `CHANGELOG.md` of the package and commit that: it is then used in place of the notes. The website shows the changelog of a release as [news](https://gaialabsdev.github.io/news/).
 2. `npm run release core patch` (or `view`, `analysis`; or `minor`, `major`, a version, or nothing to keep the version). It sets the version, builds, and runs the tests. For core it also runs the byte-exact test of every region in `../gaia-games` (`GAIA_GAMES` names another place), which needs your ROMs. Then it writes `releases/<package>.json` and commits. If something fails, nothing changes.
+
+   Without a note and without `## Unreleased` it stops at once and lists the commits. When nothing changes for users, such as after a change to tests only, add `-- --internal`.
 
    A kit package that depends on the released one (analysis on view and core, view on core) and changed since its own last release gets `^<new version>` as its range, in the same commit: its new code may use what the release adds. Release it next, in the order core, view, analysis. A dependent that did not change keeps its range and its version.
 3. Push `dev` and open a pull request to `main`. The "Release check" lists what will be published.
