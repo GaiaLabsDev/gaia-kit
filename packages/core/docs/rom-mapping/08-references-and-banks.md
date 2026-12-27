@@ -79,6 +79,16 @@ A script may find them: it reads the extract for pairs of loads that are stored 
 
 Use `labels.json` for single operands, and a bank hint on the type (`&Code$2`) for a whole table.
 
+### Far targets
+
+Core names the target of an entry by the closest label at or before it, and looks back at most 0x380 bytes (`REF_SEARCH_MAX_RANGE`). A target farther from every label stays a number: `"$1C"` on `ADC #$D420` prints the silent `#$D420`, the same on a struct member a bare `AF00` that the rebuild cannot read, and `"^0E5420"` breaks the bytes. Write instead:
+
+- the text itself: `"&item_technique_names+A00"`;
+- or a [rewrites.json](#rewritesjson) entry from the exact target to the start of the part (`939040` -> `936480`), which serves every reference to it;
+- for the bank byte (`^`, `*`), the start of the part: `"^0E4A20"`.
+
+The `blocks` dry run reports such an entry: `labels 22616: $1C:D420 is item_technique_names+A00, 0xA00 bytes past the nearest label; core prints it as a number. Write "&item_technique_names+A00", or a rewrites entry 939040 -> 936480`.
+
 ## rewrites.json
 
 ```json

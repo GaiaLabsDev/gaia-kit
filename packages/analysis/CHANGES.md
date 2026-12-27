@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R22, rs1-R23 · blocks, labels
+Core names the target of a labels.json entry only when it lies less than 0x380 bytes past a label; farther it stays a number (a silent `#$D420`, a bare `AF00` in a struct member that the rebuild cannot read, or changed bytes for `^`). The `blocks` dry run now refuses a `labels` entry (`$XX`, `""`, `^`, `*`, `<`, `>`) whose target is that far, and names what to write: the text itself (`&part+N`), a rewrites entry from the exact target to the label, or for the bank the offset of the label (`^0E4A20`). Core guides 08 ("Far targets") and 10 say the same.
+Run: a dry run of `{ "op": "labels", "set": { "22616": "$1C" } }` on rs1 jp. Expect: the error `labels 22616: $1C:D420 is item_technique_names+A00, 0xA00 bytes past the nearest label; core prints it as a number. Write "&item_technique_names+A00", or a rewrites entry 939040 -> 936480`.
+
 ## 2026-12-27 · rs1-R21 · blocks
 `join-parts` of a data part that a typed pointer reaches keeps its name: `blocks` writes it into names/ at its first byte (or keeps the entry there), so a pointer table that named the records goes on naming them, and the join is no longer refused for "the text of 1 label(s) changes". A joined part that nothing reaches loses its name as before.
 Run: the dry run of a join of records a pointer table reaches (rs1: local/rs1/specs/r201-display-object-join.json). Expect: "name <record> (<offset>) added in names/bankNN.json" per reached record, "text: ... identical", and names/ among the files that would change.
