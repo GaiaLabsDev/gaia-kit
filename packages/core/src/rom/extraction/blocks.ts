@@ -108,6 +108,8 @@ export class BlockReader {
   private _recordPointers = new Map<number, string>();
   /** Jump targets made labels inside their routine (AddressingModeHandler.markInsideJump); re-read if they turn out to be routines */
   public _insideJumps = new Set<number>();
+  /** Targets of member types that declare `target` (TypeParser.parseModuleMember); re-read if they lie inside Binary read before */
+  public _memberTargets = new Set<number>();
   public _enrichedChunks: ChunkFile[] = [];
 
   constructor(romData: Uint8Array, root: DbRoot) {
@@ -599,9 +601,21 @@ export class BlockReader {
             const registered = this._referenceManager.tryGetStruct(loc);
             if (!registered.isSoft && registered.chunkType !== 'Branch') { routine = true; break; }
           }
-          if (!routine && !recordTypes.size && !stringTypes.size) continue;
+          // a member type's target that lies inside Binary read before the member was (a target before its pointer)
+          let lateTarget = false;
+          if (this._memberTargets.size) for (const entry of part.objList) {
+            if (!(entry instanceof TableEntry) || !(entry.object instanceof Uint8Array)) continue;
+            const binaryEnd = entry.location + entry.object.length;
+            for (let i = firstAtOrAfter(entry.location + 1); i < keys.length && keys[i] < binaryEnd; i++) {
+              if (!this._memberTargets.has(keys[i])) continue;
+              const registered = this._referenceManager.tryGetStruct(keys[i]);
+              if (!registered.isSoft && registered.chunkType !== 'Binary') { lateTarget = true; break; }
+            }
+            if (lateTarget) break;
+          }
+          if (!routine && !lateTarget && !recordTypes.size && !stringTypes.size) continue;
 
-          let split = routine;
+          let split = routine || lateTarget;
           for (let i = firstAtOrAfter(part.location + 1); i < keys.length && keys[i] < end; i++) {
             if (split) break;
             const loc = keys[i];

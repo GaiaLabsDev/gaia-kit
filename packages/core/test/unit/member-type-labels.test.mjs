@@ -82,3 +82,25 @@ test('locationOf names the label and the member type it does not know', async ()
   const file = Object.assign(new ChunkFile(root.fileExtLookup.asm, 'g'), { textData: 'g [\n  lost < !g >\n]\n' });
   await assert.rejects(new RomWriter(root).repack([file]), /Member type Lost for '!g' in g: locationOf\('nowhere'\): no label of that name in the build/);
 });
+
+test('a member type\'s target before its pointer, inside Binary read before, gets its label and type (evermore-R16)', async () => {
+  const types = {
+    ...memberTypes,
+    /** a byte that counts back from itself to a `text` */
+    Back: { size: 1, target: 'text', read: (rom, p) => ({ target: p - rom[p] }), write: (target, p) => [p - target.location] },
+  };
+  // raw: 4 bytes of Binary, a text word at $8002 inside them; call: one Back byte at $8004 that reaches back 2
+  const bytes = [0xAA, 0xBB, 0x11, 0x22, 0x02];
+  const parts = { raw: { start: 0x8000, end: 0x8004, type: 'Binary' }, call: { start: 0x8004, end: 0x8005, type: 'back' } };
+  const romData = new Uint8Array(0x10000);
+  romData.set(bytes, 0x8000);
+  const root = DbRootUtils.fromGameModule({ ...module(parts), memberTypes: types, structs: { ...structs, back: { name: 'back', types: ['Back'] } } });
+  const reader = new BlockReader(romData, root);
+  const [chunk] = reader.analyzeAndResolve().filter(c => c.name === 'g');
+  const text = new BlockWriter(reader).generateAsm(chunk);
+  assert.match(text, /text_008002 \[\s*text < #\$2211 >/);
+  assert.match(text, /back < !text_008002 >/);
+  const file = Object.assign(new ChunkFile(root.fileExtLookup.asm, 'g'), { textData: text });
+  const { romData: out } = await new RomWriter(root).repack([file]);
+  assert.deepEqual([...out.subarray(file.location, file.location + file.size)], bytes);
+});
