@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-27)
 
 - `SoundChip` runs a game's own sound program and gives the sound as two channels at 32 kHz
 - `paintTiles` takes a palette for each tile. `Board.seasoning` and `seasoned` make that rule from what the scenes of a game load
