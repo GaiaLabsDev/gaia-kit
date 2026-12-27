@@ -5,15 +5,15 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { merge } from '../src/notes/merge.ts';
+import { addOnlyRefusal, merge } from '../src/notes/merge.ts';
 import { runCheck } from '../src/notes/merge-check.ts';
 import { TransformGuard, literalOfKey, parseRule } from '../src/notes/transform-guard.ts';
 import { blockNameOfFile, detectBankDetailed, loadDbStartLookup } from '../src/lib/notes-common.ts';
 import { makeProject, projectAt, quiet, readNotes, snapshotNotes, writeJson, writeText } from './helpers.ts';
 
-const run = (root: string, spec: object, dryRun = false) => {
+const run = (root: string, spec: object, dryRun = false, addOnly = false) => {
     const path = writeJson(root, 'spec.json', spec);
-    return quiet(() => merge(projectAt(root), path, { dryRun }));
+    return quiet(() => merge(projectAt(root), path, { dryRun, addOnly }));
 };
 
 describe('block notes of files that are not .asm (rs1-R7)', () => {
@@ -275,5 +275,39 @@ describe('add to a note', () => {
             r = run(p.root, { 'gfx/tiles_c000.bin': { blockNote: { add: 3 } } }).value;
             assert.match(r.errors.join('\n'), /"add" must be text/);
         } finally { p.cleanup(); }
+    });
+});
+
+describe('--add-only (blazer-F8)', () => {
+    test('a stored note or comment may stay or grow at its end; replacing or removing it is refused, and nothing is written', () => {
+        const p = makeProject();
+        try {
+            const before = snapshotNotes(p.root);
+            const refused = (spec: object, re: RegExp) => {
+                const r = run(p.root, { 'engine/alpha_block.asm': spec }, false, true).value;
+                assert.equal(r.ok, false);
+                assert.match(r.errors.join('\n'), re);
+                assert.deepEqual(snapshotNotes(p.root), before);
+            };
+            refused({ comments: { 33002: { text: 'sets the flag', expect: 'STA $10' } } }, /comment \{33002\} would replace the stored text 'stores the flag' \(--add-only/);
+            refused({ comments: { 33002: null } }, /comment \{33002\} would remove the stored text/);
+            refused({ partNotes: { AlphaMain: 'Another note.' } }, /part note 'AlphaMain' would replace/);
+            refused({ blockNote: { edit: [{ find: 'Alpha', with: 'Beta' }] } }, /block note would replace/);
+            // new entries, the same text and an add at the end go through
+            const r = run(p.root, { 'engine/alpha_block.asm': { blockNote: { add: 'More.' }, partNotes: { AlphaMain: 'Alpha main part note.' }, comments: { 33000: { text: 'loads one', expect: 'LDA #$01' } } } }, false, true).value;
+            assert.equal(r.ok, true, r.errors.join('\n'));
+            assert.equal(readNotes(p.root, 'blockNotes', 0).alpha_block, 'Alpha block note. More.');
+            assert.equal(readNotes(p.root, 'comments', 0)[33000], 'loads one');
+            // without the option the same replacement is written
+            assert.equal(run(p.root, { 'engine/alpha_block.asm': { comments: { 33002: { text: 'sets the flag', expect: 'STA $10' } } } }).value.ok, true);
+        } finally { p.cleanup(); }
+    });
+
+    test('addOnlyRefusal', () => {
+        assert.equal(addOnlyRefusal(undefined, 'x'), null);
+        assert.equal(addOnlyRefusal('a', 'a'), null);
+        assert.equal(addOnlyRefusal('a', 'a b'), null);
+        assert.match(addOnlyRefusal('a', 'b')!, /replace/);
+        assert.match(addOnlyRefusal('a', null)!, /remove/);
     });
 });

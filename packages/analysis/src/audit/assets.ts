@@ -124,3 +124,22 @@ export function assetChecks(parts: readonly SanityPart[], structs: Readonly<Reco
             fix: 'Read the part. Asset data (the graphics, tile map, palette or sound itself): make it a file with `to-file` of `blocks`, of a file type with the built-in type of the data (a format with an edge case gets a codec or a struct file type). A table that code reads (pointers, offsets, struct records, numbers such as palette numbers or ids) stays in the block, typed, so that patches can override it: rename it for what it holds (`icon_palette_numbers`, `enemy_palette_ids`), and it leaves this list. A part note does not take a part off this list.' },
     ];
 }
+
+/** The parts of a blocks.json tree, as the sanity checks read them (a block without `parts` is its own only part) */
+export function partsOfBlocks(blocks: Readonly<Record<string, Readonly<Record<string, any>>>>): SanityPart[] {
+    const parts: SanityPart[] = [];
+    for (const members of Object.values(blocks ?? {})) for (const [block, b] of Object.entries<any>(members ?? {})) {
+        for (const [name, p] of Object.entries<any>(b?.parts ?? { [block]: b })) if (typeof p?.start === 'number' && typeof p?.end === 'number') parts.push({ name, block, start: p.start, end: p.end, type: p.type ?? 'Code' });
+    }
+    return parts;
+}
+
+/**
+ * One warning per part that a change puts on the asset-parts list (rs1-F5): listed after and not before, by its start.
+ * The same rule as `audit --sanity`, so that a dry run of `names` or `blocks` says it before the commit does.
+ */
+export function newAssetPartWarnings(before: readonly SanityPart[], after: readonly SanityPart[], structsBefore: Readonly<Record<string, unknown>>, structsAfter: Readonly<Record<string, unknown>>): string[] {
+    const was = new Set(assetPartHits(before, structsBefore).map(h => h.at));
+    return assetPartHits(after, structsAfter).filter(h => !was.has(h.at)).map(h =>
+        `${h.label} goes on the asset-parts list of audit --sanity (${h.text}). A table that code reads: name it (or its struct) for what it holds, such as icon_palette_numbers, and it stays off the list; asset data: make it a file (blocks to-file)`);
+}

@@ -105,7 +105,7 @@ The byte-exact test cannot see a wrong name or note, or data that is typed `Code
 | `binary` | read | `Binary` parts without a part note (a block note counts when the block is that one part) |
 | `unk-structs` | read | Structs named `unkN` |
 | `file-types` | read | File types whose `type` is not built in (`Unknown`), or is `Binary` while their view codec or name says what the data is (`SoundDriver`, `RoomMap`), or contradicts their view (`Tileset` with `snes-planar`): with the built-in type to use. Core guide 10, "Types" |
-| `asset-parts` | read | Data parts of blocks.json that look like graphics, maps, palettes, sprite layouts or sound: by the words of their struct (`&PaletteAnimStep`, `sprite-set`), or of their name for a `Byte`, `Word` or `Binary` part (`MenuBgPalette`, `SpcDriverBlock`). Left out: parts under 16 bytes, and names with a word of an index (ref, pointer, id, table, list, track, script, number, ...). Asset data becomes a file with `to-file`, of the built-in type of the data. A table that code reads (pointers, offsets, struct records, palette numbers, ids) stays in the block so that patches can override it: rename it for what it holds (`icon_palette_numbers`) and it leaves the list. A part note does not take it off the list (core guide 07, User's rules) |
+| `asset-parts` | read | Data parts of blocks.json that look like graphics, maps, palettes, sprite layouts or sound: by the words of their struct (`&PaletteAnimStep`, `sprite-set`), or of their name for a `Byte`, `Word` or `Binary` part (`MenuBgPalette`, `SpcDriverBlock`). Left out: parts under 16 bytes, and names with a word of an index (ref, pointer, id, table, list, track, script, number, ...). Asset data becomes a file with `to-file`, of the built-in type of the data. A table that code reads (pointers, offsets, struct records, palette numbers, ids) stays in the block so that patches can override it: rename it for what it holds (`icon_palette_numbers`) and it leaves the list. A part note does not take it off the list (core guide 07, User's rules). The dry run of `names` and `blocks` warns by the same rule when a new name, type or struct puts a part on this list: `! <part> goes on the asset-parts list of audit --sanity (...)` |
 
 `wrong` must reach 0. `read` goes down by reading: core guide 06, "Read the gaps". To remove stale entries, take the offsets from the JSON report into one `types` operation (`{ "op": "types", "set": { "1234": null } }`); a script of yours may write that spec. All of them can go at once: no label changes. `orphan-types` can not: go bank by bank with `--dry-run`, and where the byte-exact test fails, read the place instead.
 
@@ -235,6 +235,8 @@ names --check
 - `new`: an identifier that nothing else uses. One exception: the start label of the only part of a block may take the block's name (the part key follows, and the block keeps its name), as a one-part block in the short form has it.
 - `row` and `note` are free text and ignored.
 - `names` refuses an entry whose `old` sits at another address, and says which: the tag of its first instruction, its part in blocks.json, its names entry, or the offset its auto name ends in (`string_04F583` is at 0x04F583 = 324995). It also refuses `"old": null` at an address where the extraction prints a label: give that label as `old`.
+- A new name that puts a data part of blocks.json on the `asset-parts` list of `audit --sanity` (a word such as colors, song, sprite in the name of a `Byte`, `Word` or `Binary` part) gets a warning in the dry run: `! opening_fade_colors goes on the asset-parts list of audit --sanity (40 bytes, Palette data by its name, Byte). ...`. Name a table that code reads for what it holds instead (`fade_color_steps` still says color: `fade_step_values`).
+- A refused spec writes nothing, and its summary line says so first: `Names: REFUSED, nothing written (N error(s), listed at the end). ...`; the add and rename lines under it are the plan, not what was done. Check the exit code or that line before the next step, not the counts alone.
 - `"new": null` drops the names entry at `address` (`old` is its name). While the name is used (notes, database, docs) that is refused, except when another entry of the same spec gives the name to its right address: `[{ "address": 968998, "old": "X", "new": null }, { "address": 969000, "old": "event_script_0EC928", "new": "X" }]` moves a name that was put at a wrong address.
 
 RAM names (`<db>/mnemonics.json`) take `ram` instead of `address`: `{ "ram": "$1207", "old": null, "new": "random_min" }`. `ram` is the address as the code reads it (`$1207`, `$7F9E00`, or decimal); `old` is the name the file has there now, or `null`. In parts with direct page names the extraction prints the name as `D_name` or `F_name`/`FL_name`; a rename rewrites those forms too. A RAM name can be a hex offset of another RAM name, as core reads it (`"new": "storyFlags+2"` needs `storyFlags` two bytes lower); renaming the base carries its offset names along. `names --check` also checks mnemonics.json, including the bases of offset names. A name made only of hex digit pairs (`BEEF`) is refused: a Binary line or an operand would read it as bytes.
@@ -244,7 +246,7 @@ The rename also reaches note keys, note text, the database, `baserom/` and `docs
 ## merge
 
 ```
-merge <spec.json> [--dry-run]
+merge <spec.json> [--dry-run] [--add-only]
 merge --check [--bank NN]
 merge --prune <orphans.json> [--dry-run]
 ```
@@ -269,6 +271,7 @@ merge --prune <orphans.json> [--dry-run]
 - `expect` is text that the instruction line must contain. Use it on every comment: it catches an offset that is off by one line.
 - To change part of a long note: `{ "edit": [ { "find": "old text", "with": "new text" } ] }`. `find` must occur exactly once. Add `"until": "..."` to replace everything from `find` up to that text.
 - To add to a note and keep what it says: `{ "add": "One more sentence." }` puts the text behind it, after a space; `{ "add": ["", "A new paragraph."] }` on lines of its own. Without a note, the text becomes the note. Text the note already holds is refused, so a spec run twice adds nothing. `edit` and `add` go together: the edits first.
+- `--add-only` makes a spec that can only add: a stored block note, part note or comment may stay as it is or grow at its end (`add`); a spec entry that would replace or remove one is refused, with the entry and the stored text, and nothing is written. Use it for every spec that is meant to add notes or comments, above all in a chain of commands: a dry run that shows `~1` is easy to miss.
 
 `--check` compares the stored notes with the extraction. It reports orphans (a note whose label or line is gone), duplicates and notes in the wrong bank file. `--prune` removes only keys that `--check` reports:
 

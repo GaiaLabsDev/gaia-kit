@@ -56,6 +56,15 @@ import type { Project } from '../project.ts';
 
 export interface MergeOptions {
     dryRun?: boolean;
+    /** `--add-only` (blazer-F8): a stored note or comment may stay or grow at its end; replacing or removing it is refused. */
+    addOnly?: boolean;
+}
+
+/** Why `--add-only` refuses the change of a stored text `cur` to `next` (null: removed), or null when it only adds. */
+export function addOnlyRefusal(cur: string | undefined, next: string | null): string | null {
+    if (cur === undefined || next === cur) return null;
+    if (next === null) return 'would remove the stored text';
+    return next.startsWith(cur) ? null : `would replace the stored text '${cur.length > 60 ? cur.slice(0, 60) + '...' : cur}'`;
 }
 
 export interface MergeResult {
@@ -295,6 +304,12 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
         const fileBank = detectBank(lines, baseName, namesLookup, dbLookup, project.memoryMode);
         const err = (msg: string) => result.errors.push(`${label}: ${msg}`);
         const warn = (msg: string) => result.warnings.push(`${label}: ${msg}`);
+        // --add-only: true when the change may go on; else an error that names the entry
+        const mayChange = (what: string, cur: string | undefined, next: string | null): boolean => {
+            const why = options.addOnly ? addOnlyRefusal(cur, next) : null;
+            if (why) err(`${what} ${why} (--add-only: add to it with { "add": ... }, or run without --add-only to replace it)`);
+            return why === null;
+        };
         const blockGuard = guard.block(baseName);
         let measured: FileMeasure | undefined;
         const measure = (): FileMeasure => (measured ??= blockGuard!.measure(lines));
@@ -326,7 +341,8 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
             } else {
                 const store = stores.blockNotes;
                 const cur = store.get(baseName);
-                if (removing) {
+                if (!mayChange('block note', cur, removing ? null : normalizeNote(blockValue as string | string[]))) { /* refused */ }
+                else if (removing) {
                     tally(cBlock, cur !== undefined, false, true);
                     store.remove(baseName);
                     expected.blockNotes.set(baseName, null);
@@ -373,6 +389,7 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
                 if (r === null) continue;
                 value = r;
             }
+            if (!mayChange(`part note '${name}'`, cur, noteIsEmpty(value) ? null : normalizeNote(value as string | string[]))) continue;
             if (noteIsEmpty(value)) {
                 tally(cPart, cur !== undefined, false, true);
                 store.remove(storeKey);
@@ -465,6 +482,7 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
 
             const store = stores.comments;
             const cur = store.get(addr);
+            if (!mayChange(`comment {${addr}}`, cur, text)) continue;
             if (text === null) {
                 tally(cComment, cur !== undefined, false, true);
                 store.remove(addr);
