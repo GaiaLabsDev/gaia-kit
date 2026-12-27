@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addLines, appendEntry, nextId, parseFeedback, parseMessages, parseRequests, planRegressions, setDone, setStatus, statusProblem, updatePlanFile } from '../src/plans/plans.ts';
+import { addLines, appendEntry, FEEDBACK_ANSWERS, FEEDBACK_KINDS, FEEDBACK_OPEN_ANSWERS, feedbackAnswers, nextId, parseFeedback, parseMessages, parseRequests, planRegressions, setDone, setStatus, statusProblem, updatePlanFile } from '../src/plans/plans.ts';
 
 const REQUESTS = '# Requests\n\nIntro.\n\n- [ ] R1 {built tools/iog-r1 a1b2c3d} `blocks`: a\n  Case: x\n  Kit (2026-12-26, built): on the branch.\n\n- [x] R2 {declined} b\n- [ ] R3 c\n';
 
@@ -96,4 +96,14 @@ test('feedback has its date, region, kind and title', () => {
         ['F2', true, null, null, null, 'F2 free text', []],
     ]);
     assert.deepEqual(planRegressions('- [ ] F1 (2026-12-27, jp, idea) a\n  Kit (2026-12-27, noted): b\n', '- [ ] F1 (2026-12-27, jp, idea) a\n', 'feedback'), ['F1 lost 1 line(s): "Kit (2026-12-27, noted): b"']);
+});
+
+test('a concern is a kind of feedback, and the tools agent may pass an entry on to User', () => {
+    assert.ok(FEEDBACK_KINDS.includes('concern'));
+    assert.ok(FEEDBACK_ANSWERS.includes('user'));
+    assert.deepEqual([...FEEDBACK_OPEN_ANSWERS], ['planned', 'request', 'user']);
+    assert.ok(FEEDBACK_OPEN_ANSWERS.every(a => FEEDBACK_ANSWERS.includes(a)));
+    const [f] = parseFeedback('- [ ] F4 (2026-12-27, us, concern) `types.json`: dead entries?\n  What I saw.\n  Kit (2026-12-27, planned): later.\n  Note (2026-12-28): a second case.\n  Kit (2026-12-28, user): a choice for User.\n');
+    assert.equal(f.kind, 'concern');
+    assert.deepEqual(feedbackAnswers(f), [{ date: '2026-12-27', answer: 'planned', text: 'later.' }, { date: '2026-12-28', answer: 'user', text: 'a choice for User.' }]);
 });

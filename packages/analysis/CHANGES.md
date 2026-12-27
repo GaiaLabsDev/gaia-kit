@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · feedback
+Feedback has a fifth kind, `concern`: something you think is wrong or risky and cannot settle yourself; the entry says what you saw and what you would do. Write concerns there, not only in chat, and write feedback before you stop and after a take-back, one entry per topic (`note F<n>` adds to one). `npm start <game>` shows a Feedback block: your open entries and the answers of the tools since your last commit. The tools agent may answer `user`: passed on to User, the entry stays open.
+Run: `npm run feedback <game> -- new concern "<title>" "<what you saw, what you would do>"`, then `npm start <game>`. Expect: the entry under "Feedback", and in gaia-kit `npm start` under "For User".
+
 ## 2026-12-27 · json --format, blocks, json
 Every database file of a region is written in one layout per file name (analysis AGENTS.md, json, "The layout of the database files"): overrides, types, labels, rewrites, structs, fileTypes and records one entry per line (`"32768": { "M": 1, "X": 1 },`), groups one scene per line. `blocks` (types, overrides, rewrites, labels) and `json` write that layout; before, `blocks` wrote 4 lines per override and `json` a new struct over several lines. The first `blocks` operation on overrides.json of a file in the old layout rewrites the whole file, so put the file into its layout first: `json --format` does that and checks that the JSON values stay the same, no rebuild needed. `npm start <game>` names the files that are not in their layout.
 Run: `npm run json -- --format --game=<id> --region=<r> --dry-run`, then without `--dry-run`, then `npm run commit <game>` with the layout alone. Expect: `format   overrides.json: 50226 -> 12568 lines` (terranigma eu), and `0 file(s) would change` when run again.
