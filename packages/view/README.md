@@ -9,6 +9,7 @@ Turns what [`@gaialabs/core`](../core) decodes from a ROM into something a perso
 | `Board` | The views of all files that a scene loads | Metatiles and maps as pictures, with the tiles and colors of the scene |
 | `tokens`, `dictionaryOf` | A string as core extracts it, and its string type | Words, control codes and line breaks, with the dictionaries filled in |
 | `toFloats`, `waveform` | The samples of `decodeBrr` | Samples for Web Audio, and the outline of a sound |
+| `SoundChip` | A sound program, songs and samples from a ROM | What the console plays, as a stream of two channels at `CHIP_RATE` (32,000 a second) |
 | `encodePng`, `scaled` | A `Picture` | The bytes of a PNG file (async: it packs with `CompressionStream`), and a larger copy |
 
 ```ts
@@ -21,6 +22,24 @@ if (view.format === 'indexed-image') {
     context.putImageData(new ImageData(data, width, height), 0, 0);
 }
 ```
+
+### Playing a song
+
+`SoundChip` runs the game's own sound program in an emulator of the processor (`Spc700`) and the voices (`SoundDsp`), so echo, slides and envelopes come out as the game makes them.
+
+```ts
+import { CHIP_RATE, SoundChip } from '@gaialabs/view';
+
+const chip = new SoundChip([{ to: 0x400, data: program }], 0x400);   // the program and its start address
+chip.send(songRecords, 0);                                          // the way the game uploads: memory for the running program
+chip.send(sampleRecords, 0);
+chip.port(0, 1);                                                    // the number that starts the song
+const { left, right } = chip.render(CHIP_RATE);                     // the next second, and so on
+```
+
+A platform only has to play the stream: Web Audio (an `AudioContext` with `sampleRate: CHIP_RATE` joins the stretches without clicks), a WAV file, or the audio callback of a game engine. Run it in a worker in a browser. `chip.dsp.onNote` tells of each note that starts. Addresses, start numbers and where the program lies are different for each game and come from the caller.
+
+It has played the songs of Illusion of Gaia, Soul Blazer, Robotrek and Terranigma. It works a whole sample at a time, so a program that depends on the timing inside of a sample may sound different.
 
 ## What belongs here
 
