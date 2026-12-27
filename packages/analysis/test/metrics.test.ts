@@ -587,6 +587,22 @@ describe('Documented', () => {
         assert.deepEqual([d.count.units, d.count.ofUnits, d.count.missing.name], [5, 10, 4]);
     });
 
+    test('rs1-F6: a stub of one jump, or one call and a return, counts when the routine it leads to is documented', () => {
+        // Far_A -> Entry_A -> Main: stubs that lead, through one another, to a routine that passes on its own. Jump_U leads to
+        // a routine with no note; Three is a call, an instruction and a return; Thin_Far has a thin note of its own
+        const asm = ['Main {\n    NOP ; {0}\n}', 'Far_A {\n    JSL $@Entry_A ; {16}\n    RTS ; {20}\n}', 'Entry_A {\n    JSR $&Main ; {32}\n    RTL ; {35}\n}',
+            'Jump_U {\n    JML $@Undoc ; {48}\n}', 'Undoc {\n    NOP ; {64}\n}', 'Three {\n    JSR $&Main ; {80}\n    NOP ; {83}\n    RTS ; {84}\n}', 'Thin_Far {\n    JMP $&Main ; {96}\n}'].join('\n\n') + '\n';
+        const blocks: Record<string, [number, number, string]> = {
+            Main: [0, 16, 'Code'], Far_A: [16, 32, 'Code'], Entry_A: [32, 48, 'Code'], Jump_U: [48, 64, 'Code'], Undoc: [64, 80, 'Code'], Three: [80, 96, 'Code'], Thin_Far: [96, 112, 'Code'],
+        };
+        const e = evidence(asm, blocks);
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Thin_Far: 'Jumps to Main.' }, blockNotes: {} });
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Jump_U', 'Thin_Far', 'Three', 'Undoc']);
+        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0 });
+        // with Undoc documented, Jump_U counts too
+        assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Undoc: note }, blockNotes: {} }).count.through!.pieces, 4);
+    });
+
     test('terranigma-F6: a data unit that only one explained data part refers to counts through it, with no chains', () => {
         const asm = ['Table [\n  &word_000020   ;00\n  &word_000030   ;02\n]', 'Other [\n  &word_000030   ;00\n]', 'Plain [\n  &word_000040   ;00\n]',
             'word_000020 [\n  &word_000080   ;00\n]', 'word_000030 [\n  #$0001   ;00\n]', 'word_000040 [\n  #$0001   ;00\n]', 'word_000050 [\n  #$0001   ;00\n]',

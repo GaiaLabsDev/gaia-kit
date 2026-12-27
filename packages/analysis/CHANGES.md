@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-F6 · metrics
+Documented: a stub counts when the routine it leads to is documented, with no note of its own. A stub is a code unit of one `JML`, `JMP` or `BRL`, or of one `JSR` or `JSL` and then `RTL` or `RTS`, nothing else: the long entries (`_Far`, `_Entry`, `_Jump`) that other banks call. Its instructions decide, not its name. The routine at the end must pass the test on its own or count as a piece through its parent; a stub that leads to another stub follows it, up to 4 in a row (`X_Far` -> `X_Entry` -> `X`). A stub whose routine is not documented, a call with more than a return after it, and a stub with a thin note of its own stay undocumented. Stubs count with the code pieces (`through a parent: N code pieces`, `documented.through.pieces`); the report keeps its shape. The numbers move up, never down: measured on 2026-12-27, rs1 jp 98.4 to 98.5 % (259 stubs), iog us 7 stubs and iog jp 6, terranigma eu 9; the other regions do not change. Core guide 04, Documented, "Stubs".
+Run: `npm run metrics <game> <region>`. Expect: `_Far` and `_Entry` stubs of documented routines leave the undocumented list; `through a parent: N code pieces` goes up. Write the note on the routine, not on each entry to it.
+
 ## 2026-12-27 · evermore-R15 · extraction, rewrites
 A pointer past the start of a label (a rewrite into a file, or the nearest label before it) prints its distance in hex (`@binary_028000+2FB`) unless a string type covers that label's own file or part. Before, a string type that ended just before the file (a `PackedText` entry in the bank before) turned it into the string marker `+M`, the rebuild wrote the file's start, and the byte-exact test failed. No asm of a committed region changes.
 Run: the `blocks` dry run of a `to-file` plus `rewrites` into a file that follows text. Expect: `byte-exact test: passes`.

@@ -28,6 +28,8 @@ export const COMMENT_FROM = 16;
 export const COMMENT_EVERY = 8;
 /** A code piece of at most PIECE_MAX instructions can count as documented through its parent (blazer-F5) */
 export const PIECE_MAX = 6;
+/** How many stubs in a row (`_Far` -> `_Entry` -> the routine) a stub may follow to its routine (rs1-F6) */
+export const STUB_HOPS = 4;
 /** The longest lists of a report */
 export const DOCUMENTED_LIST_MAX = 100;
 
@@ -98,6 +100,11 @@ export function commentProblem(instructions: number, commented: number, every = 
  *   - only the parent reaches it: every reference to its label or its sub-labels (calls, jumps, branches, table entries)
  *     comes from a unit of that span. One reference from anywhere else, and it needs its own name and note. Falling
  *     through into it from the unit before needs no reference.
+ *
+ * A stub (rs1-F6: one `JML`, `JMP` or `BRL`, or one `JSR` or `JSL` and then `RTL` or `RTS`; `stubTargets`) with no part
+ * note counts with the pieces when the routine it leads to is documented: passes on its own or counts as a piece through
+ * its parent. A stub that leads to another stub follows it, up to STUB_HOPS stubs, to the routine at the end; a stub is
+ * never what another stub counts through. A stub with a thin note of its own stays undocumented; it needs no own name.
  *
  * A data unit that fails its own test still counts (terranigma-F6, a record) when every reference to its label or its
  * sub-labels comes from data units that start in one and the same part of blocks.json, that part is no `Code` part, and
@@ -187,10 +194,20 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         else if (!(piece(i) || (!p.code && missed[i].name))) current.delete(part);
         if (current.has(part)) spanOf[i] = current.get(part)!;
     }
-    const throughParent = (i: number) => {
+    const inSpan = (i: number) => {
         const parent = spanOf[i];
         return parent >= 0 && parent !== i && piece(i) && [...callers.get(list[i].asmKey!) ?? []].every(from => { const at = placeOf.get(from); return at !== undefined && spanOf[at] === parent; });
     };
+    // rs1-F6: a stub (one jump, or one call and a return) whose last target is documented on its own or as a piece
+    const stubTarget = stubTargets(list, asm, tree, placeOf);
+    const throughStub = (i: number) => {
+        if (!list[i].code || !missed[i].note || !stubTarget.has(i)) return false;
+        let at = stubTarget.get(i)!;
+        for (let hops = 0; stubTarget.has(at) && at !== i && hops < STUB_HOPS; hops++) at = stubTarget.get(at)!;
+        return at !== i && !stubTarget.has(at) && list[at].code && (missed[at].why.length === 0 || inSpan(at));
+    };
+    // a stub counts with the pieces (`through.pieces`): a code piece that rests on the documentation of another routine
+    const throughParent = (i: number) => inSpan(i) || throughStub(i);
     // blazer-F4: a leaf of an explained data table, by the same rule as Named
     const leaves = namedThroughParent(map, units, tree, explained);
     // terranigma-F6: every reference from data units of one explained data part
@@ -274,4 +291,35 @@ export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], 
         if (seen.get(part)) named.add(key);
     }
     return named;
+}
+
+const STUB_JUMPS = new Set(['JML', 'JMP', 'BRL']), STUB_CALLS = new Set(['JSR', 'JSL']), STUB_RETURNS = new Set(['RTS', 'RTL']);
+
+/**
+ * rs1-F6: the code places that are stubs, with the place their jump or call leads to. A stub is decided by its
+ * instructions, never by its name: one `JML`, `JMP` or `BRL`, or one `JSR` or `JSL` followed by `RTL` or `RTS`, nothing
+ * else, with a direct operand (no `(...)` or `[...]`), and every reference of the unit names one and the same other
+ * unit of the asm (a jump into a routine's sub-label leads to that routine).
+ */
+export function stubTargets(list: readonly { code: boolean; asmKey: string | null }[], asm: ReadonlyMap<string, { instructions: number; body: string[] }>, tree: AsmTree, placeOf: ReadonlyMap<string, number>): Map<number, number> {
+    const to = new Map<string, Set<string>>();
+    for (const r of tree.refs) {
+        const from = `${r.fileName}\n${r.fromLabel}`, top = tree.labels.get(r.to)?.top ?? r.to;
+        (to.get(from) ?? to.set(from, new Set()).get(from)!).add(`${r.toFile}\n${top}`);
+    }
+    const stubs = new Map<number, number>();
+    for (const [i, p] of list.entries()) {
+        const a = p.asmKey === null ? undefined : asm.get(p.asmKey);
+        if (!p.code || !a || a.instructions < 1 || a.instructions > 2) continue;
+        const lines = a.body.slice(1).map(l => l.match(/^\s+([A-Z]{3})(?=\s|$)\s*([^;]*)/)).filter(m => m !== null);
+        if (lines.length !== a.instructions) continue;
+        const [first, second] = lines, operand = (first[2] ?? '').trim();
+        if (!operand || /^[([]/.test(operand)) continue;
+        if (!(lines.length === 1 ? STUB_JUMPS.has(first[1]) : STUB_CALLS.has(first[1]) && STUB_RETURNS.has(second[1]))) continue;
+        const targets = to.get(p.asmKey!);
+        if (!targets || targets.size !== 1) continue;
+        const target = placeOf.get([...targets][0]);
+        if (target !== undefined && target !== i) stubs.set(i, target);
+    }
+    return stubs;
 }
