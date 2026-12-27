@@ -79,6 +79,7 @@ audit --blocks           one row per block, with its group
 audit --block=<name>     one block: its labels, notes, includes and references
 audit --suspects         every place that is likely wrong although the bytes are right
 audit --sanity           where the map contradicts itself or leaves out what it knows, with reasons and remedies
+audit --overrides        entries of overrides.json at no instruction, and those copied from the region this one extends
 audit --unnamed          labels that still have a numbered name, most referenced first (--kind=code for one kind)
 audit --json=<path>      the full report as JSON
 ```
@@ -96,6 +97,7 @@ The byte-exact test cannot see a wrong name or note, or data that is typed `Code
 | `runs-on` | wrong | A table or list with code behind it in the same part. Records that can hold code are left out |
 | `binary-in-code` | read | A `Binary` entry of types.json inside a `Code` part, where the code before it does not end with RTS, RTL, RTI, JMP, JML, BRA, BRL, STP or WAI; the rest of a run of such hex counts too. Most are code a log did not see run; a BRK trap, inline arguments or a JSR that does not return stay data, with a note |
 | `rewrite-at-part` | wrong | rewrites.json entries from the first byte of a part: references to the part print as another label plus a distance (`table+2000, X`). Remove with `{ "op": "rewrites", "set": { "<offset>": null } }`; a `split-part` at such an offset warns with that operation |
+| `dead-overrides` | wrong | overrides.json entries where no instruction starts: in a data part (an entry of `B` alone in a table is left out: it sets the bank of the table's pointers), in a file, outside the map, in the middle of an instruction or in code printed as hex. They do nothing now, and act again with a state nobody checked when the place is read as code. Remove with `{ "op": "overrides", "set": { "<offset>": null } }`. Counted only on an extract with address tags (`npm run extract`) |
 | `stale-types` | wrong | types.json entries at an offset with no label |
 | `orphan-types` | read | `Binary` entries that alone make a label in the middle of a `Binary` part |
 | `islands` | read | `Binary` parts between two `Code` parts |
@@ -105,6 +107,8 @@ The byte-exact test cannot see a wrong name or note, or data that is typed `Code
 `wrong` must reach 0. `read` goes down by reading: core guide 06, "Read the gaps". To remove stale entries, take the offsets from the JSON report into one `types` operation (`{ "op": "types", "set": { "1234": null } }`); a script of yours may write that spec. All of them can go at once: no label changes. `orphan-types` can not: go bank by bank with `--dry-run`, and where the byte-exact test fails, read the place instead.
 
 The findings name the 2-byte references from other files to movable blocks (bank-base hazard R-2): the packer chooses the bank of such a block, so code that assumes the bank of its own may break. A reference whose bank the same routine also takes from that label (`LDA #$&x` with `LDA #$^x` or `#$*x`) moves with it and is not listed. A command of a string (`[TypingSoundStop]`) is never a reference, even where a routine has that name, and neither is a `!label` member of a module type for R-2.
+
+`--overrides` lists the dead entries by place, with the offset, the entry and why (`1 byte(s) into the instruction at 02DA0C, in player_move_ramps`), and in a region that extends another the entries with the same offset and value as there: right where both ROMs have the same code at that place, a dump nobody checked elsewhere. Read those against the code of this ROM.
 
 Prefer `--json` when you want to process the result. That file is the only thing audit ever writes.
 

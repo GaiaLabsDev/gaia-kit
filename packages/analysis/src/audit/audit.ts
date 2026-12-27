@@ -32,6 +32,8 @@ import type { Project } from '../project.ts';
 import { dataAsCode, unlikeTwins } from './suspects.ts';
 import type { Suspect } from './suspects.ts';
 import { mapSanity, printSanity } from './sanity.ts';
+import { auditOverrides, instructionStarts, printOverrides } from './overrides.ts';
+import type { OverrideAudit } from './overrides.ts';
 import type { SanityPart, SanityReport } from './sanity.ts';
 
 export interface AuditOptions {
@@ -43,6 +45,8 @@ export interface AuditOptions {
     suspects?: boolean;
     /** Print the sanity checks (sanity.ts) alone */
     sanity?: boolean;
+    /** List the entries of overrides.json that do nothing (overrides.ts) */
+    overrides?: boolean;
     /** List the labels that still have an automatic name, most referenced first; a string keeps one kind (`code`) */
     unnamed?: boolean | string;
     top?: number;
@@ -124,6 +128,23 @@ export function loadNotes(project: Project, kind: string, shared = true): Record
     return merged;
 }
 
+/** overrides.json against the extract: entries at no instruction, and those the same as in the region this one extends */
+function overridesOf(project: Project, tree: AsmTree): OverrideAudit {
+    const read = (dir: string, file: string): Record<string, any> => existsSync(join(dir, file)) ? JSON.parse(readFileSync(join(dir, file), 'utf-8')) : {};
+    const parts: Array<{ name: string; start: number; end: number; type: string }> = [];
+    for (const blocks of Object.values(read(project.dbDir, 'blocks.json'))) for (const [block, b] of Object.entries<any>(blocks)) {
+        for (const [name, p] of Object.entries<any>(b.parts ?? { [block]: b })) parts.push({ name, start: p.start, end: p.end, type: p.type ?? 'Code' });
+    }
+    const files: Array<{ name: string; start: number; end: number }> = [];
+    for (const scenes of Object.values(read(project.dbDir, 'files.json'))) for (const members of Object.values<any>(scenes)) for (const [name, f] of Object.entries<any>(members)) files.push({ name, start: f.start, end: f.end });
+    let base: { name: string; overrides: Record<string, any> } | undefined;
+    if (project.game) {
+        const ext = JSON.parse(readFileSync(join(project.game.folder, 'game.json'), 'utf-8')).regions?.[project.region]?.extends as string | undefined;
+        if (ext) base = { name: ext, overrides: read(join(project.game.folder, 'regions', ext), 'overrides.json') };
+    }
+    return auditOverrides({ overrides: read(project.dbDir, 'overrides.json'), starts: instructionStarts(tree), parts, files, base });
+}
+
 /** The sanity checks on a region: its database files and its extract */
 function sanityOf(project: Project, tree: AsmTree): SanityReport {
     const read = (file: string): Record<string, any> => existsSync(join(project.dbDir, file)) ? JSON.parse(readFileSync(join(project.dbDir, file), 'utf-8')) : {};
@@ -139,7 +160,8 @@ function sanityOf(project: Project, tree: AsmTree): SanityReport {
     for (const p of parts) count.set(p.block, (count.get(p.block) ?? 0) + 1);
     // a block note explains a part only when the part is the whole block
     const explained = (p: SanityPart) => partNotes[p.name] !== undefined || (count.get(p.block) === 1 && blockNotes[p.block] !== undefined);
-    return mapSanity({ tree, parts, types: read('types.json') as Record<string, string>, rewrites: read('rewrites.json') as Record<string, number>, structs: project.structs ?? read('structs.json'), ownStructs: Object.keys(read('structs.json')), offsets, explained });
+    const over = overridesOf(project, tree);
+    return mapSanity({ deadOverrides: over.instructions ? over.dead : undefined, tree, parts, types: read('types.json') as Record<string, string>, rewrites: read('rewrites.json') as Record<string, number>, structs: project.structs ?? read('structs.json'), ownStructs: Object.keys(read('structs.json')), offsets, explained });
 }
 
 export function runAudit(project: Project, options: AuditOptions): boolean {
@@ -158,6 +180,17 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
             const path = resolve(options.json);
             mkdirSync(dirname(path), { recursive: true });
             writeFileSync(path, JSON.stringify({ extractedDir, unnamed: list }, null, 2) + '\n', 'utf-8');
+        }
+        return true;
+    }
+
+    if (options.overrides) {
+        const report = overridesOf(project, tree);
+        console.log(printOverrides(report, options.top).join('\n'));
+        if (options.json) {
+            const path = resolve(options.json);
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, JSON.stringify({ extractedDir, overrides: report }, null, 2) + '\n', 'utf-8');
         }
         return true;
     }

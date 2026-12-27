@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · audit --overrides, audit --sanity
+`audit --overrides` lists the entries of overrides.json that cannot act: at no instruction the extractor reads (in a data part, a file, the middle of an instruction, code printed as hex), and in a region that extends another the entries with the same offset and value as there. `audit --sanity` counts the first as `dead-overrides` (level wrong), so the gate and `npm start <game>` show it.
+Run: `npm run extract <game> <region>`, then `npm run audit -- --overrides --game=<id> --region=<r>`. Expect: terranigma eu 11 dead of 12,566 (e.g. 1105559 {"M":0,"X":0}: 1 byte(s) into the instruction at 10DE96), brainlord jp 373 the same as in us; remove the dead ones with a `blocks` spec of `{ "op": "overrides", "set": { "<offset>": null } }`.
+
 ## 2026-12-27 · feedback
 Feedback has a fifth kind, `concern`: something you think is wrong or risky and cannot settle yourself; the entry says what you saw and what you would do. Write concerns there, not only in chat, and write feedback before you stop and after a take-back, one entry per topic (`note F<n>` adds to one). `npm start <game>` shows a Feedback block: your open entries and the answers of the tools since your last commit. The tools agent may answer `user`: passed on to User, the entry stays open.
 Run: `npm run feedback <game> -- new concern "<title>" "<what you saw, what you would do>"`, then `npm start <game>`. Expect: the entry under "Feedback", and in gaia-kit `npm start` under "For User".
