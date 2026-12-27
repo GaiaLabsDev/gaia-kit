@@ -314,7 +314,19 @@ export class BlockReader {
   private reportEntryDisagreement(loc: number, stored: number, other: number): void {
     const mask = StatusFlags.AccumulatorMode | StatusFlags.IndexMode;
     const differ = (stored ^ other) & mask;
-    if (!differ || this._stateManager.flagOverrides.has(loc) || BlockReader._entryReported.has(loc)) return;
+    if (!differ) return;
+    const o = this._stateManager.flagOverrides.get(loc);
+    if (o) {
+      // the override settles it: for the diagnostic, its keys are needed here (without it this would warn)
+      const probe = this._stateManager.probe;
+      if (probe && this.sizeMatters(loc, stored, differ)) {
+        const keys = ([['M', StatusFlags.AccumulatorMode], ['X', StatusFlags.IndexMode]] as const).filter(([, bit]) => o.mask & bit);
+        const named = keys.filter(([, bit]) => differ & bit);
+        for (const [key, bit] of named.length ? named : keys) probe.note(loc, key, other & bit, o.value & bit, true);
+      }
+      return;
+    }
+    if (BlockReader._entryReported.has(loc)) return;
     if (!this.sizeMatters(loc, stored, differ)) return;
     BlockReader._entryReported.add(loc);
     const f = (p: number) => `M=${p & StatusFlags.AccumulatorMode ? 1 : 0} X=${p & StatusFlags.IndexMode ? 1 : 0}`;

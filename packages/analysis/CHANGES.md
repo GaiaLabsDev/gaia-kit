@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R27 · audit --overrides --state
+An M/X entry at an instruction that a later reference reaches with another M or X (where the size matters) is now `needed` or `partly` for that key, not `redundant`: it keeps the extraction's `is read with ..., but the reference near ... reaches it with ...` warning out, so the clean-up spec (`--spec`) keeps or trims it instead of removing it. Before, a clean-up could leave the gate with such warnings although its dry run was identical (rs1 jp: 12 after 245f36e). Entries a clean-up already removed come back with an `overrides` spec that sets them again.
+Run: `npm run audit -- --game=<game> --region=<region> --overrides --state --spec=<path>`, apply the spec, `npm run extract <game> <region>`. Expect: no new `is read with` warning. rs1 jp: set `{ "M": 1 }` again at the 12 offsets of the warnings; audit then lists them as needed.
+
 ## 2026-12-27 · terranigma-R18 · blocks
 A `file` rename now also gives the values of labels.json that name the file (`&old+2420`, `^old`, `*old`) the new name, in the verification of the dry run and in the labels.json it writes. Before, the dry run checked with the old values and stopped with "Invalid operand '<old>' ... there is no such label". rewrites.json holds file offsets only and does not change.
 Run: the dry run of the rename (`npm run blocks -- <spec> --dry-run`). Expect: rebuild OK and byte-exact, and `1 note/text  .../labels.json` among the files that change.
