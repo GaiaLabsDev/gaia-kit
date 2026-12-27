@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · audit --overrides, audit --sanity
+`audit --overrides` lists the entries of overrides.json that cannot act: at no instruction the extractor reads (in a data part, a file, the middle of an instruction, code printed as hex), and in a region that extends another the entries with the same offset and value as there. `audit --sanity` counts the first as `dead-overrides` (level wrong), so the gate and `npm start <game>` show it.
+Run: `npm run extract <game> <region>`, then `npm run audit -- --overrides --game=<id> --region=<r>`. Expect: terranigma eu 11 dead of 12,566 (e.g. 1105559 {"M":0,"X":0}: 1 byte(s) into the instruction at 10DE96), brainlord jp 373 the same as in us; remove the dead ones with a `blocks` spec of `{ "op": "overrides", "set": { "<offset>": null } }`.
+
 ## 2026-12-26 · rs1-R17 · audit --sanity, blocks
 A reference to the first byte of a part that prints as the part before it plus a distance (`field_tile_atlas_descriptors+2000, X`) comes from a rewrites.json entry at that offset, mostly one from before a `split-part` cut there. `audit --sanity` lists them as `rewrite-at-part`, and `split-part` at such an offset warns with the operation that removes it.
 Run: `npm run audit rs1 -- --sanity`. Expect: `rewrite-at-part` 3 (field_tile_attributes, scene_object_templates, ...). A `blocks` spec `[{ "op": "rewrites", "set": { "837632": null, "111037": null } }]` as a dry run: byte-exact, 10 labels read with the part's own name.
