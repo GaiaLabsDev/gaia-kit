@@ -148,6 +148,22 @@ describe('Accuracy', () => {
         assert.deepEqual(evidence(asm, { Main: [0, 3, 'Code'] }, { 0: [2, 9] }).at(0, 2), [REFERENCE, NOTHING]);
         assert.deepEqual(evidence(asm, { Main: [0, 3, 'Code'] }, { 0: [2, 8] }).at(0, 2), [REFERENCE, REFERENCE]);
     });
+
+    test('a label that the list or text before it runs on into has a reference; one after an end, an own loop or another part does not (rs1-R25)', () => {
+        const asm = [
+            'Main {\n    LDA $&pool, X ; {0}\n    LDA $&shut_000030, X ; {3}\n    LDA $&spelled_000040, X ; {6}\n    LDA $&runs_000050, X ; {9}\n    RTS ; {12}\n}\n',
+            // pool runs on into loop_000024; loop_000024 refers only to itself and runs on into the next part
+            'pool [\n  ev_set < #01 >   ;00\n]!\n', 'loop_000024 [\n  ev_inc < #00 >   ;00\n  ev_goto < &loop_000024 >   ;01\n]!\n', 'other_part [\n  ev_inc < #00 >   ;00\n]\n',
+            // a list with its delimiter, and an empty list that spells it, end; after_spelled_000041 runs on into spelled_00004A
+            'shut_000030 [\n  ev_set < #01 >   ;00\n]\n', 'after_shut_000034 [\n  ev_goto < &after_shut_000034 >   ;00\n]!\n',
+            'spelled_000040 [ #FF ]!\n', 'after_spelled_000041 [\n  ev_inc < #00 >   ;00\n]!\n', 'spelled_00004A [\n  #FF\n]!\n', 'after_spelled_00004B [\n  ev_inc < #00 >   ;00\n]\n',
+            // text without its end runs on into the next string, not into data
+            'runs_000050 `Hi[>]`\n', 'next_000052 `you`\n', 'lost_000055 `Hi[>]`\n', 'table_000057 [\n  #$0001   ;00\n]\n',
+        ].join('\n');
+        const e = evidence(asm, { Main: [0, 13, 'Code'], pool: [32, 44, 'event_script'], other_part: [44, 48, 'event_script'], shut_000030: [48, 80, 'event_script'], runs_000050: [80, 90, 'Text'] },
+            { 0: [0xBD], 3: [0xBD], 6: [0xBD], 9: [0xBD], 12: [0x60] });
+        assert.deepEqual(e.unreferenced.map(f => f.name).sort(), ['after_shut_000034', 'after_spelled_000041', 'after_spelled_00004B', 'lost_000055', 'other_part', 'table_000057']);
+    });
 });
 
 test('sizes of types: arrays, pointers and structs of fixed members have one', () => {
