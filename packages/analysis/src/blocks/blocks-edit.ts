@@ -147,6 +147,7 @@ export { normalizeBlocks };
 import { DatabaseEdits } from './database-edit.ts';
 import { JsonEdits } from '../json/json-edit.ts';
 import { writeCopdef } from '../lib/json-layout.ts';
+import { writeDatabase } from '../lib/json-layout.ts';
 import type { BlocksFile, Snapshot } from './blocks-verify.ts';
 import { renamedReviews } from '../metrics/review.ts';
 import { relPath } from '../project.ts';
@@ -379,7 +380,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const blocksOut = withEol(writeBlocks(w.blocks, flatBlocks, knownBlocks), blocksEol);
     if (JSON.stringify(w.blocks) !== JSON.stringify(current) && blocksOut !== blocksText) writes.set(blocksPath, blocksOut);
     if (JSON.stringify(w.files) !== JSON.stringify(currentFiles)) writes.set(filesJsonPath, withEol(serializeFiles(w.files, filesText), eolOf(filesText)));
-    if (JSON.stringify(w.transforms) !== JSON.stringify(currentTransforms)) writes.set(transformsPath, withEol(JSON.stringify(w.transforms, null, 4) + '\n', eolOf(transformsText)));
+    if (JSON.stringify(w.transforms) !== JSON.stringify(currentTransforms)) writes.set(transformsPath, withEol(writeDatabase('transforms', w.transforms, transformsText), eolOf(transformsText)));
     for (const [p, text] of w.database.writes()) writes.set(p, text);
     for (const [p, , text] of w.json.writes()) writes.set(p, text);
     for (const [p, text] of nameWrites) writes.set(p, text);

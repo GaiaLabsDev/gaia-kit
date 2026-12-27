@@ -25,7 +25,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DbGameRomModule } from '@gaialabs/core';
 import type { Project } from '../project.ts';
-import { writeCopdef } from '../lib/json-layout.ts';
+import { writeDatabase } from '../lib/json-layout.ts';
 
 export const DATABASE_OPS = ['types', 'overrides', 'copdef', 'rewrites', 'labels'] as const;
 export type DatabaseFile = (typeof DATABASE_OPS)[number];
@@ -152,10 +152,8 @@ export class DatabaseEdits {
             if (!edit.set.size) continue;
             const before = JSON.parse(edit.text) as Record<string, unknown>;
             const next = applySet(before, edit.set);
-            const indent = /^( +)"/m.exec(edit.text)?.[1].length ?? (name === 'types' ? 4 : 2);
-            // copdef.json: one command per line, in the order of the file (lib/json-layout.ts)
-            let text = name === 'copdef' ? writeCopdef(next, edit.text) : JSON.stringify(sortNumeric(next), null, indent) + '\n';
-            if (edit.text.includes('\r\n')) text = text.replace(/\n/g, '\r\n');
+            // one entry per line (overrides, types, labels, rewrites), one command per line (copdef): lib/json-layout.ts
+            const text = writeDatabase(name, next, edit.text);
             if (text !== edit.text) out.set(edit.path, text);
         }
         return out;
@@ -168,6 +166,3 @@ function applySet(base: Record<string, any>, set: Map<string, unknown>): Record<
     return out;
 }
 
-function sortNumeric(o: Record<string, unknown>): Record<string, unknown> {
-    return Object.fromEntries(Object.entries(o).sort((a, b) => Number(a[0]) - Number(b[0])));
-}

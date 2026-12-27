@@ -17,6 +17,10 @@ export { buildCensus, resolveCensus, runCensus, readCdl, opcodeTable, copOperand
 export type { CensusOptions, CopLists } from './census/census.ts';
 export { planBlocks } from './blocks/blocks-edit.ts';
 export { applyJson, editText, stringSlots } from './json/json-edit.ts';
+export { formatDatabase, layoutDifferences } from './json/json-format.ts';
+export type { FormatRow } from './json/json-format.ts';
+export { canonicalText, DATABASE_LAYOUT, layoutOf, writeDatabase } from './lib/json-layout.ts';
+export type { LayoutKind } from './lib/json-layout.ts';
 export type { JsonOptions, JsonResult } from './json/json-edit.ts';
 export { buildMap, hasStarted, headerRange, isFiller, isRawType, readMapInput } from './metrics/map.ts';
 export type { MapEntry, MapInput, RomMap } from './metrics/map.ts';

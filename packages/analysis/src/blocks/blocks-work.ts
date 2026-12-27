@@ -16,7 +16,8 @@ export const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const PATH_PART = /^[A-Za-z0-9_]+$/;
 export const TEXT_EXT = /\.(asm|md|json|txt|mdc)$/i;
 export const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'extracted', 'extracted-jp', 'plans', 'temp', 'artifacts', 'rebuilt', 'archived']);
-export const PROP_ORDER = ['scene', 'movable', 'order', 'base', 'origin', 'direct', 'index', 'indexY', 'postProcess'];
+export { PROP_ORDER, serializeBlocks } from '../lib/json-layout.ts';
+import { serializeBlocks } from '../lib/json-layout.ts';
 /** gaia-core's direct page settings: D for the direct page operands, and the slot base in X (`index`) or Y (`indexY`). */
 export const DIRECT_KEYS = ['direct', 'index', 'indexY'];
 
@@ -105,33 +106,6 @@ export function isSorted(blocks: Record<string, any>): boolean {
     let prev = -1;
     for (const b of Object.values(blocks)) { const s = minStart(b); if (s < prev) return false; prev = s; }
     return true;
-}
-
-/** `blocks.json` in the format the project keeps it: 4-space indent, one line per part, block properties before `parts`. */
-export function serializeBlocks(blocks: BlocksFile): string {
-    const q = JSON.stringify;
-    const rank = (k: string) => { const i = PROP_ORDER.indexOf(k); return i < 0 ? PROP_ORDER.length : i; };
-    const lines: string[] = ['{'];
-    const groups = Object.entries(blocks);
-    groups.forEach(([group, members], gi) => {
-        lines.push(`    ${q(group)}: {`);
-        const entries = Object.entries(members);
-        entries.forEach(([name, b], bi) => {
-            if (b.parts === undefined) { lines.push(`        ${q(name)}: { ${Object.entries(b).map(([k, v]) => `${q(k)}: ${q(v)}`).join(', ')} }${bi < entries.length - 1 ? ',' : ''}`); return; }
-            lines.push(`        ${q(name)}: {`);
-            for (const [k, v] of Object.entries(b).filter(([k]) => k !== 'parts').sort((x, y) => rank(x[0]) - rank(y[0]))) lines.push(`            ${q(k)}: ${q(v)},`);
-            lines.push('            "parts": {');
-            const parts = Object.entries<any>(b.parts);
-            parts.forEach(([pn, p], pi) => {
-                lines.push(`                ${q(pn)}: { ${Object.entries(p).map(([k, v]) => `${q(k)}: ${q(v)}`).join(', ')} }${pi < parts.length - 1 ? ',' : ''}`);
-            });
-            lines.push('            }');
-            lines.push(`        }${bi < entries.length - 1 ? ',' : ''}`);
-        });
-        lines.push(`    }${gi < groups.length - 1 ? ',' : ''}`);
-    });
-    lines.push('}');
-    return lines.join('\n') + '\n';
 }
 
 /** blocks.json as it will be written, always in the canonical format (iog-R4). */
