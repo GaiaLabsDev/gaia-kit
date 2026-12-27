@@ -9,7 +9,7 @@ import {
   TableEntry 
 } from '../../types';
 import type { DbStringType, DbStringCommand, DbStringLayer } from '../../database';
-import { layerFor } from '../../database/strings';
+import { layerFor, stringSyntaxReason } from '../../database/strings';
 import type { StringWrapper } from '../../types';
 import type { BlockReader } from './blocks';
 import { indexOfAny } from '../../utils';
@@ -36,6 +36,29 @@ export class StringReader {
     if (StringReader._nullSlots.has(key)) return;
     StringReader._nullSlots.add(key);
     console.warn(`Warning: ${type} byte ${byte.toString(16).toUpperCase().padStart(2, '0')} at ${location.toString(16).toUpperCase().padStart(6, '0')} has a null slot in its map; written as [${byte.toString(16).toUpperCase().padStart(2, '0')}]`);
+  }
+
+  /** `type:character` of the syntax characters that a text used, warned once each */
+  private static readonly _syntaxChars = new Set<string>();
+
+  /**
+   * A map character that the asm cannot hold as it is (STRING_SYNTAX, or the type's delimiter): the text is written as
+   * it is, and the rebuild does not give back this byte. Warned once per string type and character (evermore-F3).
+   */
+  public static reportSyntaxChar(type: DbStringType, text: string, byte: number, location: number): void {
+    for (const ch of new Set(text)) {
+      const reason = stringSyntaxReason(type, ch);
+      const key = `${type.name}:${ch}`;
+      if (!reason || StringReader._syntaxChars.has(key)) continue;
+      StringReader._syntaxChars.add(key);
+      console.warn(`Warning: ${type.name} byte ${byte.toString(16).toUpperCase().padStart(2, '0')} in a string at ${location.toString(16).toUpperCase().padStart(6, '0')} is '${ch}' in its map; ${reason}: the text does not build back to this byte. Give the byte another character in the map (guide 09, "Characters a text cannot hold")`);
+    }
+  }
+
+  /** A character of a map, added to the text; warned if the asm cannot hold it */
+  private static pushMapChar(builder: string[], type: DbStringType, text: string, byte: number, location: number): void {
+    if (/[[{~^]/.test(text) || text.includes(type.delimiter)) StringReader.reportSyntaxChar(type, text, byte, location);
+    builder.push(text);
   }
 
   private readonly _blockReader: BlockReader;
@@ -165,7 +188,7 @@ export class StringReader {
         const prev = builder[builder.length - 1];
         const next = mod[prev]
         if(next) builder[builder.length - 1] = next;
-        else builder.push(currentLayer.map[c - (currentLayer.base ?? 0)]);
+        else StringReader.pushMapChar(builder, stringType, currentLayer.map[c - (currentLayer.base ?? 0)], c, strLoc);
       } else if ((cmd = commands[c]) && !this.operandsCrossEntry(cmd)) {
         this.resolveCommand(cmd, builder);
         if (cmd.halt) {
@@ -199,7 +222,7 @@ export class StringReader {
                 break;
               }
             } else if(layer.base && c >= layer.base && c < layer.base + layer.map.length && layer.map[c - layer.base] != null){
-              builder.push(layer.map[c - layer.base]);
+              StringReader.pushMapChar(builder, stringType, layer.map[c - layer.base], c, strLoc);
               found = true;
               break;
             }
@@ -217,7 +240,7 @@ export class StringReader {
           //const index = currentLayer.shift ? DbStringTypeUtils.getShiftDown(currentLayer.shift)(c) : c - (currentLayer.base ?? 0);
           // an empty map slot (null) is a byte with no character yet: written as a value like a byte past the map
           if (index >= 0 && index < currentLayer.map.length && currentLayer.map[index] != null) {
-            builder.push(currentLayer.map[index]);
+            StringReader.pushMapChar(builder, stringType, currentLayer.map[index], c, strLoc);
           } else {
             // a byte with no character: a two-digit value (`[1F]`); a null slot that the text uses is a gap in the map
             if (index >= 0 && index < currentLayer.map.length) StringReader.reportNullSlot(stringType.name, c, strLoc);

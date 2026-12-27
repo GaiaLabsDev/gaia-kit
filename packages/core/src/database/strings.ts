@@ -241,3 +241,64 @@ export class DbStringType {
     return command ? { command, operands: parts.slice(1) } : undefined;
   }
 }
+
+/**
+ * Characters that the text of a string cannot hold as they are, and what the writer or the rebuild makes of them. The
+ * text is written as it is, without escapes, so a map character among them does not come back as the same byte. A lone
+ * ] or } is written and read back as it is. Many ASCII maps have them; they matter only where a text uses them
+ * (StringReader.reportSyntaxChar warns then).
+ */
+export const STRING_SYNTAX: Record<string, string> = {
+  '[': 'the rebuild reads it and what follows up to the next ] as a command or a value',
+  '{': 'the writer reads it and what follows up to the next } as a dictionary entry, and writes it as [...] (an unclosed { stops the extraction with RangeError: Invalid string length)',
+  '~': 'the writer reads it and the 6 characters after it as a reference (~XXXXXX) and puts a name in their place',
+  '^': 'the writer reads it and the 6 characters after it as a reference (^XXXXXX) and puts a name in their place',
+};
+
+/** What a character of a string's text does to the asm: its STRING_SYNTAX reason, or that it is the type's delimiter */
+export function stringSyntaxReason(type: { name: string; delimiter: string }, ch: string): string | undefined {
+  return ch === type.delimiter ? `it is the delimiter of ${type.name}, so the rebuild ends the string there` : STRING_SYNTAX[ch];
+}
+
+/** A raw string type as stringTypes.json holds it: what `stringMapWarnings` reads */
+interface RawStringType {
+  delimiter?: string;
+  layers?: { base?: number; shiftBit?: number; map?: (string | null)[] }[];
+  dictionaries?: Record<string, { entries?: string[] }>;
+}
+
+/**
+ * One line per character of a string type's maps and dictionary entries that is the type's own delimiter: the text is
+ * written between two delimiters without escapes, so the rebuild ends the string at it and builds other bytes. A
+ * warning only: extraction and rebuild do not change.
+ */
+export function stringMapWarnings(strings: Record<string, RawStringType> | undefined): string[] {
+  const lines: string[] = [];
+  const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
+  const fix = 'give the byte another character, or the type another delimiter (guide 09, "Characters a text cannot hold")';
+  for (const [name, type] of Object.entries(strings ?? {})) {
+    const d = type.delimiter;
+    if (typeof d !== 'string' || !d) continue;
+    const layers = type.layers ?? [];
+    layers.forEach((layer, li) => (layer.map ?? []).forEach((entry, ix) => {
+      if (typeof entry !== 'string' || !entry.includes(d)) return;
+      let value = ix + (layer.base ?? 0);
+      if (typeof layer.shiftBit === 'number') {
+        const lower = (1 << layer.shiftBit) - 1;
+        value = ((value & ~lower) << 1) | (value & lower);
+      }
+      const where = layers.length > 1 ? ` (layer ${li})` : '';
+      const within = entry !== d ? ` ('${entry}')` : '';
+      lines.push(`${name}: its delimiter ${d} is a character of its map${where}, byte ${hex(value)}${within}; `
+        + `the rebuild ends a string at it, so a text with this byte builds other bytes: ${fix}`);
+    }));
+    for (const [dictName, dictionary] of Object.entries(type.dictionaries ?? {})) {
+      (dictionary.entries ?? []).forEach((entry, ix) => {
+        if (typeof entry === 'string' && entry.includes(d)) {
+          lines.push(`${name}: its delimiter ${d} is in entry ${hex(ix)} of dictionary ${dictName}, '${entry}'; the rebuild ends a string at it: ${fix}`);
+        }
+      });
+    }
+  }
+  return lines;
+}

@@ -46,7 +46,7 @@ Do not write `false` for ordinary raw data: it would lose two bytes. Remove the 
 2. Write expander and packer as a Node script in `scripts/analysis/`, and run them on **all** instances in the ROM.
 3. **Prove the round trip:** compress(expand(x)) equals the original bytes for every instance, and the packed length ends where the data ends. This tells you the original packer's choices: longest run, minimum run length, how ties are broken.
 4. If some instances differ, find the rule. Do not accept "same picture": the SHA gate would fail.
-5. Only then put the codec in the game's own code module, `compression` export ([17](17-game-folders.md)): the game describes its compression, core needs no change. A codec goes into core only when several games share it ([13](13-core-changes-and-regression.md)), with unit tests in `test/unit/compression.test.mjs`.
+5. Only then put the codec in the game's own code module, `compression` export ([17](17-game-folders.md)): the game describes its compression, core needs no change. `expand` and `compact` each return a `Uint8Array`, never a plain list: return `Uint8Array.from(out)`. Core checks what a game's codec returns, and stops with `compact of <codec> returned an Array; a codec returns a Uint8Array` instead of a later error that names nothing (such as `RangeError: Invalid string length`). A codec goes into core only when several games share it ([13](13-core-changes-and-regression.md)), with unit tests in `test/unit/compression.test.mjs`.
 
 Until then the data stays raw in a file of its own type.
 
