@@ -207,7 +207,7 @@ names --check
 ```
 
 - `address`: decimal file offset, the `; {n}` tag of the first instruction.
-- `old`: the label that the extracted text prints there now; `null` for a new name.
+- `old`: the label that the extracted text prints there now; `null` for a new name. Any start label of a part counts, a part of one value too (`addr_01C16C &addr_01C16C`); `merge` takes the same labels as keys of `partNotes`.
 - `new`: an identifier that nothing else uses. One exception: the start label of the only part of a block may take the block's name (the part key follows, and the block keeps its name), as a one-part block in the short form has it.
 - `row` and `note` are free text and ignored.
 

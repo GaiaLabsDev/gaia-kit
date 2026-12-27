@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · robotrek-R7 · names, merge
+A part of one value whose line starts `<label> &`, `<label> ^` or `<label> *` (an `Offset` part: `addr_01C16C &addr_01C16C`) is now a label for `names`, `merge`, `audit`, `census`, `metrics` and `port`, as one that starts `<label> #` or `<label> [` was. Before, `names` said "old label ... is not defined" and `merge` "label ... not found". Parts of one value printed with `#` (`byte_01C7BF #01`) were read before and are unchanged.
+Run: `npm run names -- <spec> --game=robotrek --region=us --dry-run` with `{ "address": 115052, "old": "addr_01C16C", "new": "<name>" }`, and `npm run merge -- local/robotrek/specs/n8-notes-us.json --game=robotrek --region=us --dry-run`. Expect: `add bank01.json 115052 addr_01C16C -> <name>` and `parts +1`, no error.
+
 ## 2026-12-27 · rs1-R18, terranigma-R16 · string delimiters
 rs1-R16 gave the delimiters of `stringTypes.json` to the readers of the extract only for `gaia.config.ts` projects and for `blocks`. With `--game` (every game in gaia-games) `audit`, `audit --sanity`, `names`, `merge` and `port` still knew only `` ` ``, `~` and `|`: a label followed by another delimiter (`¦`, `§`) was a stray column-0 line, and its offset had no label. Now they read the delimiters of the region's string types with `--game` too.
 Run: `npm run audit -- --game=rs1 --region=jp`. Expect: no "unexpected column-0 lines ... staff_roll_text ¦". With a string type whose delimiter is `§`, `audit --sanity` reports no `stale-types` "no label there" at its labels.
