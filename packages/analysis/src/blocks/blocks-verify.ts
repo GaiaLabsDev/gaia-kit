@@ -139,6 +139,24 @@ export interface VerifyReport {
     beforeLabels: Set<string>;
     /** The state before does not extract or rebuild, so the new state was checked alone. */
     alone?: boolean;
+    /** Joined data parts whose first byte a reference reaches, so that the new extract gives it a generated label: name -> offset (rs1-R21). */
+    joinedTargets?: Map<string, number>;
+}
+
+/**
+ * Joined data parts that a reference reaches and that the new extract labels at their first byte (a typed pointer makes
+ * a label there, such as `do_script_0F7B9A`): a names/ entry with the part's name keeps that label, so the references
+ * keep their text (rs1-R21). A Code part keeps its name anyway (blazer-R3).
+ */
+export function joinedTargets(joined: ReadonlySet<string>, beforeBlocks: BlocksFile, referenced: ReadonlySet<string>, before: { has(l: string): boolean }, after: Iterable<string>): Map<string, number> {
+    const out = new Map<string, number>();
+    const afterLabels = [...after];
+    for (const g of Object.values(beforeBlocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) {
+        if (!joined.has(n) || q.type === 'Code' || !referenced.has(n)) continue;
+        const suffix = `_${q.start.toString(16).toUpperCase().padStart(6, '0')}`;
+        if (afterLabels.some(l => l.endsWith(suffix) && AUTO_LABEL.test(l) && !before.has(l))) out.set(n, q.start);
+    }
+    return out;
 }
 
 const SHOW = 8;
@@ -552,6 +570,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         // it; the byte-exact test, which a join must pass, checks the bytes (brainlord-R4)
         // A joined name that is still a label (the start of a Code part that a reference reaches: blazer-R3) reads as itself
         const joinedGone = new Set([...joined].filter(j => !a.tree.labels.has(j)));
+        if (joinedGone.size) report.joinedTargets = joinedTargets(joinedGone, before.blocks, referenced, b.tree.labels, a.tree.labels.keys());
         if (joinedGone.size && exactAfter) { const back = joinBack(joinedGone, partStart, after.blocks, after.files ?? db.files); for (const [label, text] of tb) tb.set(label, back(text)); }
         const { fileOffset, longAddress, nearAddress } = addressing(project.memoryMode);
         const bankSize = 1 << project.bankShift;
@@ -631,7 +650,12 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         // those with names of their own (`chest_list_scene_0E` inside `scene_chest_table`): their text changes on purpose,
         // and the byte-exact test checks their bytes
         let insideRetyped = 0;
-        for (const l of unitsInsideRetyped(a.tree, partStart, retyped)) if (!changedUnits.has(l)) { changedUnits.add(l); insideRetyped++; }
+        // a joined data part whose name stays a label (names/, rs1-R21) is no part start any more: its text now runs on over
+        // the joined parts after it that nothing reaches, as the text of the part it was joined into does
+        const keptData = new Set<string>();
+        for (const g of Object.values(before.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (joined.has(n) && q.type !== 'Code' && a.tree.labels.has(n)) keptData.add(n);
+        const startsAfter = keptData.size ? new Map([...partStart].filter(([n]) => !keptData.has(n))) : partStart;
+        for (const l of unitsInsideRetyped(a.tree, startsAfter, retyped)) if (!changedUnits.has(l)) { changedUnits.add(l); insideRetyped++; }
         if (insideRetyped) report.info.push(`text: ${insideRetyped} label(s) inside the retyped parts read with the new type, checked by the byte-exact test`);
         if (labelsMayAppear && retyped.size) for (const l of gained) changedUnits.add(unitOf.get(l) ?? l);
         // the same by location: a generated label (`name_0E97D8`) inside such a part, found by its file-offset suffix

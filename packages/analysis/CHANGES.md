@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R21 · blocks
+`join-parts` of a data part that a typed pointer reaches keeps its name: `blocks` writes it into names/ at its first byte (or keeps the entry there), so a pointer table that named the records goes on naming them, and the join is no longer refused for "the text of 1 label(s) changes". A joined part that nothing reaches loses its name as before.
+Run: the dry run of a join of records a pointer table reaches (rs1: local/rs1/specs/r201-display-object-join.json). Expect: "name <record> (<offset>) added in names/bankNN.json" per reached record, "text: ... identical", and names/ among the files that would change.
+
 ## 2026-12-27 · metrics
 A fourth number, **Documented**: the share of mapped bytes whose routine, part or file has a name of its own, a part note above the floor (15 words or more, 5 words beyond its label, no TODO or `??`, not one of more than 10 notes that begin alike) and, in a routine of more than 16 instructions, a comment on one instruction of each 8. Block notes count nothing. It starts low in every game and says nothing about whether the notes are right (guide 04, "Documented"). The report is format 2 and lists the undocumented units, the largest first, and the thin notes; `audit` counts the notes below the floor. A drop only warns.
 Run: `npm run metrics <game> <region>`. Expect: `documented N %` in the first line, a `Documented` line with what the units miss, and the lists "Undocumented, the largest first" and "Thin notes".

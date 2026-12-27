@@ -278,6 +278,29 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
 }
 
 /**
+ * Puts the name of each joined data part that a reference reaches into names/ at its first byte (in `nameWrites`, from
+ * the text planned there or on disk), unless names/ has another name there. A bank file that is not there yet is left
+ * to `names`, with a warning. Returns the names kept: name -> offset (rs1-R21).
+ */
+export function keepJoinedNames(project: Project, targets: ReadonlyMap<string, number>, nameWrites: Map<string, string>, warnings: string[]): Map<string, number> {
+    const kept = new Map<string, number>();
+    for (const [n, at] of targets) {
+        const f = bankFileName(Math.floor(at / 65536));
+        const path = join(project.namesDir, f);
+        if (!existsSync(path)) { warnings.push(`${n} (${at}): a reference reaches the joined part, but names/${f} does not exist; add the name with names ({ "address": ${at}, "old": null, "new": "${n}" }) before the join`); continue; }
+        const data = JSON.parse(nameWrites.get(path) ?? readFileSync(path, 'utf-8')) as Record<string, string>;
+        if (data[at] !== undefined && data[at] !== n) continue;
+        const had = data[at] === n;
+        data[at] = n;
+        const sorted = Object.fromEntries(Object.entries(data).sort(([a], [b]) => Number(a) - Number(b)));
+        nameWrites.set(path, withEol(serializeJson(sorted), eolOf(readFileSync(path, 'utf-8'))));
+        console.log(`  name     ${n} (${at}) ${had ? 'stays' : 'added'} in names/${f}: a reference reaches the joined part, its label keeps the name`);
+        kept.set(n, at);
+    }
+    return kept;
+}
+
+/**
  * names/ entries that a join drops: the start of a part joined into the one before it is no longer a label (brainlord-R4).
  * The start of a Code part keeps its name: a reference to it still gets a label inside the routine (blazer-R3).
  */
@@ -359,7 +382,15 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const moduleAfter = w.json.module(db);
     if (droppedNames.size) (moduleAfter as any).names = Object.fromEntries(Object.entries((db as any).names ?? {}).filter(([k]) => !droppedNames.has(k)));
     const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: moduleAfter };
-    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
+    const runVerify = () => verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
+    let verify = await runVerify();
+    // a joined data part that a reference reaches: the new extract labels its first byte (a typed pointer), so a names/
+    // entry with its name keeps the text of the references; checked again with that entry (rs1-R21)
+    const kept = keepJoinedNames(project, verify.joinedTargets ?? new Map(), nameWrites, warnings);
+    if (kept.size) {
+        (moduleAfter as any).names = { ...((moduleAfter as any).names ?? (db as any).names ?? {}), ...Object.fromEntries([...kept].map(([n, at]) => [String(at), n])) };
+        verify = await runVerify();
+    }
     for (const e of verify.errors) errors.push(e);
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);
