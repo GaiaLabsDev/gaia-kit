@@ -6,7 +6,7 @@ This is not the release changelog (`CHANGELOG.md`): an entry is written in the c
 
 ## 2026-12-27 · rs1-R28 · metrics
 Accuracy counts data that a trace read, byte by byte, "by a trace": only the bytes in its `read` ranges, only in a data unit or file whose range fits its type, and only from a trace that ran no byte the map does not have as code. A read leads nowhere further. A new `Reads` line names the bytes each trace adds and each trace left out, with why. Measured: rs1 jp 85.1 % to 89.4 %, terranigma eu 93.5 % to 94.1 %; blazer us and harvestmoon us stay (blazer moves 1,581 bytes from "by review" to "by a trace"); regions without traces with reads do not change. A unit a trace read whose range does not fit its type is now listed under "Does not fit". Ranges of trace files are end-exclusive (core guide 03).
-Run: `npm run metrics <game> <region>`. Expect: a `Reads` line under Accuracy where a trace has `read` ranges, "by a trace" up by its bytes, and read data such as rs1's tile blocks gone from "Nothing refers to it" for the bytes read.
+Run: `npm run metrics <game> <region>`. Expect: a `Reads` line under Accuracy where a trace has `read` ranges, "by a trace" up by its bytes; the bytes read leave the unsupported count, also where no pointer names the data.
 
 ## 2026-12-27 · rebuild, strings
 A text that holds `;`, `--` or `//` builds back also when a comment follows it on the line (the index comment `;0A` of a list). Before, the rebuild kept the comment and stopped with "Unknown instruction ';0A'". No game had such a text yet.
