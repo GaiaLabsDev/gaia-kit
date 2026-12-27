@@ -76,6 +76,15 @@ describe('Mapped', () => {
         assert.deepEqual(map.rawBlocks.map(b => [b.name, b.kind]), [['big', 'array'], ['hex', 'binary'], ['res', 'opaque']]);
         assert.equal(map.typed[0x10], 0);
     });
+    test('a file of type Input (recorded pad input) counts as mapped; the same file as Binary does not (brainlord-R6)', () => {
+        const files = { g: { '': { demoinput_015000: { start: 0x1000, end: 0x1A00, type: 'DemoInput' } } } };
+        const asInput = buildMap(input({ files, fileTypes: { DemoInput: { type: 'Input' } } }));
+        const asBinary = buildMap(input({ files, fileTypes: { DemoInput: { type: 'Binary' } } }));
+        assert.equal(isRawType('Input'), false);
+        assert.deepEqual([asBinary.mapped, asBinary.opaque], [64, 0xA00]);
+        assert.deepEqual([asInput.mapped, asInput.opaque], [64 + 0xA00, 0]);
+        assert.deepEqual(asInput.rawBlocks, []);
+    });
 });
 
 describe('filler with more than one value (terranigma-F3)', () => {

@@ -23,6 +23,8 @@ export enum BinType {
   Meta17 = 'Meta17',
   /** Sprite frame layouts: which tiles a frame places where */
   Spritemap = 'Spritemap',
+  /** Recorded controller input, one pad state per frame or per step: attract demos, replays */
+  Input = 'Input',
   /** Free space or padding: bytes that nothing reads */
   Filler = 'Filler',
   /** Code and data that blocks.json describes (`isBlock`) */

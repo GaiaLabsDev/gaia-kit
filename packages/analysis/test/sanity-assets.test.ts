@@ -35,9 +35,11 @@ test('names of file types', () => {
         SoundDriver: 'SoundProgram', SpcUpload: 'SoundProgram', SpcProgram: 'SoundProgram', Sample: 'Sound', AudioSamples: 'Sound', SoundEffect: 'Sound',
         Song: 'Music', AudioSequence: 'Music', RoomMap: 'Tilemap', WorldMap: 'Tilemap', MapStream: 'Tilemap', MapLayer: 'Tilemap', Metatiles: 'Tileset',
         Filler: 'Filler', SpriteTile: 'Bitmap', Graphics: 'Bitmap',
-        Unknown: undefined, Packed: undefined, PackedResource: undefined, DemoInput: undefined, PackedActor: undefined,
+        Unknown: undefined, Packed: undefined, PackedResource: undefined, PackedActor: undefined,
+        DemoInput: 'Input', JoypadInput: 'Input', DemoPad: 'Input', Replay: 'Input', DemoScene: undefined, Padding: 'Filler',
     };
     for (const [name, type] of Object.entries(want)) assert.equal(typeOfName(name, false), type, name);
+    assert.equal(typeOfName('demo_input_buffer', true), undefined, 'a part of a block named input is no file of input');
 });
 
 test('file-types: Binary or a type that is not built in, with the type to use', () => {
@@ -56,6 +58,7 @@ test('file-types: Binary or a type that is not built in, with the type to use', 
     assert.deepEqual(hits.map(h => `${h.label}: ${h.text}`), [
         'Unknown: type Unknown: use Binary (not a built-in type)',
         'Filler: type Unknown: use Filler (its name says Filler)',
+        'DemoInput: type Binary: use Input (its name says Input)',
         'Mode7Map: type Binary: use Tilemap (its view (mode7-map) reads Tilemap data)',
         'SoundDriver: type Binary: use SoundProgram (its name says SoundProgram)',
         'SpriteTile: type Tileset, but its view (snes-planar) reads Bitmap data: use Bitmap',
