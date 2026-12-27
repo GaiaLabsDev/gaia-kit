@@ -84,6 +84,7 @@ Take the layout from the code that reads the table, not from the look of the byt
 - A sub-record that only its owner uses belongs into the owner's struct as a nested member.
 - A piece that nothing refers to belongs to the record before it. It does not get its own part.
 - Give a record its own part only when code or an untyped pointer names it.
+- To join parts of records into one, use `join-parts` of `blocks`. A record that a typed pointer reaches keeps its name: `blocks` writes it into names/ at the record's first byte, and the pointer table reads as before.
 
 Brain Lord first made one part per record, then merged 10,756 parts to 3,542 with `merge-ranges.mjs`.
 

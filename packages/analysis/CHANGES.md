@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R21 · blocks
+`join-parts` of a data part that a typed pointer reaches keeps its name: `blocks` writes it into names/ at its first byte (or keeps the entry there), so a pointer table that named the records goes on naming them, and the join is no longer refused for "the text of 1 label(s) changes". A joined part that nothing reaches loses its name as before.
+Run: the dry run of a join of records a pointer table reaches (rs1: local/rs1/specs/r201-display-object-join.json). Expect: "name <record> (<offset>) added in names/bankNN.json" per reached record, "text: ... identical", and names/ among the files that would change.
+
 ## 2026-12-27 · rs1-R19 · blocks
 A `file` rename after other `file` operations in the same spec (a `remove`, a new `end`) keeps them: files.json is written with all of them, not with the rename alone. A rename of a file whose first byte has its old name in names/ is refused, and the error gives the `names` entry that renames both.
 Run: a spec [file X remove, file Y end, file Y rename Z] with --dry-run, then without. Expect: files.json without X, Z with the new end; a file named in names/ gets "names its first byte ... rename it with names instead".
