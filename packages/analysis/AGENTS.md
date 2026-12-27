@@ -215,7 +215,7 @@ render --range=<start>-<end>        ROM file offsets in hex (074000-074800); sne
 --out=<folder or file.png>          else local/<game>/reports/render/<region>/
 ```
 
-It prints one line per picture: `ending_bg3_tiles: snes-planar, 512 tiles, 2bpp -> ...png`. Open the PNG with your file reader. "bytes left over" means the size is not a whole number of tiles: the end or the codec is wrong. A palette shows 16 colors per row, a tile map a colored square per tile number. A format of the game's own codec (metatiles, a room map) is refused: draw it with `Board` of `@gaialabs/view` in a script of `local/<game>/scripts/`, and `encodePng` from the same package writes the PNG.
+It prints one line per picture: `ending_bg3_tiles: snes-planar, 512 tiles, 2bpp -> ...png`. Open the PNG with your file reader. "bytes left over" means the size is not a whole number of tiles: the end or the codec is wrong. A palette shows 16 colors per row, a tile map a colored square per tile number, a sample the outline of its sound with a line where it repeats from. A format of the game's own codec (metatiles, a room map) is refused: draw it with `Board` of `@gaialabs/view` in a script of `local/<game>/scripts/`, and `encodePng` from the same package writes the PNG.
 
 ## audio
 
@@ -229,7 +229,7 @@ audio <file>...                     only these samples and songs
 
 | Written | From | For |
 |---|---|---|
-| `samples/<file>.wav` | Each `Sound` file that is one BRR sample, with or without a size word in front | Every game. 32,000 Hz, not resampled, with a loop mark where the loop start is known (Illusion of Gaia) |
+| `samples/<file>.wav` | Each `Sound` file that is one BRR sample, with or without a size word in front | Every game. A file with the view `snes-brr` as its view says, else each one that looks like a sample. Not resampled, with a loop mark where the loop start is known (`loop` of the view, or Illusion of Gaia). Such a file can be longer than the sample: it has the first passes of the loop written out, because they sound different on the console |
 | `midi/<file>.mid` | Each `Music` file with notes: the intro and one pass of the loop, with the markers `loopStart` and `loopEnd` | Illusion of Gaia |
 | `iog-instruments.sf2` | All 60 samples, with their pitch, loop and envelope | Illusion of Gaia. The MIDI files need it: other instruments sound wrong |
 

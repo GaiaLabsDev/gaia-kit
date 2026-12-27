@@ -8,7 +8,8 @@ Turns what [`@gaialabs/core`](../core) decodes from a ROM into something a perso
 | `paintNumbers` | A `tilemap` view whose tiles are not known | A `Picture` with a color for each number |
 | `Board` | The views of all files that a scene loads | Metatiles and maps as pictures, with the tiles and colors of the scene |
 | `tokens`, `dictionaryOf` | A string as core extracts it, and its string type | Words, control codes and line breaks, with the dictionaries filled in |
-| `toFloats`, `waveform` | The samples of `decodeBrr` | Samples for Web Audio, and the outline of a sound |
+| `toFloats`, `waveform` | The values of a `sample` view | Values for Web Audio, and the outline of a sound as numbers |
+| `extended`, `paintSample` | A `sample` view | The sound at any length, with its loop repeated, and its outline as a `Picture` |
 | `SoundChip` | A sound program, songs and samples from a ROM | What the console plays, as a stream of two channels at `CHIP_RATE` (32,000 a second) |
 | `encodePng`, `scaled` | A `Picture` | The bytes of a PNG file (async: it packs with `CompressionStream`), and a larger copy |
 
@@ -22,6 +23,29 @@ if (view.format === 'indexed-image') {
     context.putImageData(new ImageData(data, width, height), 0, 0);
 }
 ```
+
+### Playing a sample
+
+A `sample` view of core is the neutral form of a recorded sound: values of 16 bits, a rate, and where it repeats. No player has to know the format of the console.
+
+```ts
+import { decodeView } from '@gaialabs/core';
+import { toFloats } from '@gaialabs/view';
+
+const view = decodeView(bytes, { codec: 'snes-brr', loop: 2565 });
+if (view.format === 'sample') {
+    const { pcm, loopStart } = view.played ?? view;                 // `played` is what the console plays, once the loop is known
+    const buffer = context.createBuffer(1, pcm.length, view.rate), source = context.createBufferSource();
+    buffer.copyToChannel(toFloats(pcm), 0);
+    source.buffer = buffer;
+    source.loop = view.repeats && loopStart !== undefined;
+    source.loopStart = (loopStart ?? 0) / view.rate;                // to the end of the sound
+    source.connect(context.destination);
+    source.start();
+}
+```
+
+For a player that cannot repeat a part, `extended(view, length)` gives the sound with its loop played out.
 
 ### Playing a song
 

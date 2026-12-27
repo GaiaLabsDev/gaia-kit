@@ -2,7 +2,7 @@
  * View format 1: what a codec makes of the bytes of a file, so that a program can show or edit it without knowing the
  * game. Every view holds all it needs to give the same bytes back, unless its codec only reads.
  */
-export type View = IndexedImageView | PaletteView | TilemapView;
+export type View = IndexedImageView | PaletteView | TilemapView | SampleView;
 
 interface ViewBase {
   /** Bytes in front of the data (`skip` in the view spec), unchanged */
@@ -51,6 +51,26 @@ export interface TilemapView extends ViewBase {
   palettes?: Uint8Array;
   /** TILE_FLIP_X, TILE_FLIP_Y and TILE_PRIORITY of each cell, where the format has them */
   flags?: Uint8Array;
+}
+
+/** A recorded sound of one channel. */
+export interface SampleView extends ViewBase {
+  format: 'sample';
+  /** Values of 16 bits */
+  pcm: Int16Array;
+  /** Values a second at which it sounds natural. A game plays a sample at many speeds, one for each note */
+  rate: number;
+  /** It goes on from `loopStart` when it reaches its end; else it stops there */
+  repeats: boolean;
+  /** Index in `pcm` where it goes on. Undefined with `repeats`: it is not known */
+  loopStart?: number;
+  /**
+   * What the console plays, when the loop is known: play `pcm` once, then its part from `loopStart` to the end again and
+   * again. It is longer than the `pcm` above when the repeated part sounds different on its first passes. Use this to play
+   */
+  played?: { pcm: Int16Array; loopStart: number };
+  /** The sound as the file stores it. An encoder reads this, and refuses a `pcm` that does not agree with it */
+  blocks?: Uint8Array;
 }
 
 /** `view` of a file type or a file: the codec that reads it, and the codec's own parameters. */

@@ -24,11 +24,11 @@ function dspPitchAtC4(instPitch: number): number {
 }
 import {
   decodeBrr,
+  decodeBrrLooped,
   pcmToWav,
 } from '../brr/decode';
 import {
   extractBrrFromSfx,
-  loopStartOffsetToSampleIndex,
   resolveSfxPath,
 } from '../parse/sfx-parser';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -306,11 +306,9 @@ export function instrumentSamples(brrOf: (id: number) => Uint8Array | undefined)
     if (!file) continue;
 
     const brr = extractBrrFromSfx(file, entry.sampleLength);
-    const { pcm } = decodeBrr(brr);
-
-    const loopStartSample = loopStartOffsetToSampleIndex(entry.loopStartOffset);
-    const loopStart =
-      loopStartSample > 0 && loopStartSample < pcm.length ? loopStartSample : 0;
+    const once = decodeBrr(brr);
+    // With its passes written out, because the second one sounds different from the first on the chip.
+    const { pcm, loopStart } = once.looped ? decodeBrrLooped(brr, entry.loopStartOffset) : { pcm: once.pcm, loopStart: 0 };
 
     /*
      * PCM is decoded at BRR_SAMPLE_RATE (32 kHz). The SF2 sampleRate MUST match

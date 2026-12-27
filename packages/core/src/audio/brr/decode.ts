@@ -92,9 +92,17 @@ export function brrByteOffsetToSampleIndex(byteOffset: number): number {
  */
 export function decodeBrr(brrData: Uint8Array, loopOffset?: number): BrrDecodeResult {
   const trimmed = brrData.subarray(0, Math.floor(brrData.length / 9) * 9);
-  const samples: number[] = [];
-  const state = { last1: 0, last2: 0 };
+  const samples = decodeBlocks(trimmed, { last1: 0, last2: 0 });
 
+  const looped = trimmed.length > 0 && (trimmed[trimmed.length - 9]! & 0x02) !== 0;
+  const result: BrrDecodeResult = { pcm: new Int16Array(samples), looped };
+  if (looped && loopOffset !== undefined) result.loopSample = brrByteOffsetToSampleIndex(loopOffset);
+  return result;
+}
+
+/** Whole blocks to 16-bit values. `state` is what the filters go on from, and is moved on. */
+function decodeBlocks(trimmed: Uint8Array, state: { last1: number; last2: number }): number[] {
+  const samples: number[] = [];
   for (let blockOffset = 0; blockOffset < trimmed.length; blockOffset += 9) {
     const header = trimmed[blockOffset]!;
     const filter = (header & 0x0c) >> 2;
@@ -106,11 +114,44 @@ export function decodeBrr(brrData: Uint8Array, loopOffset?: number): BrrDecodeRe
       samples.push(decodeNibble(byte & 0x0f, shift, filter, state));
     }
   }
+  return samples;
+}
 
-  const looped = trimmed.length > 0 && (trimmed[trimmed.length - 9]! & 0x02) !== 0;
-  const result: BrrDecodeResult = { pcm: new Int16Array(samples), looped };
-  if (looped && loopOffset !== undefined) result.loopSample = brrByteOffsetToSampleIndex(loopOffset);
-  return result;
+/** More passes than this are not written out: a sound that has not settled by then is noise. */
+const MOST_PASSES = 32;
+
+/**
+ * A sample that repeats, as the chip plays it. The filters go on from the last values of the sample, so the
+ * repeated part sounds a little different on its second pass, and often on a few more. This writes the
+ * passes out until one comes again, and gives the start of that one: repeated from there to the end, the sound
+ * is what the chip plays without end. After `MOST_PASSES` passes without one, it repeats all but the first.
+ *
+ * @param loopOffset as for `decodeBrr`
+ */
+export function decodeBrrLooped(brrData: Uint8Array, loopOffset: number): { pcm: Int16Array; loopStart: number } {
+  const blocks = brrData.subarray(0, Math.floor(brrData.length / 9) * 9);
+  const loop = blocks.subarray(Math.floor(loopOffset / 9) * 9);
+  if (loopOffset < 0 || !loop.length) throw new Error(`The loop at ${loopOffset} is not within the ${blocks.length} bytes of the sample`);
+  const state = { last1: 0, last2: 0 };
+  const samples = decodeBlocks(blocks.subarray(0, blocks.length - loop.length), state);
+  /** What the filters go on from decides how a pass sounds: the same state gives the same pass. */
+  const seen = new Map<string, number>();
+  for (let pass = 0; pass < MOST_PASSES; pass++) {
+    const key = `${state.last1},${state.last2}`;
+    let from = seen.get(key);
+    if (from !== undefined) {
+      // The pass before may sound the same already, though the filters came to it from other values
+      const start = samples.length - (pass * loop.length / 9) * 16, size = loop.length / 9 * 16;
+      while (from > start && samples.slice(from - size, from).every((v, i) => v === samples[samples.length - size + i])) {
+        samples.length -= size;
+        from -= size;
+      }
+      return { pcm: new Int16Array(samples), loopStart: from };
+    }
+    seen.set(key, samples.length);
+    for (const value of decodeBlocks(loop, state)) samples.push(value);
+  }
+  return { pcm: new Int16Array(samples), loopStart: samples.length - (MOST_PASSES - 1) * (loop.length / 9) * 16 };
 }
 
 /** SNES Gaussian interpolation (BRRtools apply_gauss_filter / -g flag). */
