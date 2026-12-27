@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · brainlord-F8 · commit
+In gaia-games (scripts/gate.mjs, in the games repository, not in this package): when the gate cannot make an extract of this map even after it extracted the region afresh, its note and the refusal of `npm run commit` now add the last error line of that extraction (a missing module: the tools were likely being built while the gate ran), or say that it exited without an error, and end with what to run: `npm run extract <game> <region>`, read its error, and when it works `npm run commit` again.
+Run: nothing, unless a commit is refused with `its extract ... is older than this gate`. Expect: then `; the extraction afresh failed too: <its error>. Run npm run extract <game> <region> and read its error; when it works, run the gate or npm run commit again`.
+
 ## 2026-12-27 · iog-F4 · blocks
 An operation of a `blocks` spec that names a part or file an earlier operation of the same spec renamed (a `type` that gives `code_00BF07` the generated name `thinker_def_00BF07`, then a `split-part` of `code_00BF07`) is still refused, and the error now says which operation renamed it and to what. Later operations of a spec use the new name.
 Run: the spec with the old name, with `--dry-run`. Expect: `operation #3: part 'code_00BF07' does not exist: operation #2 renamed it 'thinker_def_00BF07'; use 'thinker_def_00BF07' after that operation`.
