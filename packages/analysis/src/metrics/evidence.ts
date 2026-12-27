@@ -324,7 +324,7 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) { named.add(to); references.set(to, (references.get(to) ?? 0) + 1); } } };
     for (const u of units) note(u.asset ?? u.label, u.refs);
     for (const i of code.values()) note(units[i.unit].asset ?? units[i.unit].label, i.refs);
-    for (const [at, table] of inlineTable) if (table >= 0 && units[table].label !== units[code.get(at)!.unit].label) named.add(units[table].label);
+    for (const [at, table] of inlineTable) if (table >= 0 && units[table].label !== units[code.get(at)!.unit].label) { const to = units[table].label; named.add(to); references.set(to, (references.get(to) ?? 0) + 1); }
     for (const [first, rest] of input.chains) if (named.has(first)) for (const name of rest) named.add(name);
     // a list without its delimiter runs on into the label right after it in the same part, and text without its end into
     // the next string: the reader of the one reads the other (rs1-R25). A reference from inside a label's own range still
