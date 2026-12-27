@@ -2,7 +2,7 @@
 // usage: npm run build && node --test "test/unit/*.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { VELOCITY_TABLE_A, bgmToMidi, buildMidiTracks, decodeBrr, disassembleSong, disassembleTrack, expandTempo, tempoByteToMicrosecondsPerQuarter } from '../../dist/index.mjs';
+import { PAN_CURVE, VELOCITY_TABLE_A, bgmToMidi, buildMidiTracks, decodeBrr, disassembleSong, disassembleTrack, expandSlides, expandTempo, instrumentSamples, nspcPanToMidi, pcmToWav, tempoByteToMicrosecondsPerQuarter } from '../../dist/index.mjs';
 
 /** A BRR block: shift, filter, flags (1 end, 2 loop) and 16 nibbles */
 const block = (shift, filter, flags, nibbles) => [shift << 4 | filter << 2 | flags, ...Array.from({ length: 8 }, (_, i) => (nibbles[i * 2] & 15) << 4 | nibbles[i * 2 + 1] & 15)];
@@ -56,7 +56,7 @@ test('tempo slide: ends with the song, goes on after a set tempo, and time 0 is 
 /** A song at $5532: a pattern with commands only, then one of 48 ticks that repeats (or not) */
 function song(repeats) {
   const base = 0x5532, word = (v) => [v & 255, v >> 8], list = base + 2, first = list + 10, second = first + 16, setup = second + 16;
-  const setupBytes = [0xe7, 0x34, 0xed, 0x80, 0x00], notes = [0xe8, 24, 0x30, 0x18, 0x7f, 0x8c, 0x8d, 0x00];
+  const setupBytes = [0xe7, 0x34, 0xe5, 0x1d, 0xed, 0x80, 0x00], notes = [0xe8, 24, 0x30, 0x18, 0x7f, 0x8c, 0x8d, 0x00];
   const data = [...word(list), ...word(first), ...word(second), ...(repeats ? [...word(0xff), ...word(list + 2)] : [0, 0, 0, 0]), 0, 0,
     ...word(setup), ...Array(14).fill(0), ...word(setup + setupBytes.length), ...Array(14).fill(0), ...setupBytes, ...notes];
   return { layout: 'standard', instruments: [], driverInitScript: null, velocityTable: VELOCITY_TABLE_A, sampleDir: [], songBasePtr: base, sampleEndPtr: 0, spcSlots: [0x0e], sampleIds: [0x0f],
@@ -64,8 +64,8 @@ function song(repeats) {
 }
 test('song: commands of a pattern without any length count', () => {
   const { introEvents, loopEvents } = song(true).song.channels[0];
-  assert.deepEqual(introEvents, [{ kind: 'tempo', value: 0x34 }, { kind: 'volume', value: 0x80 }]);
-  assert.deepEqual(loopEvents.map((e) => e.kind), ['tempoSlide', 'note', 'note']);
+  assert.deepEqual(introEvents, [{ kind: 'pattern' }, { kind: 'tempo', value: 0x34 }, { kind: 'mainVolume', value: 0x1d }, { kind: 'volume', value: 0x80 }]);
+  assert.deepEqual(loopEvents.map((e) => e.kind), ['pattern', 'tempoSlide', 'note', 'note']);
 });
 test('song: a command within a held note keeps its place', () => {
   // note of 24, volume, tie of 24, pan, tie of 24, then a note
@@ -88,4 +88,45 @@ test('midi: tempo changes and loop markers', () => {
   const text = Buffer.from(bgmToMidi(song(true))).toString('latin1');
   assert.ok(text.includes('\xff\x06\x09loopStart') && text.includes('\xff\x06\x07loopEnd'));
   assert.deepEqual(buildMidiTracks(song(false))[0].markers, []);
+});
+
+/** A decoded song with these events in its first channel */
+const withEvents = (events) => ({ ...song(false), song: { ...song(false).song, channels: Array.from({ length: 8 }, (_, i) => ({ introPtr: 0, loopPtr: 0, introEvents: i ? [] : events, loopEvents: [] })) } });
+const note = (duration) => ({ kind: 'note', pitch: 0x8c, midiNote: 36, duration, gateTime: duration, velocity: 100 });
+const controls = (events, controller) => buildMidiTracks(withEvents(events))[1].controls.filter((c) => c.controller === controller).map((c) => [(c.tick - 960) / 20, c.value]);
+const full = { kind: 'mainVolume', value: 0x1d }; // $1D - $1E = 255
+
+test('slides: channel volume, one step a tick', () => {
+  // step (0 - 255) * 256 / 4 = -16320: 191.25, 127.5, 63.75, 0
+  assert.deepEqual(controls([full, { kind: 'volume', value: 255 }, note(10), { kind: 'volumeSlide', time: 4, value: 0 }, note(10)], 7), [[0, 127], [10, 95], [11, 63], [12, 31], [13, 0]]);
+});
+test('slides: a new pattern stops them where they are', () => {
+  assert.deepEqual(controls([full, { kind: 'volume', value: 255 }, { kind: 'volumeSlide', time: 4, value: 0 }, note(2), { kind: 'pattern' }, note(10)], 7), [[0, 95], [1, 63]]);
+});
+test('slides: the song volume takes its target as it is, and all channels follow', () => {
+  assert.deepEqual(controls([{ kind: 'mainVolume', value: 0x1e + 200 }, { kind: 'volume', value: 255 }, note(5), { kind: 'mainVolumeSlide', time: 1, value: 100 }, note(5)], 7), [[0, 100], [5, 50]]);
+  assert.deepEqual(controls([note(5)], 7), [[0, 0]], 'silent until a song sets its volumes');
+});
+test('slides: pan, with the steps between two places of the curve', () => {
+  assert.deepEqual([nspcPanToMidi(20), nspcPanToMidi(10), nspcPanToMidi(0)], [0, 64, 127]);
+  const between = nspcPanToMidi(10.5);
+  assert.ok(between < nspcPanToMidi(10) && between > nspcPanToMidi(11));
+  assert.equal(PAN_CURVE.length, 21);
+  const pan = controls([{ kind: 'pan', value: 0 }, note(4), { kind: 'panSlide', time: 10, value: 20 }, note(20)], 10);
+  assert.deepEqual([pan[0], pan.at(-1)], [[0, 127], [13, 0]]);
+  assert.ok(pan.every((p, i) => !i || p[1] < pan[i - 1][1]));
+  assert.deepEqual(expandSlides([{ tick: 2, value: 1, time: 4 }], 4, 0), [{ tick: 0, value: 0 }, { tick: 2, value: .25 }, { tick: 3, value: .5 }]);
+});
+
+test('wav: a loop mark for samplers', () => {
+  const plain = pcmToWav(new Int16Array(32), 32000), looped = Buffer.from(pcmToWav(new Int16Array(32), 32000, 16));
+  assert.equal(plain.length, 44 + 64);
+  assert.equal(looped.length, 44 + 64 + 68);
+  assert.equal(looped.readUInt32LE(4), looped.length - 8);
+  assert.equal(looped.toString('latin1', 108, 112), 'smpl');
+  assert.deepEqual([looped.readUInt32LE(112), looped.readUInt32LE(108 + 16), looped.readUInt32LE(108 + 36), looped.readUInt32LE(108 + 52), looped.readUInt32LE(108 + 56)], [60, 31250, 1, 16, 31]);
+});
+test('instruments: from bytes, without a folder', () => {
+  const [sample, ...others] = instrumentSamples((id) => id === 3 ? new Uint8Array(9 * 4) : undefined);
+  assert.deepEqual([sample.id, sample.pcm.length, others.length], [3, 64, 0]);
 });

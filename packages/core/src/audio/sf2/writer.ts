@@ -289,12 +289,22 @@ function writeSampleHeader(
 }
 
 export function loadSamplesFromSfxDir(sfxDir: string): DecodedSample[] {
+  return instrumentSamples((id) => {
+    const path = resolveSfxPath(sfxDir, id);
+    return path ? readFileSync(path) : undefined;
+  });
+}
+
+/**
+ * The samples of Illusion of Gaia with loop, root key and envelope, for `buildSoundFont`.
+ * @param brrOf BRR data of a sample number, without the size word the ROM has in front of it
+ */
+export function instrumentSamples(brrOf: (id: number) => Uint8Array | undefined): DecodedSample[] {
   const samples: DecodedSample[] = [];
   for (const entry of SAMPLE_TABLE) {
-    const path = resolveSfxPath(sfxDir, entry.id);
-    if (!path) continue;
+    const file = brrOf(entry.id);
+    if (!file) continue;
 
-    const file = readFileSync(path);
     const brr = extractBrrFromSfx(file, entry.sampleLength);
     const { pcm } = decodeBrr(brr);
 

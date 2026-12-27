@@ -835,11 +835,18 @@ See [Section 12](#12-midi-conversion-plan).
 
 **Tempo slide:** `$E8 time target` changes the tempo on every tick by `trunc((target − tempo) × 256 / time)` in 8.8 fixed point (`$52`/`$53`), first on the tick of the command, and sets the exact target with the last step. Only the high byte sets the speed. `expandTempo` works this out.
 
+**Volume and pan slides:** `$EE` (channel volume), `$E6` (song volume) and `$E2` (pan) take `time target` and step like the tempo slide. `expandSlides` works them out. Two differences:
+
+- A new pattern stops the volume and pan slides of all channels where they are (`$84`/`$85` are set to 0). Tempo and song volume slides go on. A decoded song has a `pattern` event at each of these places.
+- `$E5` stores its parameter minus `$1E`; `$E6` slides to its target as it is.
+
+The song volume and all channel volumes are 0 when a song starts, the pan is 10 (middle).
+
 **Commands within a held note:** a note, a command and a tie (`$C8`) run in that order, so the command comes while the note sounds. The note then has a `gateTime` longer than its `duration`, and the tie follows as a `rest`.
 
 **Loop:** the MIDI file plays the intro and one pass of the loop. The marker events `loopStart` and `loopEnd` in the first track show which part repeats. Jingles have none.
 
-Checked against the running sound program for every song of the US ROM: all notes are within 15 ms of it, over the intro and one pass of the loop.
+Checked against the running sound program for every song of the US ROM: all notes are within 15 ms of it, over the intro and one pass of the loop, and volume and pan are the same but for at most 0.3% of the time.
 
 **MIDI ticks:** Use 480 TPQN (standard). Convert:
 
@@ -933,7 +940,7 @@ For simple export: play intro + one loop iteration.
 | Item | Status | Impact |
 |------|--------|--------|
 | `$1200` driver init script opcode semantics | Partially known | Low for MIDI — sequence in Part 2 is sufficient |
-| Volume, pan and echo slides (`$EE`, `$E6`, `$E2`, `$F8`), pitch envelopes and slides (`$F1`, `$F2`, `$F9`) | Read, not in the MIDI file | Fades and bends are missing |
+| Echo slides (`$F8`), pitch envelopes and slides (`$F1`, `$F2`, `$F9`), tremolo (`$EB`) | Read, not in the MIDI file | Pitch bends are missing |
 | `$F7` after `$F5` echo pattern | Observed but undocumented | Low — MIDI can ignore echo |
 | `bgm_waterfall` instrument ID `$FF` | Unknown semantics | Low — edge case |
 | `bgm_restart` 5-part layout | Documented | Medium — needs separate code path |

@@ -146,9 +146,16 @@ export function resampleLinear(pcm: Int16Array, fromRate: number, toRate: number
   return out;
 }
 
-export function pcmToWav(pcm: Int16Array, sampleRate: number): Uint8Array {
+/**
+ * A mono WAV file of 16 bits.
+ * @param loopStart index of the sample where the repeat begins; it runs to the end. Written as a
+ *   `smpl` chunk, which samplers and editors read
+ */
+export function pcmToWav(pcm: Int16Array, sampleRate: number, loopStart?: number): Uint8Array {
   const dataSize = pcm.length * 2;
-  const buffer = new ArrayBuffer(44 + dataSize);
+  const loops = loopStart !== undefined && loopStart >= 0 && loopStart < pcm.length;
+  const loopSize = loops ? 8 + 36 + 24 : 0;
+  const buffer = new ArrayBuffer(44 + dataSize + loopSize);
   const view = new DataView(buffer);
 
   const writeStr = (offset: number, str: string) => {
@@ -156,7 +163,7 @@ export function pcmToWav(pcm: Int16Array, sampleRate: number): Uint8Array {
   };
 
   writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + dataSize, true);
+  view.setUint32(4, 36 + dataSize + loopSize, true);
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   view.setUint32(16, 16, true);
@@ -173,6 +180,16 @@ export function pcmToWav(pcm: Int16Array, sampleRate: number): Uint8Array {
   for (let i = 0; i < pcm.length; i++) {
     view.setInt16(offset, pcm[i]!, true);
     offset += 2;
+  }
+
+  if (loops) {
+    writeStr(offset, 'smpl');
+    view.setUint32(offset + 4, 36 + 24, true);
+    view.setUint32(offset + 16, Math.round(1e9 / sampleRate), true); // ns for each sample
+    view.setUint32(offset + 20, 60, true); // root key
+    view.setUint32(offset + 36, 1, true); // one loop, forward and without end
+    view.setUint32(offset + 52, loopStart!, true);
+    view.setUint32(offset + 56, pcm.length - 1, true); // the last sample that is played
   }
 
   return new Uint8Array(buffer);

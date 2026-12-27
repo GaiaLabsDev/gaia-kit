@@ -204,16 +204,23 @@ export const PAN_CURVE: readonly number[] = [
   94, 103, 110, 115, 119, 122, 124, 125, 126, 127,
 ];
 
+/** Gain between two steps of the curve, as the engine works it out ($0893 onwards). */
+function panGain(pan: number): number {
+  const step = Math.floor(pan);
+  const low = PAN_CURVE[step]!;
+  return low + ((PAN_CURVE[step + 1] ?? low) - low) * (pan - step);
+}
+
 /**
  * N-SPC pan ($00–$14) → MIDI CC 10 (0 = hard left, 64 = center, 127 = hard right).
  *
  * Inverts the engine's left/right gains through the equal-power law that
- * General MIDI synths use for CC10.
+ * General MIDI synths use for CC10. A pan within a slide has a fraction.
  */
 export function nspcPanToMidi(pan: number): number {
-  const p = Math.max(0, Math.min(20, pan & 0x1f));
-  const left = PAN_CURVE[p]!;
-  const right = PAN_CURVE[20 - p]!;
+  const p = Math.max(0, Math.min(20, pan % 32));
+  const left = panGain(p);
+  const right = panGain(20 - p);
   return Math.round(((2 / Math.PI) * Math.atan2(right, left)) * 127);
 }
 

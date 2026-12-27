@@ -33,8 +33,14 @@ export type NspcEvent =
   /** $E8: the tempo goes to `value` in `time` ticks, one step per tick. */
   | { kind: 'tempoSlide'; time: number; value: number }
   | { kind: 'mainVolume'; value: number }
+  /** $E6: the song volume goes to `value` in `time` ticks. Unlike $E5, the engine does not take $1E off. */
+  | { kind: 'mainVolumeSlide'; time: number; value: number }
   | { kind: 'volume'; value: number }
+  /** $EE */
+  | { kind: 'volumeSlide'; time: number; value: number }
   | { kind: 'pan'; value: number }
+  /** $E2 */
+  | { kind: 'panSlide'; time: number; value: number }
   | { kind: 'tuning'; value: number }
   | { kind: 'vibrato'; delay: number; rate: number; depth: number }
   | { kind: 'vibratoOff' }
@@ -42,6 +48,8 @@ export type NspcEvent =
   | { kind: 'echo'; voiceMask: number; volumeLeft: number; volumeRight: number }
   /** $F6: echo output off (EVOL = 0). */
   | { kind: 'echoOff' }
+  /** A pattern starts. The engine stops volume and pan slides here, wherever they are. */
+  | { kind: 'pattern' }
   | { kind: 'end' };
 
 export interface NspcTrack {
