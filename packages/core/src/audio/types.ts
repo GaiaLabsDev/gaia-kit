@@ -26,14 +26,23 @@ export type NspcEvent =
    * `duration` is the time until the next event, `gateTime` how long the note sounds. A note
    * that is held across commands sounds on past them: its `gateTime` is then the longer one.
    */
-  | { kind: 'note'; pitch: number; midiNote: number; duration: number; gateTime: number; velocity: number }
+  | {
+      kind: 'note';
+      pitch: number;
+      midiNote: number;
+      duration: number;
+      gateTime: number;
+      velocity: number;
+      /** Ticks after the start where a tie ($C8) prolongs the note, if any does. */
+      ties?: number[];
+    }
   | { kind: 'rest'; duration: number }
   | { kind: 'setInstrument'; slot: number }
   | { kind: 'tempo'; value: number }
   /** $E8: the tempo goes to `value` in `time` ticks, one step per tick. */
   | { kind: 'tempoSlide'; time: number; value: number }
   | { kind: 'mainVolume'; value: number }
-  /** $E6: the song volume goes to `value` in `time` ticks. Unlike $E5, the engine does not take $1E off. */
+  /** $E6: the song volume goes to `value` in `time` ticks. Unlike $E5, no engine takes $1E off here. */
   | { kind: 'mainVolumeSlide'; time: number; value: number }
   | { kind: 'volume'; value: number }
   /** $EE */
@@ -44,6 +53,10 @@ export type NspcEvent =
   | { kind: 'tuning'; value: number }
   | { kind: 'vibrato'; delay: number; rate: number; depth: number }
   | { kind: 'vibratoOff' }
+  /** $F1 (`to`): notes slide `semitones` away from their pitch. $F2: they come in from there. */
+  | { kind: 'pitchEnvelope'; to: boolean; delay: number; length: number; semitones: number }
+  /** $F3 */
+  | { kind: 'pitchEnvelopeOff' }
   /** $F5: voice bitmask (EON) plus echo volume left/right (EVOL). Applies to the whole song. */
   | { kind: 'echo'; voiceMask: number; volumeLeft: number; volumeRight: number }
   /** $F6: echo output off (EVOL = 0). */
@@ -131,6 +144,8 @@ export interface MidiTrackData {
   programs: MidiProgramEvent[];
   tempos: MidiTempoEvent[];
   pitchBends: MidiPitchBendEvent[];
+  /** Semitones that the pitch bend reaches up and down (2 when not given). */
+  bendRange?: number;
   markers?: MidiMarkerEvent[];
 }
 

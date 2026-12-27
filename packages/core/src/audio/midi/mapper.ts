@@ -11,7 +11,6 @@ import type {
 import {
   getSampleName,
   nspcPanToMidi,
-  nspcTuningToPitchBend,
   sampleIdToMidiProgram,
   SPC_SLOT_BASE,
 } from '../constants';
@@ -22,6 +21,7 @@ import {
   tempoByteToMicrosecondsPerQuarter,
   type TempoChange,
 } from './tempo';
+import { pitchCurve, type PitchChange } from './pitch';
 import { expandSlides, type ValueChange } from './slides';
 
 /**
@@ -32,11 +32,18 @@ import { expandSlides, type ValueChange } from './slides';
 const LEAD_IN_TICKS = 960;
 const LEAD_IN_TEMPO_BYTE = 0x10;
 
+export interface MidiOptions {
+  /**
+   * Sound program the song runs on. `jp` differs from `us` (the default) in two things: $E5 sets
+   * the song volume as it is, and a finished pitch slide loses the fine tuning.
+   */
+  engine?: 'us' | 'jp';
+}
+
 interface ChannelState {
   program: number;
   sampleId: number;
   currentSlot: number;
-  pitchBend: number;
 }
 
 /** Volume and pan of a channel, and the song volume, when a song starts ($0707). */
@@ -55,6 +62,8 @@ interface EchoChange {
 
 /** Song-wide state that every channel shares in the engine. */
 interface GlobalTimeline {
+  /** What $E5 takes off its value. */
+  songVolumeOffset: number;
   /** `$E7` and `$E8`, at sequence ticks (not MIDI ticks). */
   tempos: TempoChange[];
   /** `$E5` and `$E6`, as the engine keeps the song volume (`$59`), at sequence ticks. */
@@ -66,7 +75,8 @@ interface ChannelOutput {
   notes: MidiNoteEvent[];
   controls: MidiControlEvent[];
   programs: MidiProgramEvent[];
-  pitchBends: MidiPitchBendEvent[];
+  /** Notes and all that moves their pitch, at sequence ticks. */
+  pitch: PitchChange[];
   /** `$ED` and `$EE`, at sequence ticks. */
   channelVolume: ValueChange[];
   /** `$E1` and `$E2`, at sequence ticks. */
@@ -122,8 +132,8 @@ function processEvents(
         break;
 
       case 'mainVolume':
-        // The engine stores `param − $1E`.
-        globals.songVolume.push({ tick, value: (ev.value - 0x1e) & 0xff });
+        // The engine stores `param − $1E`, the Japanese one `param`.
+        globals.songVolume.push({ tick, value: (ev.value - globals.songVolumeOffset) & 0xff });
         break;
 
       case 'mainVolumeSlide':
@@ -147,30 +157,11 @@ function processEvents(
         break;
 
       case 'tuning':
-        state.pitchBend = nspcTuningToPitchBend(ev.value);
-        out.pitchBends.push({
-          tick: midiTick,
-          channel: channelIndex,
-          value: state.pitchBend,
-        });
-        break;
-
+      case 'pitchEnvelope':
+      case 'pitchEnvelopeOff':
       case 'vibrato':
-        out.controls.push({
-          tick: midiTick,
-          channel: channelIndex,
-          controller: 1,
-          value: Math.min(127, Math.round((ev.depth / 255) * 127)),
-        });
-        break;
-
       case 'vibratoOff':
-        out.controls.push({
-          tick: midiTick,
-          channel: channelIndex,
-          controller: 1,
-          value: 0,
-        });
+        out.pitch.push({ ...ev, tick });
         break;
 
       case 'echo':
@@ -208,6 +199,7 @@ function processEvents(
           duration: nspcTicksToMidiTicks(ev.gateTime),
           channel: channelIndex,
         });
+        out.pitch.push({ kind: 'note', tick, length: ev.gateTime, ties: ev.ties });
         tick += ev.duration;
         break;
 
@@ -265,6 +257,22 @@ function buildPanControls(channel: number, pan: ValueChange[], endTick: number):
   return controls;
 }
 
+/**
+ * Tuning, pitch envelopes and vibrato as pitch bends. The range is 2 semitones, as players have it
+ * from the start, or as much more as the channel needs.
+ */
+function buildPitchBends(channel: number, changes: PitchChange[], exactEnd: boolean): { pitchBends: MidiPitchBendEvent[]; bendRange: number } {
+  const curve = pitchCurve(changes, exactEnd);
+  const furthest = curve.reduce((most, c) => Math.max(most, Math.abs(c.value)), 0) / 256;
+  const bendRange = Math.max(2, Math.ceil(furthest));
+  const pitchBends = curve.map((c) => ({
+    tick: nspcTicksToMidiTicks(c.tick) + LEAD_IN_TICKS,
+    channel,
+    value: Math.max(0, Math.min(16383, 8192 + Math.round((c.value / 256 / bendRange) * 8192))),
+  }));
+  return { pitchBends, bendRange };
+}
+
 /** Emit CC91 (reverb send) for a channel from the song-wide echo state. */
 function buildEchoControls(channel: number, echo: EchoChange[]): MidiControlEvent[] {
   const controls: MidiControlEvent[] = [];
@@ -286,9 +294,10 @@ function buildEchoControls(channel: number, echo: EchoChange[]): MidiControlEven
 export const LOOP_START_MARKER = 'loopStart';
 export const LOOP_END_MARKER = 'loopEnd';
 
-export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
+export function buildMidiTracks(decoded: DecodedBgm, options: MidiOptions = {}): MidiTrackData[] {
+  const japanese = options.engine === 'jp';
   const tracks: MidiTrackData[] = [];
-  const globals: GlobalTimeline = { tempos: [], songVolume: [], echo: [] };
+  const globals: GlobalTimeline = { tempos: [], songVolume: [], songVolumeOffset: japanese ? 0 : 0x1e, echo: [] };
   let introTicks = 0;
   let songTicks = 0;
   let songLoops = false;
@@ -305,7 +314,7 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
       notes: [],
       controls: [],
       programs: [],
-      pitchBends: [],
+      pitch: [],
       channelVolume: [],
       pan: [],
     };
@@ -315,7 +324,6 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
       program: sampleIdToMidiProgram(defaultSampleId),
       sampleId: defaultSampleId,
       currentSlot: SPC_SLOT_BASE,
-      pitchBend: 8192,
     };
 
     let endTick = 0;
@@ -350,7 +358,7 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
     for (const n of notes) n.tick += LEAD_IN_TICKS;
     for (const c of controls) c.tick += LEAD_IN_TICKS;
     for (const p of out.programs) p.tick += LEAD_IN_TICKS;
-    for (const b of out.pitchBends) b.tick += LEAD_IN_TICKS;
+    const { pitchBends, bendRange } = buildPitchBends(ch, out.pitch, japanese);
 
     tracks.push({
       channel: ch,
@@ -359,7 +367,8 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
       controls,
       programs: out.programs,
       tempos: [],
-      pitchBends: out.pitchBends,
+      pitchBends,
+      bendRange,
     });
   }
 

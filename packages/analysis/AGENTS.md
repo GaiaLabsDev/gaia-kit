@@ -233,7 +233,7 @@ audio <file>...                     only these samples and songs
 | `midi/<file>.mid` | Each `Music` file with notes: the intro and one pass of the loop, with the markers `loopStart` and `loopEnd` | Illusion of Gaia |
 | `iog-instruments.sf2` | All 60 samples, with their pitch, loop and envelope | Illusion of Gaia. The MIDI files need it: other instruments sound wrong |
 
-It prints a line for each kind, and names what it left out. "not single BRR samples" are sound effects or sets of samples; when you know that a file is one sample, its start or end is wrong. The other way round, a short effect can look like a sample by chance (three of brainlord do). Vibrato is only an amount in the MIDI file, and pitch envelopes and pitch slides are not in it.
+It prints a line for each kind, and names what it left out. "not single BRR samples" are sound effects or sets of samples; when you know that a file is one sample, its start or end is wrong. The other way round, a short effect can look like a sample by chance (three of brainlord do). Vibrato and pitch slides are pitch bends in the MIDI file.
 
 The files are made from the ROM: keep them in `local/`, never commit them. The folder gets a `.gitignore` that leaves out everything in it.
 
