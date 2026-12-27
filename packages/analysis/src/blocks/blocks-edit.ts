@@ -151,6 +151,7 @@ import { writeCopdef } from '../lib/json-layout.ts';
 import { writeDatabase } from '../lib/json-layout.ts';
 import type { BlocksFile, Snapshot } from './blocks-verify.ts';
 import { renamedReviews } from '../metrics/review.ts';
+import { renamedInlineTables } from '../metrics/inline-tables.ts';
 import { relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 
@@ -519,6 +520,8 @@ export async function applyBlocks(project: Project, specPath: string, options: B
 
     const reviews = renamedReviews(project, textMap);
     if (reviews) { writes.set(reviews.path, reviews.text); perFile.push([rel(reviews.path), reviews.count]); }
+    const inline = renamedInlineTables(project, textMap);
+    if (inline) { writes.set(inline.path, inline.text); perFile.push([rel(inline.path), inline.count]); }
 
     for (const p of writes.keys()) result.filesChanged.push(rel(p));
     for (const [f, n] of perFile.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} note/text  ${f}`);

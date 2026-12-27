@@ -26,6 +26,14 @@ export function handlesBrk(rom: Uint8Array, loRom: boolean): boolean {
     return at >= 0 && at < rom.length && rom[at] !== 0x40;
 }
 
+/** Where a JSR (absolute) or JSL at an offset goes, as a file offset; -1 for any other instruction, RAM or registers */
+export function callTarget(rom: Uint8Array, at: number, loRom: boolean): number {
+    const op = rom[at], word = rom[at + 1] | (rom[at + 2] << 8);
+    if (op === 0x22) return longLocation(word | (rom[at + 3] << 16), loRom);
+    if (op !== 0x20) return -1;
+    return loRom ? (word < 0x8000 ? -1 : (at & ~0x7FFF) | (word & 0x7FFF)) : (at & ~0xFFFF) | word;
+}
+
 /** The file offset of a 24-bit address, -1 for RAM and registers */
 function longLocation(address: number, loRom: boolean): number {
     const bank = (address >> 16) & 0xFF, offset = address & 0xFFFF;
@@ -44,6 +52,8 @@ export interface FollowInput {
     size(at: number, m: boolean, x: boolean): number | null;
     /** Whether a COP command ends the code (`halt`) */
     halts(id: number): boolean;
+    /** Offsets of routines that take an inline table (notes/<region>/inlineTables.json): a call to one does not go on */
+    inlineTables?: ReadonlySet<number>;
 }
 
 export interface Followed {
@@ -58,7 +68,7 @@ export interface Followed {
     brk: boolean;
 }
 
-export function followCode({ rom, flags: log, starts: ran, loRom, size, halts }: FollowInput): Followed {
+export function followCode({ rom, flags: log, starts: ran, loRom, size, halts, inlineTables }: FollowInput): Followed {
     const flags = log.slice(), starts = new Set(ran), left: Followed['left'] = [];
     const brk = usesBrk(rom, ran, loRom);
     const state = (at: number) => flags[at] & (M8 | X8);
@@ -103,6 +113,7 @@ export function followCode({ rom, flags: log, starts: ran, loRom, size, halts }:
             path.push({ at, mx: now, size: op === 0x02 ? 2 : n });   // a log marks the operands of a COP as not run
             if (ENDS.has(op) || (op === 0x02 && halts(rom[at + 1]))) break;
             if (op === 0x28) break;   // PLP: the state is not known after it
+            if (inlineTables?.has(callTarget(rom, at, loRom))) break;   // the routine returns past the table that follows the call
             if (op === 0xC2) now &= ~rom[at + 1];
             if (op === 0xE2) now |= rom[at + 1] & (M8 | X8);
             at += n;

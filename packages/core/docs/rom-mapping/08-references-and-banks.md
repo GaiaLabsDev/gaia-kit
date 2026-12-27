@@ -48,6 +48,8 @@ A `PEA` with an entry reads its word as the address itself, as a 16-bit immediat
 
 A return address pushed another way (`LDA #$^target`, `PHA`, `LDA #$xxxx`, `PHA`, `RTL`) is the address of the target minus 1, and core reads the word as any other number: `"$0"` or `""` prints it as the label before it plus a distance (`&loc_002D13+2`), which the free build sends into the wrong place once the parts move apart. One `rewrites` entry per target fixes every push of it: `{ "op": "rewrites", "set": { "11541": 11542 } }` (the word, `code_002D16` - 1, to `code_002D16`) prints `&code_002D16-1`, which follows the target. For a single place, a labels.json value written as it is does the same: `"&code_002D16-1"`, with no block name. The byte-exact test checks both.
 
+A routine that reads its return address to use the bytes after its `JSR` or `JSL`, such as a list of `&Code` it jumps through, needs no entry here: type the table at the byte after the call, and list the routine in `notes/<region>/inlineTables.json` (gaia-analysis `AGENTS.md`, "Routines that take an inline table"). Core does not read that file; `metrics` and `census` count the table as referred to by the call, and the call as not going on into it.
+
 A pointer that code builds from two numbers needs two entries:
 
 ```asm

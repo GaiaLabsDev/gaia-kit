@@ -140,7 +140,24 @@ Work from its lists; each one names the places:
 - **Disputed:** the bytes speak against the type. A trace ran bytes typed as data, code holds a `WDM` or `STP`, or a `BRK` in a game whose BRK vector leads nowhere, or a file does not unpack. Settle these first.
 - **Does not fit:** reached, but the end or the type is wrong. Most are one record too long or too short.
 - **Undocumented, the largest first:** each unit with what it misses: a name, a note, a note above the floor, comments. **Thin notes** are those that miss only the floor of their note: the cheapest to raise. `audit` counts the notes below the floor too.
-- **Nothing refers to it:** typed data without a reference. Mostly the map lacks a link, not the data a use: a pointer that is still a number (`labels`, `rewrites`, a pointer type in a struct), or a `chain`. Whole areas behind one missing link stay unverified, so the largest places come first. Every place is listed, however small; a report keeps the largest 100, and "... N more" says when the count holds more.
+- **Nothing refers to it:** typed data without a reference. Mostly the map lacks a link, not the data a use: a pointer that is still a number (`labels`, `rewrites`, a pointer type in a struct), or a `chain`. Whole areas behind one missing link stay unverified, so the largest places come first. Every place is listed, however small; a report keeps the largest 100, and "... N more" says when the count holds more. A table right after a call, which the routine reads through its return address, is in this list until the routine is in [`inlineTables.json`](#routines-that-take-an-inline-table).
+
+### Routines that take an inline table
+
+Some routines read their return address from the stack and use the bytes after the `JSR` or `JSL` that called them, mostly a list of `&Code` to jump through by an index, and never return there (Robotrek `JumpByMenuChoice`, `code_0BD839`). Nothing in the asm refers to such a table, and the call seems to go on into it. List the routine in `notes/<region>/inlineTables.json`, by hand, with how it reads the table:
+
+```json
+{
+  "JumpByMenuChoice": "reads its return address from the stack, adds the choice * 2 and jumps through the &Code list after the JSR"
+}
+```
+
+The key is the routine's label as the extract has it (a name, or the generated `code_XXXXXX`); `names` and `blocks` take an entry along when they rename it. Only `metrics` and `census` read the file; core ignores it, so the extract and the build do not change. For each `JSR` (absolute) or `JSL` to a listed routine:
+
+- **metrics:** the typed data unit that starts at the byte right after the call counts as referred to by the call, and as reached when the call is: it leaves "nothing refers to it", and the code its pointers lead to is reached. The call does not go on into the next byte. Only a unit that starts exactly there counts: type the table first (a part or a types.json entry at that byte, `&Code` for a jump table). A listed label that is no routine in the extract gives a warning, and calls to it go on as before.
+- **census:** following code stops after the call, the byte after it gets no M/X entry, and the "not reached" pass of `--resolve` counts the code that such a typed table points at as reached from the call.
+
+Each region has its own list, as with `reviews.json`: a region that extends another does not take it over.
 
 Low accuracy is not a wrong map. It says that nothing shows yet that the map is right. Do not raise a number by typing `Binary` as `Byte`: Mapped goes up and accuracy down, and the change is in the history.
 
@@ -367,7 +384,7 @@ census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--resolve [--m
 
 Turns a Mesen2 code/data log (CDLv2, one flag byte per ROM byte) into a `blocks` spec: every run of executed code is cut out of its `Binary` part and typed `Code`, with the M/X state the log saw in an `overrides` operation (at the start of each run, at each executed jump target and routine entry, and after each executed `JSR`/`JSL`). Two runs in one 32 KB page are joined across the operands of an executed COP (sizes from copdef, lists included) or a gap of at most `--gap` (8) untouched bytes. A cut at a label that the current extract already has keeps that label: a name from the names files, else a generated label of any kind at that offset (`code_0E8225` inside a Binary part stays `code_0E8225`), so references to it keep working. Later operations of the spec use that name too. It needs a fresh tagged extract and the ROM, and writes only the spec.
 
-It also takes the code that executed code leads to: the other side of a branch that always went one way, and the targets of the jumps and calls there, with the M and X they are reached with. So one census per log is enough; you do not have to collect branch targets or fall-through code yourself. A path is left out as a whole when it cannot be code (it decodes `WDM`, `STP` or an unknown COP, runs into bytes the log saw read as data, or meets known code in another state). The summary counts these and shows the first five: look there first when code is missing. `BRK` counts as an instruction when the log ran one and the handler behind its vector does something, as in Soul Blazer.
+It also takes the code that executed code leads to: the other side of a branch that always went one way, and the targets of the jumps and calls there, with the M and X they are reached with. So one census per log is enough; you do not have to collect branch targets or fall-through code yourself. A path is left out as a whole when it cannot be code (it decodes `WDM`, `STP` or an unknown COP, runs into bytes the log saw read as data, or meets known code in another state). A path ends after a call to a routine of [`inlineTables.json`](#routines-that-take-an-inline-table), so the table after the call does not throw it out. The summary counts these and shows the first five: look there first when code is missing. `BRK` counts as an instruction when the log ran one and the handler behind its vector does something, as in Soul Blazer.
 
 It cuts only `Binary` parts: a run inside a part already typed `Code` is left as it is (only its M/X entries go into the spec). A `Code` entry of types.json at a branch target is removed (`types` operation, `null`) only where a part the census types `Code` now starts; one inside a part already typed `Code` stays, since code elsewhere may call its label. The summary counts those kept. A region whose map types whole ranges `Code` without evidence (a skeleton from an older tool) gets nothing from a census: retype those parts `Binary` first with a `blocks` spec (`type` or `part`), also in a region that does not build yet. The summary prints the coverage of the log: the bytes that ran, and how much of what the map types `Code` ran. A log from a short run (the title and a few rooms) covers a small part of the game.
 

@@ -65,6 +65,7 @@ import { loadJsonFile, serializeJson, bankFileName, TOP_LABEL, SUB_LABEL, TAG } 
 import { AUTO_LABEL } from '../lib/asm-index.ts';
 import { addAliases } from '../lib/aliases.ts';
 import { renamedReviews } from '../metrics/review.ts';
+import { renamedInlineTables } from '../metrics/inline-tables.ts';
 import { relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 
@@ -578,6 +579,8 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
 
     const reviews = byOld.size > 0 && result.errors.length === 0 ? renamedReviews(project, byOld) : null;
     if (reviews) { writes.set(reviews.path, reviews.text); perFile.push([relPath(project, reviews.path), reviews.count]); }
+    const inline = byOld.size > 0 && result.errors.length === 0 ? renamedInlineTables(project, byOld) : null;
+    if (inline) { writes.set(inline.path, inline.text); perFile.push([relPath(project, inline.path), inline.count]); }
 
     // ---------------------------------------------------------------- report / write
     const counts = { add: 0, rename: 0, unchanged: 0, remove: 0 };

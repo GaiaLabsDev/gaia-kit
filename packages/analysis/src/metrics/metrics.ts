@@ -18,7 +18,7 @@ import type { AsmTree } from '../lib/asm-index.ts';
 import { opcodeTable } from '../lib/overruns.ts';
 import { collectEvidence, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE, TWIN } from './evidence.ts';
 import { matchUnits, portSide } from '../port/port.ts';
-import { loadGameProject } from '../project.ts';
+import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 import type { Finding } from './evidence.ts';
 import { measureDocumented } from './documented.ts';
@@ -27,6 +27,7 @@ import { checkFiles } from './files.ts';
 import { buildMap, hasStarted, isFiller, readMapInput } from './map.ts';
 import type { MapInput, RomMap } from './map.ts';
 import { currentReviews, readReviews } from './review.ts';
+import { inlineTablesPath, readInlineTables } from './inline-tables.ts';
 import { readTraces } from './trace.ts';
 
 export const METRICS_FORMAT = 2;
@@ -230,7 +231,9 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
         halts: id => halting.has(id),
         typeSize: typeSizer((project.structs ?? module.structs ?? {}) as Record<string, any>, module.memberTypes ?? {}, module.strings ?? {}),
         reviewed: new Set([...reviews].filter(([, r]) => r.verified).map(([name]) => name)),
+        inlineTables: Object.keys(readInlineTables(project)),
     });
+    if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
     return { rom, sha1, tree, map, evidence, reviews, traces: traces.files };
 }

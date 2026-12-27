@@ -110,6 +110,7 @@ describe('every writer of a database file goes through the layout table', () => 
         'census/census.ts': 'the spec census writes for blocks',
         'metrics/metrics.ts': 'the metrics report',
         'metrics/review.ts': 'notes/reviews.json, a record of reviews, not read by the extractor',
+        'metrics/inline-tables.ts': 'notes/inlineTables.json, renamed by names and blocks, not read by the extractor',
         'metrics/trace.ts': 'the trace report',
         'port/port.ts': 'the specs and report of port',
         'json/json-edit.ts': 'a value below the depth its layout puts on one line, in the indent of the file',
