@@ -17,7 +17,8 @@
  * Checks before the rebuild: the file is one of the allowlist and the region's own; a path only reaches values that
  * exist (or appends one key or array element); the root and the kind (object, array, value) of each top-level entry
  * stay as they were. In stringTypes a character slot (`layers[n].map[i]`, `dictionaries.<name>.entries[i]`) must
- * exist (no appending to a map: its index is the byte), takes a non-empty string without the type's delimiter, or
+ * exist or be the next one at the end (its index is the byte: `map[<length>]`, or the whole map set to a longer array
+ * whose old slots keep their values; rs1-R32), takes a non-empty string without the type's delimiter, or
  * null; a dictionary entry may be several characters. No string may be mapped to two slots of one string type (the
  * rebuild would write one back as the other); one that was there before is a warning.
  */
@@ -185,11 +186,25 @@ export function editText(text: string, path: Key[], op: { set?: unknown; remove?
         if (index === items.length) {
             if (items.length === 0) return text.slice(0, node.start + 1) + value + text.slice(node.end - 1);
             const end = items[items.length - 1].end;
-            return text.slice(0, end) + ', ' + value + text.slice(end);
+            return text.slice(0, end) + appendSeparator(text, items) + value + text.slice(end);
         }
         throw new Error(`${show(path)}: index ${index} is past the end (${items.length} entries)`);
     }
     throw new Error(`${show(path.slice(0, -1))} is not an object or an array`);
+}
+
+/** What goes before a new last element: `, ` on the last line while it holds fewer elements than the fullest line (a
+ *  character map of 16 slots to a line, rs1-R32), else a new line in the indentation of the last line's first element. */
+function appendSeparator(text: string, items: Node[]): string {
+    const lineOf = (n: Node) => text.lastIndexOf('\n', n.start);
+    const rows = new Map<number, Node[]>();
+    for (const n of items) (rows.get(lineOf(n)) ?? rows.set(lineOf(n), []).get(lineOf(n))!).push(n);
+    if (rows.size === 1) return ', ';
+    const width = Math.max(...[...rows.values()].map(r => r.length));
+    const last = [...rows.values()].pop()!;
+    if (last.length < width) return last.length > 1 ? text.slice(last[last.length - 2].end, last[last.length - 1].start) : ', ';
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    return ',' + eol + /^[ \t]*/.exec(text.slice(lineOf(last[0]) + 1))![0];
 }
 
 function child(node: Node, key: Key): Node | undefined {
@@ -252,7 +267,16 @@ export class JsonEdits {
         const t = this.files.get(name) ?? (() => { const text = own ? readFileSync(abs, 'utf-8') : '{}\n'; const e = { name, path: abs, before: text, after: text }; this.files.set(name, e); return e; })();
         let root: any;
         try { root = JSON.parse(t.after); } catch (e) { errors.push(`${where}: ${name}.json is not valid JSON: ${e}`); return []; }
-        if (name === 'stringTypes') { const bad = slotProblem(root, path, hasSet ? op.set : undefined, op.remove === true); if (bad) { errors.push(`${where}: ${show(path)}: ${bad}`); return []; } }
+        if (name === 'stringTypes') {
+            const bad = slotProblem(root, path, hasSet ? op.set : undefined, op.remove === true);
+            if (bad) { errors.push(`${where}: ${show(path)}: ${bad}`); return []; }
+            // a whole map set to a longer array whose old slots keep their values: the new slots, appended one by one (rs1-R32)
+            const list = slotList(root, path);
+            if (path.length === 4 && list) {
+                if (list.length === (op.set as unknown[]).length) return [`=json    ${name} ${show(path)} already these ${list.length} slots`];
+                return (op.set as unknown[]).slice(list.length).flatMap((v, k) => this.apply({ file, path: [...path, list.length + k], set: v, ...(op.note !== undefined ? { note: op.note } : {}) }, where, errors));
+            }
+        }
         try {
             // a file in the layout of its name (lib/json-layout.ts) stays in it; another keeps its own, new values on one line where the layout has them
             const edited = editText(t.after, path, hasSet ? { set: op.set } : { remove: true }, inlineDepth(layoutOf(name)));
@@ -308,21 +332,46 @@ export function snapshotOf(db: DbGameRomModule): Snapshot {
     return { blocks: normalizeBlocks(db.blocks as any).blocks as any, transforms: db.transforms as any, blockNotes: db.blockNotes ?? {} };
 }
 
-/** A stringTypes edit that reaches a character slot: what is wrong with it, or null. */
+/** The character map or dictionary table a stringTypes path reaches (`layers[n].map`, `dictionaries.<name>.entries`). */
+function slotList(root: any, path: Key[]): unknown[] | undefined {
+    const def = root?.[path[0] as string];
+    const list = path[1] === 'layers' && path[3] === 'map' ? def?.layers?.[indexOf(path[2]) ?? -1]?.map
+        : path[1] === 'dictionaries' && path[3] === 'entries' ? def?.dictionaries?.[path[2] as string]?.entries : undefined;
+    return Array.isArray(list) ? list : undefined;
+}
+
+/** A stringTypes edit that reaches a character slot or a whole map: what is wrong with it, or null. A slot's index is
+ *  its byte, so a new slot only goes at the end (an index equal to the length, or a longer array whose old slots keep
+ *  their values, rs1-R32); no slot is inserted, removed or moved. */
 function slotProblem(root: any, path: Key[], value: unknown, remove: boolean): string | null {
     const def = root?.[path[0] as string];
     const isMap = path[1] === 'layers' && path[3] === 'map', isDict = path[1] === 'dictionaries' && path[3] === 'entries';
     if (!(isMap || isDict)) return null;
+    const what = isMap ? 'map' : 'table';
+    const list = slotList(root, path);
+    const byte = (n: number) => '$' + n.toString(16).toUpperCase().padStart(2, '0');
+    const range = (n: number) => n === 0 ? 'no slots' : `${n} slots ($00-$${(n - 1).toString(16).toUpperCase()})`;
+    const charProblem = (v: unknown, at: string): string | null => {
+        if (v === null) return null;
+        if (typeof v !== 'string' || v === '') return `${at}a character slot takes a non-empty string, or null for a byte that is not a character`;
+        if (typeof def?.delimiter === 'string' && def.delimiter !== '' && v.includes(def.delimiter)) return `${at}'${v}' contains the delimiter of ${String(path[0])} (${def.delimiter})`;
+        return null;
+    };
+    if (path.length === 4) {
+        if (!list) return `a character slot is the last step of the path (there is no ${what} here to add slots to)`;
+        if (remove || !Array.isArray(value)) return `a whole ${what} is only set to a longer array that keeps its ${range(list.length)} as they are; a character slot is the last step of the path`;
+        if (value.length < list.length) return `the ${what} has ${range(list.length)}: its index is the byte, so slots are not removed (set one to null)`;
+        const changed = list.findIndex((c, i) => c !== value[i]);
+        if (changed >= 0) return `slot ${byte(changed)} would change from ${JSON.stringify(list[changed])} to ${JSON.stringify(value[changed])}: a whole ${what} only adds slots at the end; set one slot by its index`;
+        for (let i = list.length; i < value.length; i++) { const bad = charProblem(value[i], `new slot ${byte(i)}: `); if (bad) return bad; }
+        return null;
+    }
     if (path.length !== 5) return 'a character slot is the last step of the path';
-    const list = isMap ? def?.layers?.[indexOf(path[2]) ?? -1]?.map : def?.dictionaries?.[path[2] as string]?.entries;
-    if (!Array.isArray(list)) return null;
+    if (!list) return null;
     const i = indexOf(path[4]);
-    if (i === null || i >= list.length) return `no such slot: the ${isMap ? 'map' : 'table'} has ${list.length} slots ($00-$${(list.length - 1).toString(16).toUpperCase()}); its index is the byte, so slots are not added here`;
+    if (i === null || i > list.length || (i === list.length && remove)) return `no such slot: the ${what} has ${range(list.length)}; its index is the byte, so a new slot only goes at the end, index ${list.length} (${byte(list.length)})`;
     if (remove) return null;
-    if (value === null) return null;
-    if (typeof value !== 'string' || value === '') return 'a character slot takes a non-empty string, or null for a byte that is not a character';
-    if (typeof def?.delimiter === 'string' && def.delimiter !== '' && value.includes(def.delimiter)) return `'${value}' contains the delimiter of ${String(path[0])} (${def.delimiter})`;
-    return null;
+    return charProblem(value, '');
 }
 
 /** The root and the kind of each top-level entry must stay as they were. */
