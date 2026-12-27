@@ -17,6 +17,7 @@ import {
   TypedNumber,
   markListCut,
   markCountedValues,
+  parseOptionalMember,
   markListDelimiter,
   BlockReaderConstants,
 } from '../../types';
@@ -191,16 +192,29 @@ export class TypeParser {
           // Parse each member of the struct; module member types see the members before them
           const outerParts = this._structParts;
           this._structParts = parts;
+          // members left out by their flags (`Type?[@N & mask]`): they take no bytes and are not written
+          const absent = new Set<number>();
           for (let i = 0; i < memberCount; i++) {
             //const transform = this._blockReader._transformProcessor.getTransform();
             //if(transform !== null) debugger;
-            const countedMember = /^(.+)\[@(\d+)\]$/.exec(types[i]);
+            let memberType = types[i];
+            const optional = parseOptionalMember(memberType);
+            if (optional) {
+              // Type?[@N & mask]: present when the value of the earlier member N AND mask is non-zero
+              const flagPart = optional.member < i ? parts[optional.member] : undefined;
+              if (!(flagPart instanceof Byte || flagPart instanceof Word) || absent.has(optional.member)) {
+                throw new Error(`Member ${i} of ${targetType.name}: ${memberType} must name an earlier Byte or Word member`);
+              }
+              if ((flagPart.value & optional.mask) === 0) { absent.add(i); continue; }
+              memberType = optional.type;
+            }
+            const countedMember = /^(.+)\[@(\d+)\]$/.exec(memberType);
             if (countedMember) {
               // name[@N]: the item count is the value of the earlier member N of this struct
               const countIx = parseInt(countedMember[2], 10);
               const countPart = countIx < i ? parts[countIx] : undefined;
               if (!(countPart instanceof Byte || countPart instanceof Word)) {
-                throw new Error(`Member ${i} of ${targetType.name}: ${types[i]} must name an earlier Byte or Word member`);
+                throw new Error(`Member ${i} of ${targetType.name}: ${memberType} must name an earlier Byte or Word member`);
               }
               const itemType = countedMember[1];
               const isStruct = !!this._blockReader._root.structs[itemType.replaceAll('-', '_').replaceAll(' ', '_').toLowerCase()];
@@ -209,11 +223,12 @@ export class TypeParser {
                 : Array.from({ length: countPart.value }, () => this.parseType(itemType, reg, depth + 1, bank, true));
               if (!isStruct) markCountedValues(parts[i] as unknown[]);
             } else {
-              parts[i] = this.parseType(types[i], reg, depth + 1, bank, false);
+              parts[i] = this.parseType(memberType, reg, depth + 1, bank, false);
             }
             //this._blockReader._transformProcessor.applyTransform(transform, i, parts);
           }
           this._structParts = outerParts;
+          if (absent.size) def.parts = parts.filter((_, i) => !absent.has(i));
 
           // Advance (hide) discriminator if it is the last member
           if (discOffset !== undefined 

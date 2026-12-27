@@ -1,4 +1,4 @@
-import { Byte, RomProcessingConstants, AsmBlock, Op, Word, Long, MemberType, ModuleReference } from '../../types';
+import { Byte, RomProcessingConstants, AsmBlock, Op, Word, Long, MemberType, ModuleReference, parseOptionalMember } from '../../types';
 import { DbRoot, DbStruct, OpCode } from '../../database';
 import type { Assembler } from './assembler';
 import { AsmReader } from '../extraction/asm';
@@ -27,6 +27,8 @@ export class AssemblerState {
   private readonly openSize: number = 0;
   /** A list of plain values counted by an earlier member (`Byte[@1]`): it has no delimiter */
   private readonly countedValues: boolean = false;
+  /** The values of the plain members written so far, by member index: flags of optional members (`Type?[@N & mask]`) */
+  private readonly memberValues: (number | undefined)[] = [];
 
   constructor(context: Assembler, structType?: string, openTag?: string, saveDelimiter: boolean = false) {
     this.context = context;
@@ -63,6 +65,7 @@ export class AssemblerState {
     this.dataOffset = 0;
     this.memberTypes = this.dbStruct?.types;
     this.currentType = this.memberTypes?.[this.memberOffset];
+    this.skipAbsentMembers();
 
     if (saveDelimiter) {
       this.context.lastDelimiter = this.dbStruct?.delimiter ?? this.parentStruct?.delimiter;
@@ -143,7 +146,35 @@ export class AssemblerState {
 
     if (this.memberTypes != null && this.memberOffset + 1 < this.memberTypes.length) {
       this.currentType = this.memberTypes[++this.memberOffset];
+      this.skipAbsentMembers();
     }
+  }
+
+  /**
+   * At an optional member (`Type?[@N & mask]`): goes on to the next member while the value written for member N AND
+   * the mask is zero, as the extraction left such a member out; a present one is read as `Type`.
+   */
+  private skipAbsentMembers(): void {
+    if (this.memberTypes == null || this.openTag !== '<') return;
+    while (this.memberOffset < this.memberTypes.length) {
+      const optional = parseOptionalMember(this.memberTypes[this.memberOffset]);
+      if (!optional) { this.currentType = this.memberTypes[this.memberOffset]; return; }
+      const flags = optional.member < this.memberOffset ? this.memberValues[optional.member] : undefined;
+      if (flags === undefined) {
+        throw new Error(`Line ${this.context.lineCount}: member ${this.memberOffset} of ${this.dbStruct!.name}, ${this.memberTypes[this.memberOffset]}, needs a plain value (Byte or Word) written for earlier member ${optional.member}`);
+      }
+      if ((flags & optional.mask) !== 0) { this.currentType = optional.type; return; }
+      this.memberOffset++;
+    }
+    // every member after the last present one is absent
+    this.currentType = undefined;
+  }
+
+  /** Notes the plain value just written for the current member, for the optional members after it */
+  private noteMemberValue(): void {
+    if (this.memberTypes == null || this.openTag !== '<' || this.memberOffset >= this.memberTypes.length) return;
+    const last = this.context.currentBlock?.objList[this.context.currentBlock.objList.length - 1];
+    this.memberValues[this.memberOffset] = last instanceof Byte || last instanceof Word ? last.value : undefined;
   }
 
   // private processOrigin(): void {
@@ -283,6 +314,7 @@ export class AssemblerState {
           if (lineSymbol === '!') this.processModuleReference();
           else {
             this.context.processRawData();
+            this.noteMemberValue();
             this.encodeModuleValue();
           }
 

@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R20 · structs
+A struct member can exist by flag bits of an earlier member: `Type?[@N & mask]` in `types` of structs.json is present when the value of member N (a `Byte` or `Word` of the same record) AND the mask (`0x80` or `128`) is non-zero; an absent member takes no bytes and is not written. Extraction and rebuild both follow the flags, the rebuild those written in the `.asm`. Write a single nested record as `Type[1]?[...]`; a last struct member without a delimiter already runs to the next label or the end of the part. Opt-in: no struct changes by itself (core guide 07, "Members by flag bits").
+Run: add a struct such as `"map_record": { "types": ["Byte", "Byte", "map_colour[1]?[@1 & 0x80]", "map_args"] }` with `json`, then set the part's type with `blocks` and its dry run. Expect: records without the bit read `map_record < #00, #00, [ ... ] >` with no colour, the scratch rebuild is identical, and byte-exact passes.
+
 ## 2026-12-27 · evermore-R8, terranigma-R15 · rebuild, module member types
 A module member reference into a file, `!file+N` (hex, also `-N`), now builds: the rebuild splits the offset off the label and calls the member type's `write()` with `target.location` = the file's location plus N, and no `target.size`, as `&file+N` already worked. The extraction printed this form before; only the rebuild stopped on it with `Unknown label '!file+N'`. A plain `!label` builds as before (core guide 08, "Module member types").
 Run: the parked dry run of your Case (evermore us `sprite-bundles-1.json`, terranigma eu `c13-map-meta-pointers.json`). Expect: no `Unknown label '!...+N'`; the byte-exact test of the region passes.
