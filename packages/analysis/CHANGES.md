@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · terranigma-R17 · build
+A COP command that carries the bank of the same label in another operand (`^label` or `*label`) is the bank guarantee of its 2-byte `&label` operand, also with a hex offset (`( ^graphics_31E571, &graphics_31E571+430, ... )`), as long as both places are in one bank. Before, only the exact text (`^label`, `&label`) counted, so the rebuild refused such a pair with "COP &label is in bank $31, not in bank $09". Nothing else is loosened: the bank of another label, a bank number, or a struct member next to it is no guarantee, and `allowCrossBank` is unchanged (core guide 08, "COP operands with their own bank"). No region that passed before changes.
+Run: the parked dry run of your Case (terranigma eu `c14-copy-colors-labels.json`). Expect: no "reference(s) to another bank", "rebuild: OK", and the byte-exact test passes with the current and the new blocks.
+
 ## 2026-12-27 · rebuild, structs
 A list of plain values inside a record (`Byte[@0]`, `Byte[2]`) no longer takes away the delimiter of the untyped list the record stands in: when such a record was the last of a delimited list, the rebuild dropped the list's end byte (`02 07 08 09 FF` became `02 07 08 09`). No region that passed before changes.
 Run: `npm test <game>`. Expect: the same PASS as before; a struct with a counted member as the last record of a list now rebuilds byte-exact.

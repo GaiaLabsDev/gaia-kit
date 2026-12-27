@@ -27,6 +27,10 @@ audio_service.loc_0201DE: LDA &audio_sequence_pointers is in bank $04, but audio
 
 Keep them together: give the data file `"sameBank": "audio_tables"` in files.json ([10](10-files-graphics-audio.md)), or pin both blocks with `?BANK`. A file the code reads with another data bank (its own, after `PHK`, `PLB`) may also be reported: keeping them together is safe there too, and `allowCrossBank` in `config.json` takes the routine out of the check. A bank loaded as a number (`LDA #$15`) is not checked: name it first ([Bank numbers in code](#bank-numbers-in-code)). A pinned layout never fails this check, since nothing changes bank.
 
+### COP operands with their own bank
+
+A COP operand `&label` must be in the bank of the script, unless its copdef type names a bank (`&Type$8`, `&Type$*8`, [07](07-data-structs.md)). The same command may also carry the bank of the same label, as Terranigma's CopyColors does: `COP [CopyColors] ( ^graphics_31E571, &graphics_31E571+430, ... )`. Then the handler gets both halves of one address, and the 2-byte operand may be in any bank. A hex offset on either operand counts when both places are in one bank. The guarantee holds only within one COP command and for the same label: the bank of another label, a bank number (`#$31`), or a `^label` in an earlier instruction is not one, and a struct member next to a `^label` member is not counted either. So do not use `allowCrossBank` for such a command: give the bank operand its label (`"^31E571"` in labels.json), and the rebuild accepts the pair.
+
 ## labels.json
 
 Tells core how to read **one** operand. The key is the decimal file offset of the **operand**: for `LDA #$8123` at 33882, the key is `33883`.
