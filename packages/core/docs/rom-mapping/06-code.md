@@ -187,6 +187,8 @@ Absolute operands (`LDA $8123,X`) are resolved with the data bank. Core follows 
 2. Add a `B` override at its entry.
 3. For one single operand, use `labels.json`, see [08](08-references-and-banks.md#labelsjson).
 
+Under data bank `$7E`, an absolute operand below `$2000` (not a jump) reads the low WRAM that bank `$00` shows at the same address, so it takes the mnemonics.json name of that address as under `$00` (`LDA #$7E`, `PHA`, `PLB`, then `STA $vehicleRidden`). From `$2000` on, and under `$7F`, it stays a number unless named at its full address.
+
 LoROM behaves differently in two ways: `PHK` pushes the 32 KB bank, and `PLB` of `$00` really means bank 0, while in HiROM core reads it as `$81`.
 
 ## COP commands

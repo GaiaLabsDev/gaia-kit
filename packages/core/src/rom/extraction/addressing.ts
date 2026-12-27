@@ -349,7 +349,10 @@ export class AddressingModeHandler {
       ?? this._blockReader._root.config.defaultBank
       ?? 0x81;
 
-    const addr = new Address(resolvedBank, refLoc, registers.mode, true);
+    // $7E:0000-$1FFF is the low WRAM that every bank $00-$3F and $80-$BF also shows at $0000-$1FFF: an absolute operand
+    // there under data bank $7E reads the same RAM as under $00, and takes its mnemonics.json name the same way (rs1-R29)
+    const lowWram = !isJump && resolvedBank === 0x7E && refLoc < 0x2000;
+    const addr = new Address(lowWram ? 0x00 : resolvedBank, refLoc, registers.mode, true);
     if (addr.isROM) {
       const wrapper = new LocationWrapper(addr.toLocation(), AddressType.Offset);
       if (mnemonic === 'JMP' && !isIndexedIndirect && this.markInsideJump(wrapper.location, registers, true)) {
