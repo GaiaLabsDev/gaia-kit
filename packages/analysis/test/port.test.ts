@@ -5,7 +5,10 @@ import type { MapInput } from '../src/metrics/map.ts';
 import { buildMap } from '../src/metrics/map.ts';
 import { markTwins } from '../src/metrics/metrics.ts';
 import { NOTHING, REFERENCE, TWIN, DISPUTED } from '../src/metrics/evidence.ts';
-import { port, sameMasked, sameShape, type Opcodes, type PortSide } from '../src/port/port.ts';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { extractLabels, port, sameMasked, sameShape, type Opcodes, type PortSide } from '../src/port/port.ts';
 
 // the operand sizes of the few opcodes the fixtures use: LDA #, LDA abs, STA abs, JSL long, RTS
 const OPCODES: Opcodes = Array(256).fill(0);
@@ -101,4 +104,64 @@ test('by twin: a verified byte of the base counts where port found it and the ty
     const n = markTwins([{ entry: { start: 0x100, end: 0x110 }, at: 0x180 }, { entry: { start: 0x200, end: 0x210 }, at: 0x280 }], baseMap, baseState, here, state);
     assert.equal(n, 11, '12 verified there, one already verified here; disputed there and another type here do not count');
     assert.deepEqual([state[0x180], state[0x181], state[0x18C], state[0x280]], [TWIN, REFERENCE, NOTHING, NOTHING]);
+});
+
+test('a part not found by its bytes whose name the other map has is same or differs, not missing (iog-F1)', () => {
+    const base = rom(5), other = rom(6);
+    // dup_table: its 32 bytes occur twice in the other ROM, so the byte search finds no single place; the other map names one
+    other.set(base.subarray(0x100, 0x120), 0x200); other.set(base.subarray(0x100, 0x120), 0x300);
+    const from = side(base, map({ dup_table: [0x100, 0x120, 'Byte'], system_core: [0x400, 0x480, 'Code'], gone: [0x600, 0x640, 'Byte'] }),
+        { names: new Map([[0x410, 'core_loop'], [0x610, 'gone_label']]) });
+    // system_core: other bytes in the other ROM, under a block of that name with a part of another name
+    const m = map({ dup_table: [0x300, 0x320, 'Byte'] });
+    m.blocks.g.system_core = { parts: { ResetVector: { start: 0x400, end: 0x408, type: 'Code' } } };
+    const to = side(other, m, { labels: new Map([[0x300, 'dup_table'], [0x400, 'ResetVector']]) });
+    const r = port({ ...from, region: 'us' }, { ...to, region: 'jp' }, OPCODES);
+    const item = (base: string) => r.items.find(i => i.base.startsWith(base));
+    assert.equal(item('dup_table')?.class, 'same');
+    assert.equal(item('dup_table')?.to, 0x300);
+    assert.equal(item('system_core')?.class, 'differs');
+    assert.match(item('system_core')!.detail, /block system_core: ResetVector 000400-000408/);
+    assert.equal(item('core_loop')?.class, 'differs', 'a name inside a part that differs');
+    assert.equal(item('gone')?.class, 'missing');
+    assert.equal(item('gone_label')?.class, 'missing');
+    assert.deepEqual(r.diff.changed, [[0x400, 0x480]]);
+});
+
+test('extractLabels: a struct label takes its offset from names/, never from a tagged line further down (iog-F5)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'port-labels-'));
+    try {
+        writeFileSync(join(dir, 'bank.asm'), [
+            'aw_spirit_follower {', '    LDA $24               ; {769740}', '}',
+            'gw82_wall_spear [', '  actor-def < #1C, #00, #02, {', '', '  code_0B8C1F:', '    LDA $0E               ; {756767}',
+            'unnamed_struct [', '  actor-def < #1C, {', '    LDA $0E               ; {756900}',
+            'commented {', '    ; a comment', '    RTS                   ; {757000}',
+        ].join('\n'));
+        const labels = extractLabels(dir, new Map([[756764, 'gw82_wall_spear'], [800000, 'not_printed']]));
+        assert.equal(labels.get(769740), 'aw_spirit_follower');
+        assert.equal(labels.get(756764), 'gw82_wall_spear', 'from names/');
+        assert.equal(labels.get(0x0B8C1F), 'code_0B8C1F');
+        assert.equal(labels.get(756900), undefined, 'a struct label is not at its first instruction');
+        assert.equal(labels.get(757000), 'commented');
+        assert.equal(labels.has(800000), false, 'a name the extract does not print');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('port cuts a unit of another type out of a struct part, not out of a table (iog-F5)', () => {
+    const base = rom(7), other = rom(8);
+    base.set(CODE, 0x400); other.set(CODE, 0x500);
+    base.set(CODE, 0x800); other.set(CODE, 0x900);
+    const from = side(base, map({ follower: [0x400, 0x400 + CODE.length, 'Code'], in_table: [0x800, 0x800 + CODE.length, 'Code'] }));
+    const end = 0x500 + CODE.length, end2 = 0x900 + CODE.length;
+    const to = side(other, map({ orb: [0x480, 0x600, 'actor-def'], table: [0x880, 0xA00, '&Code'] }),
+        { labels: new Map([[0x500, 'follower'], [end, 'loc_00050D'], [0x900, 'code_000900'], [end2, 'loc_00090D']]) });
+    const r = port({ ...from, region: 'us' }, { ...to, region: 'jp' }, OPCODES);
+    assert.deepEqual(r.spec, [
+        { op: 'split-part', part: 'orb', at: 0x500, name: 'follower' },
+        { op: 'split-part', part: 'follower', at: end, name: 'loc_00050D' },
+        { op: 'type', part: 'follower', type: 'Code' },
+    ]);
+    const item = r.items.find(i => i.base.startsWith('in_table'))!;
+    assert.equal(item.class, 'conflict');
+    assert.match(item.detail, /inside table \(&Code\), but it is a table of other entries/);
 });
