@@ -10,7 +10,7 @@ import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
-import { commentProblem, measureDocumented } from '../src/metrics/documented.ts';
+import { commentProblem, measureDocumented, namedThroughParent } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import type { MapInput } from '../src/metrics/map.ts';
@@ -485,6 +485,17 @@ describe('Documented', () => {
         // a block of one part: its block note is the note of the part
         const one = evidence('Only [\n  #$0001   ;00\n]\n', { Only: [0, 16, 'Word'] });
         assert.equal(measureDocumented({ map: one.map, units: one.units, tree: one.tree, partNotes: {}, blockNotes: { chunk: note } }).count.units, 1);
+    });
+
+    test('blazer-F4: a leaf of a named, noted data table counts as named through it', () => {
+        const asm = ['Steps [\n  &word_000010   ;00\n]', 'word_000010 [\n  #$0001   ;00\n]', 'Plain [\n  &word_000030   ;00\n]', 'word_000030 [\n  #$0001   ;00\n]',
+            'Thin [\n  &word_000050   ;00\n]', 'word_000050 [\n  #$0001   ;00\n]', 'Main {\n    NOP ; {96}\n}', 'word_000068 [\n  #$0001   ;00\n]', 'code_000070 {\n    NOP ; {112}\n}'].join('\n\n') + '\n';
+        const e = evidence(asm, { Steps: [0, 32, '&Word'], Plain: [32, 64, '&Word'], Thin: [64, 96, '&Word'], Main: [96, 128, 'Code'] });
+        const partNotes = { Steps: note, Thin: 'The steps.', Main: note };
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: {} });
+        assert.deepEqual(['Steps', 'Plain', 'Thin', 'Main', 'word_000010'].map(d.explained), [true, false, false, true, false], 'a name of its own and a note above the floor');
+        // Plain has no note, Thin a thin one, Main is code: a data label in a code part, and a code piece, keep their own test
+        assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], ['chunk\nword_000010']);
     });
 
     test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Byte' } } } } }, async ({ load }) => {

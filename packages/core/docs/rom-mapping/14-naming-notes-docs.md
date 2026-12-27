@@ -17,7 +17,7 @@ Copy the `address` and the old label from an `extract:lt` file. Never calculate 
 
 **Keep the numbered name until there is evidence.** `code_00BAD6` is honest. A wrong name misleads every later reader and spreads into notes and docs.
 
-**Where to start:** `npm run audit -- --unnamed` lists the labels that still have a numbered name, most referenced first, with the first lines of each. A name there helps every place that refers to it. `--kind=code` (or `trigger_list`, `asciistring`, ...) keeps one kind, so that you name a group of the same kind with one names spec.
+**Where to start:** `npm run audit -- --unnamed` lists the labels that still have a numbered name, most referenced first, with the first lines of each. A name there helps every place that refers to it. The leaves of a data table whose part has a name and a note above the floor (its steps, frames, words) count as named through the table in Named ([04](04-workflow-and-gates.md#mapped-accuracy-named)): an index is no name, so leave them numbered. `--kind=code` (or `trigger_list`, `asciistring`, ...) keeps one kind, so that you name a group of the same kind with one names spec.
 
 Evidence, best first:
 

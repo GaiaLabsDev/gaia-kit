@@ -8,6 +8,8 @@
  *
  * Block notes of blocks.json and notes on sub-labels count nothing. The metric measures that the explaining was done,
  * never that it is right: that is what Accuracy and reviews are for.
+ *
+ * `namedThroughParent` gives Named (metrics.ts) the leaves of explained tables, which count as named (blazer-F4).
  */
 import type { AsmTree } from '../lib/asm-index.ts';
 import { AUTO_LABEL } from '../lib/asm-index.ts';
@@ -50,6 +52,8 @@ export interface DocumentedResult {
     onlyName: DocumentedPlace[];
     /** For each byte 1 when it counts as documented */
     byte: Uint8Array;
+    /** Whether a part's own label has a name of its own and a note that counts, by the test of the units. Not in the report */
+    explained: (part: string) => boolean;
 }
 
 export interface DocumentedInput {
@@ -101,6 +105,8 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const own = (notes: Readonly<Record<string, string>>, key: string | undefined) => key !== undefined && Object.hasOwn(notes, key) && typeof notes[key] === 'string' ? notes[key] : undefined;
     const noteOf = (p: Place) => own(partNotes, p.name) ?? own(blockNotes, p.file ? p.name : wholeBlock(p.name));
     const templates = templateLeads(list.map(noteOf).filter((n): n is string => typeof n === 'string'));
+    const noteCounts = (note: string | undefined, name: string) => typeof note === 'string' && !!note.trim() && noteProblem(note, name, templates) === null;
+    const explained = (part: string) => !AUTO_LABEL.test(part) && noteCounts(own(partNotes, part) ?? own(blockNotes, wholeBlock(part)), part);
     const count: DocumentedCount = {
         bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 },
         missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
@@ -130,5 +136,34 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     // (most files and tables of a fresh map), the largest, which is the most bytes for one note (blazer-F2)
     const largest = (a: DocumentedPlace, b: DocumentedPlace) => b.bytes - a.bytes || a.at - b.at;
     const reached = (a: DocumentedPlace, b: DocumentedPlace) => (b.refs ?? 0) - (a.refs ?? 0) || largest(a, b);
-    return { count, undocumented: undocumented.sort(reached).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), onlyName: onlyName.sort(reached).slice(0, DOCUMENTED_LIST_MAX), byte };
+    return { count, undocumented: undocumented.sort(reached).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), onlyName: onlyName.sort(reached).slice(0, DOCUMENTED_LIST_MAX), byte, explained };
+}
+
+/**
+ * blazer-F4: the top-level labels that count as named through their parent, as `<asm file>\n<label>`. Such a label
+ *
+ *   - has a generated name (`word_0680C5`) and is no code label,
+ *   - starts inside a data part: its offset lies in [start, end) of a part of blocks.json whose type is not `Code`, and
+ *     it is not the part's own label,
+ *   - and that part is explained: its own label has a name of its own and a note that counts (`explained`).
+ *
+ * The leaves of such a table (its steps, frames, words) have no honest name but an index; the table's note explains them.
+ * Labels inside a file of files.json are not counted by Named at all; code pieces are never named through a parent.
+ */
+export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, explained: (part: string) => boolean): Set<string> {
+    const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
+    for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type !== 'Code') partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
+    const startOf = new Map<string, number>();
+    for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
+    const named = new Set<string>(), seen = new Map<string, boolean>();
+    for (const file of tree.files.values()) for (const u of file.units) {
+        if (u.kind === 'code' || !AUTO_LABEL.test(u.label)) continue;
+        const key = `${file.name}\n${u.label}`, at = startOf.get(key);
+        if (at === undefined || at >= size || partAt[at] < 0) continue;
+        const part = map.entries[partAt[at]].name;
+        if (part === u.label) continue;
+        if (!seen.has(part)) seen.set(part, explained(part));
+        if (seen.get(part)) named.add(key);
+    }
+    return named;
 }
