@@ -282,6 +282,35 @@ describe('Accuracy', () => {
     });
 });
 
+test('unverified units, the largest first, with why: no reference, only unverified ones and where that chain begins, a reference not followed, a range that does not fit, bytes a reached unit leaves (rs1-R31)', () => {
+    const asm = [
+        'Main {\n    JSR $&Sub ; {0}\n    LDA $&bad, X ; {3}\n    LDA #$^words ; {6}\n    RTS ; {9}\n}\n', 'Sub {\n    RTS ; {16}\n    NOP ; {17}\n}\n',
+        'words [\n  #$0001   ;00\n]\n', 'bad `Hi[8F]`\n', 'otable [\n  &Behind   ;00\n]\n', 'Behind {\n    JSR $&Deeper ; {64}\n    RTS ; {67}\n}\n', 'Deeper {\n    RTS ; {80}\n}\n',
+        'Lost {\n    RTS ; {96}\n}\n', 'seen [\n  &Later   ;00\n]\n', 'Later {\n    RTS ; {128}\n}\n',
+        // code that runs on into the next unit leads there
+        'Flow {\n    NOP ; {144}\n}\n', 'Next {\n    RTS ; {145}\n}\n',
+    ].join('\n');
+    const blocks: Record<string, [number, number, string]> = { Main: [0, 10, 'Code'], Sub: [16, 18, 'Code'], words: [32, 34, 'Word'], bad: [40, 43, 'Text'], otable: [48, 50, '&Code'], Behind: [64, 68, 'Code'], Deeper: [80, 81, 'Code'], Lost: [96, 97, 'Code'], seen: [112, 114, '&Code'], Later: [128, 129, 'Code'], Flow: [144, 145, 'Code'], Next: [145, 146, 'Code'] };
+    const e = evidence(asm, blocks, { 0: [0x20], 3: [0xBD], 6: [0xA9], 9: [0x60], 16: [0x60], 64: [0x20], 67: [0x60], 80: [0x60], 96: [0x60], 128: [0x60], 145: [0x60] }, { reviewed: new Set(['seen']) });
+    const list = e.unverified();
+    assert.deepEqual(list.map(f => [f.name, f.bytes, f.kind, f.by ?? null, f.root ?? null]), [
+        ['Behind', 4, 'unverified', 'otable', null], ['bad', 3, 'unfit', null, null], ['words', 2, 'not-followed', 'Main', null], ['otable', 2, 'unreferenced', null, null],
+        ['Sub', 1, 'partly', null, null], ['Deeper', 1, 'unverified', 'Behind', 'otable'], ['Lost', 1, 'unreferenced', null, null], ['Later', 1, 'not-followed', 'seen', null],
+        ['Flow', 1, 'unreferenced', null, null], ['Next', 1, 'unverified', 'Flow', null],
+    ]);
+    const why = Object.fromEntries(list.map(f => [f.name, f.why]));
+    assert.equal(why.Behind, 'only unverified units refer to it: otable; otable: nothing refers to it');
+    assert.equal(why.Deeper, 'only unverified units refer to it: Behind; the chain begins at otable: nothing refers to it');
+    assert.equal(why.words, 'Main is reached and refers to it, but by a bank byte, which alone says where, not what');
+    assert.equal(why.Later, 'seen refers to it, but is verified only by a review, not reached: what it points at is not followed');
+    assert.match(why.Sub, /^reached, but 1 of its bytes are not, the first at 000011: code after a jump/);
+    assert.match(why.bad, /^the range does not fit its type: the text has a byte without a character/);
+    // every unverified typed byte is in one entry of the list
+    let open = 0;
+    for (let at = 0; at < e.state.length; at++) if (e.map.typed[at] && e.state[at] === NOTHING) open++;
+    assert.equal(list.reduce((n, f) => n + f.bytes, 0), open);
+});
+
 test('sizes of types: arrays, pointers and structs of fixed members have one', () => {
     const size = typeSizer({ pair: { types: ['Byte', '&Code'] }, two: { types: ['pair', 'pair'] }, list: { types: ['Byte'], delimiter: 0 }, base: { types: ['Byte'] }, kind: { types: ['Word'], parent: 'base' }, loop: { types: ['loop'] } }, { High: { size: 2 } }, { Text: {} });
     assert.deepEqual(['Byte', 'Word', '&x', '@x', 'pair', 'two', 'Word[10]', 'Binary(A)', 'High', '~Word'].map(size), [1, 2, 2, 3, 3, 6, 32, 10, 2, 2]);
@@ -391,6 +420,10 @@ describe('a whole region', () => {
         const r = await measureRegion(await load());
         assert.deepEqual(r.lists.unreferencedData.map(f => [f.name, f.bytes]), [['rest', 0x7F98], ['lost', 8]]);
         assert.equal(r.unreferenced.places, 2);
+        // rs1-R31: the same places are in the list of what nothing verifies, with the code behind the loop and the RTS, and the text shows why
+        assert.deepEqual(r.lists.unverified?.map(f => [f.name, f.bytes, f.kind]), [['rest', 0x7F98, 'unreferenced'], ['code_000011', 15, 'unreferenced'], ['code_000006', 10, 'unreferenced'], ['lost', 8, 'unreferenced']]);
+        assert.equal(r.unverified?.bytes, r.lists.unverified?.reduce((n, f) => n + f.bytes, 0));
+        assert.ok(printMetrics(r).includes('    rest (000028, 32664 bytes): nothing refers to it'));
         const lines = (report: typeof r, top?: number) => { const all = printMetrics(report, top), at = all.findIndex(l => l.startsWith('  Typed data that nothing refers to')), end = all.findIndex((l, i) => i > at && /^  \S/.test(l)); return all.slice(at + 1, end < 0 ? undefined : end); };
         assert.deepEqual(lines(r, 1), ['    rest (000028, 32664 bytes)', '    ... 1 more (--top=N, --json=<path>)']);
         // a count beyond what the report keeps: the line names the limit, not --top

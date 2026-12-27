@@ -20,7 +20,7 @@ import { collectEvidence, type TraceReadResult, CHECK, DISPUTED, NOTHING, REFERE
 import { matchUnits, portSide } from '../port/port.ts';
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
-import type { Finding } from './evidence.ts';
+import type { Finding, Unverified } from './evidence.ts';
 import { measureDocumented, namedThroughParent } from './documented.ts';
 import type { DocumentedCount, DocumentedPlace } from './documented.ts';
 import { checkFiles } from './files.ts';
@@ -97,6 +97,8 @@ export interface MetricsReport {
         conflicts: { name: string; why: string }[];
         /** The largest ones; `unreferenced` has the totals */
         unreferencedData: Omit<Finding, 'why'>[];
+        /** Units and files with mapped bytes that nothing verifies, the largest first, with why (rs1-R31); `unverified` has the totals */
+        unverified?: Unverified[];
         /** The largest raw blocks; `rawBlocks` has the totals */
         rawBlocks?: RawBlock[];
         /** Raw blocks with references inside, the most referenced first */
@@ -114,6 +116,8 @@ export interface MetricsReport {
         onlyName?: DocumentedPlace[];
     };
     unreferenced: { places: number; bytes: number };
+    /** All units and files of `lists.unverified`, and their bytes. Reports before 2026-12-27 lack it */
+    unverified?: { places: number; bytes: number };
     traces: string[];
     /** Each trace with read ranges: whether its reads count (it ran no code the map does not know), and the data bytes that only its reads support */
     reads?: TraceReadResult[];
@@ -338,6 +342,7 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
     const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters, inner, explained } = await span('evidence', () => evidenceOf(project, options));
     const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
+    const unverified = span('unverified units', () => evidence.unverified());
 
     // ---- bytes, by evidence and by group
     const by = [0, 0, 0, 0, 0, 0, 0], groups: Record<string, GroupMetrics> = {};
@@ -410,6 +415,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         lists: {
             disputed: evidence.disputed, unfit: evidence.unfit, conflicts,
             unreferencedData: evidence.unreferenced.slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
+            unverified: unverified.slice(0, UNREFERENCED_MAX),
             rawBlocks: map.rawBlocks.slice(0, RAW_BLOCKS_MAX),
             rawInner: inner.slice(0, RAW_BLOCKS_MAX),
             ...(explained.size ? { explainedArrays: [...explained].sort() } : {}),
@@ -418,6 +424,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             undocumented: documented.undocumented, thinNotes: documented.thinNotes, onlyName: documented.onlyName,
         },
         unreferenced: { places: evidence.unreferenced.length, bytes: evidence.unreferenced.reduce((n, f) => n + f.bytes, 0) },
+        unverified: { places: unverified.length, bytes: unverified.reduce((n, f) => n + f.bytes, 0) },
         traces, ...(evidence.reads.length ? { reads: evidence.reads } : {}), cells,
     };
 }
@@ -475,6 +482,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     list('Disputed: the bytes speak against the type', r.lists.disputed);
     list('Reached, but the range does not fit the type', r.lists.unfit);
     list('Names that mean something else in the other region', r.lists.conflicts);
+    if (r.unverified) list(`Unverified, the largest first, ${r.unverified.bytes} bytes: each routine, part or file with mapped bytes that nothing verifies, and why. Settle the start of a chain first: one link verifies what waits behind it`, r.lists.unverified ?? [], r.unverified.places);
     list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes. Mostly the map lacks a link: a pointer that is still a number, or a chain`, r.lists.unreferencedData, r.unreferenced.places);
     const why = new Map((r.lists.fillerChecks ?? []).map(c => [c.name, c]));
     list('Filler with more than one value, counted as Binary: its note lacks "Checked filler: <trace>.json", or a trace speaks against it', r.lists.mixedFillers.map(name => ({ name, why: why.get(name)?.why })));

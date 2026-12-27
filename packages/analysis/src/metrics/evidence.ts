@@ -84,7 +84,23 @@ export interface Evidence {
     references: Map<string, number>;
     /** For each trace with read ranges, whether its reads count and the bytes that only they support */
     reads: TraceReadResult[];
+    /**
+     * Units and files with typed bytes that nothing verifies, the largest first, each with why (rs1-R31). Reads `state` when
+     * called: call it after the twins are marked
+     */
+    unverified(): Unverified[];
 }
+
+/**
+ * Why a unit or file counts as mapped but not verified:
+ *   unreferenced   nothing refers to it
+ *   unverified     only units that are not reached themselves refer to it; `by` is the first, `root` where that chain begins
+ *   not-followed   a reached or verified unit refers to it, but that reference leads nowhere: `by` is that unit
+ *   unfit          reached, but its range does not fit its type
+ *   partly         reached, but some of its bytes are not: code that no branch reaches
+ */
+export type UnverifiedKind = 'unreferenced' | 'unverified' | 'not-followed' | 'unfit' | 'partly';
+export interface Unverified extends Finding { kind: UnverifiedKind; by?: string; root?: string }
 
 export interface EvidenceUnit { label: string; file: string; start: number; end: number; code: boolean }
 
@@ -383,11 +399,109 @@ export function collectEvidence(input: EvidenceInput): Evidence {
         const before = units[i - 1];
         if (before?.runsOn && !before.code && !before.asset && !u.asset && (!before.text || u.text) && before.file === u.file && before.start >= 0 && before.end === u.start && !partStarts.has(u.start)) named.add(u.label);
     }
+    // ---- who refers to what, and whether that reference was followed (rs1-R31)
+    interface Referrer { from: string; at: number; reached: boolean; why: string | null }
+    const referrers = new Map<string, Map<string, Referrer>>();
+    const startOf = (name: string) => assets.has(name) ? assets.get(name)!.start : units[unitOf.get(name) ?? -1]?.start ?? -1;
+    const refer = (to: string, from: string, reached: boolean, why: string | null) => {
+        if (to === from) return;
+        let list = referrers.get(to);
+        if (!list) referrers.set(to, list = new Map());
+        const known = list.get(from);
+        // a followed reference from a reached place says the most, then one that is reached
+        if (!known || (reached && !known.reached) || (reached && known.why !== null && why === null)) list.set(from, { from, at: startOf(from), reached, why });
+    };
+    const targetOf = (label: string) => { const info = labels.get(label)!; return assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; };
+    const BANK = 'a bank byte, which alone says where, not what';
+    const reachedUnits = new Set<number>();
+    for (const at of seenCode) reachedUnits.add(code.get(at)!.unit);
+    for (const index of seenData) reachedUnits.add(index);
+    for (const [index, u] of units.entries()) {
+        if (u.asset) continue;
+        const reached = reachedUnits.has(index) && !badUnits.has(index);
+        for (const r of u.refs) refer(targetOf(r.label), u.label, reached, r.form === 'bank' ? BANK : u.code ? 'a line of data in a routine, whose references are not followed' : null);
+    }
+    for (const [name, refs] of assetRefs) {
+        const reached = seenFiles.has(name) && !badFiles.has(name) && !input.files.loose.has(name);
+        for (const r of refs) refer(targetOf(r.label), name, reached, r.form === 'bank' ? BANK : null);
+    }
+    for (const i of code.values()) {
+        const from = units[i.unit].label, reached = seenCode.has(i.at);
+        const through = /^[(\[]/.test(i.text), pushes = i.op === COP || i.op === PEA || i.op === PEI || i.op === PER || i.text.startsWith('#');
+        for (const { label, form } of i.refs) {
+            const asCode = codeAt(label) !== undefined && !assets.has(labels.get(label)!.file);
+            refer(targetOf(label), from, reached, form === 'bank' ? BANK
+                : FLOW.has(i.op) && !through ? (asCode ? null : 'a jump or branch into data, which verifies neither side')
+                : asCode && !pushes ? 'an operand that names code without a jump to it or a push of it' : null);
+        }
+    }
+    // code that runs on into the next unit, without a jump, leads there as a reference does
+    for (const i of code.values()) {
+        const next = code.get(i.end), ends = ENDS.has(i.op) || (i.op === COP && input.halts(rom[i.at + 1])) || (i.op === BRK && !input.brk) || inlineTable.has(i.at);
+        if (next && next.unit !== i.unit && !ends) refer(units[next.unit].label, units[i.unit].label, seenCode.has(i.at), null);
+    }
+    for (const [at, table] of inlineTable) if (table >= 0) refer(units[table].label, units[code.get(at)!.unit].label, seenCode.has(at), null);
+    for (const [first, rest] of input.chains) for (const name of rest) refer(name, first, seenFiles.has(first), null);
+    for (const [i, u] of units.entries()) {
+        const before = units[i - 1];
+        if (before?.runsOn && !before.code && !before.asset && !u.asset && (!before.text || u.text) && before.file === u.file && before.start >= 0 && before.end === u.start && !partStarts.has(u.start))
+            refer(u.label, before.label, reachedUnits.has(i - 1), 'running on into it without an end of its own, which counts as a reference but is not followed');
+    }
+    const unfitWhyOf = new Map(unfit.map(f => [f.name, f.why]));
+    const unverified = (): Unverified[] => {
+        /** How a unit that is not reached counts as verified: the kinds of evidence in its range, or null */
+        const countedBy = (ranges: [number, number][]) => {
+            const kinds = new Set<number>();
+            for (const [from, to] of ranges) for (let at = from; at < to; at++) if (map.typed[at] && state[at] !== NOTHING && state[at] !== DISPUTED) kinds.add(state[at]);
+            const words = ([[TRACE, "a trace's reads"], [CHECK, 'its bytes'], [REVIEW, 'a review'], [TWIN, 'its twin'], [REFERENCE, 'a reference']] as const).filter(([k]) => kinds.has(k)).map(([, w]) => w);
+            return words.length ? words.join(' and ') : null;
+        };
+        const openOf = (from: number, to: number) => { let n = 0, first = -1; for (let at = from; at < to; at++) if (map.typed[at] && state[at] === NOTHING) { n++; if (first < 0) first = at; } return { n, first }; };
+        const places: { name: string; at: number; bytes: number; reached: boolean; first: number; code: boolean }[] = [], seenStart = new Set<number>();
+        for (const [index, u] of units.entries()) {
+            if (u.asset || u.start < 0 || seenStart.has(u.start)) continue;
+            seenStart.add(u.start);
+            const { n, first } = openOf(u.start, u.end);
+            if (n) places.push({ name: u.label, at: u.start, bytes: n, reached: reachedUnits.has(index), first, code: u.code });
+        }
+        for (const f of assets.values()) {
+            let n = 0, first = -1;
+            for (const [s, e] of f.ranges) { const o = openOf(s, e); n += o.n; if (first < 0) first = o.first; }
+            if (n) places.push({ name: f.name, at: f.start, bytes: n, reached: seenFiles.has(f.name), first, code: false });
+        }
+        const rangesOf = (name: string): [number, number][] => assets.has(name) ? assets.get(name)!.ranges.map(([s, e]) => [s, e]) : (u => u && u.start >= 0 ? [[u.start, u.end] as [number, number]] : [])(units[unitOf.get(name) ?? -1]);
+        const hex = (at: number) => at.toString(16).toUpperCase().padStart(6, '0');
+        const found = new Map<string, Unverified>();
+        for (const p of places) {
+            const base = { name: p.name, at: p.at, bytes: p.bytes };
+            const fits = unfitWhyOf.get(p.name);
+            if (fits !== undefined) { found.set(p.name, { ...base, kind: 'unfit', why: `the range does not fit its type: ${fits}` }); continue; }
+            if (p.reached) { found.set(p.name, { ...base, kind: 'partly', why: `reached, but ${p.bytes} of its bytes are not, the first at ${hex(p.first)}: ${p.code ? 'code after a jump or a return that no branch reaches, or data among its instructions' : 'code among its data that nothing leads to'}` }); continue; }
+            const list = [...(referrers.get(p.name)?.values() ?? [])].sort((a, b) => a.at - b.at || (a.from < b.from ? -1 : 1));
+            if (!list.length) { found.set(p.name, { ...base, kind: 'unreferenced', why: 'nothing refers to it' }); continue; }
+            const stopped = list.find(r => r.reached && r.why !== null);
+            if (stopped) { found.set(p.name, { ...base, kind: 'not-followed', by: stopped.from, why: `${stopped.from} is reached and refers to it, but by ${stopped.why}` }); continue; }
+            const counted = list.map(r => ({ r, by: r.reached ? null : countedBy(rangesOf(r.from)) })).find(c => c.by !== null);
+            if (counted) { found.set(p.name, { ...base, kind: 'not-followed', by: counted.r.from, why: `${counted.r.from} refers to it, but is verified only by ${counted.by}, not reached: what it points at is not followed` }); continue; }
+            const more = list.length - 1;
+            found.set(p.name, { ...base, kind: 'unverified', by: list[0].from, why: `only unverified units refer to it: ${list[0].from}${more ? ` and ${more} more` : ''}` });
+        }
+        // the start of each chain of "only unverified units refer to it": the link that the rest waits for
+        for (const f of found.values()) {
+            if (f.kind !== 'unverified') continue;
+            let at = f, seen = new Set<string>([f.name]);
+            while (at.kind === 'unverified' && at.by && !seen.has(at.by)) { seen.add(at.by); const next = found.get(at.by); if (!next) break; at = next; }
+            if (at !== f && at.name !== f.by) { f.root = at.name; f.why += `; the chain begins at ${at.name}: ${at.kind === 'unverified' ? 'a loop of units that only refer to each other' : at.why}`; }
+            else if (at !== f && at.kind !== 'unverified') f.why += `; ${at.name}: ${at.why}`;
+        }
+        return [...found.values()].sort((a, b) => b.bytes - a.bytes || a.at - b.at);
+    };
+
     const open = (from: number, to: number) => { let n = 0; for (let at = from; at < to; at++) if (map.typed[at] && !isCode[at] && state[at] === NOTHING) n++; return n; };
     for (const u of units) if (u.start >= 0 && !named.has(u.label)) { const bytes = open(u.start, u.end); if (bytes) unreferenced.push({ name: u.label, at: u.start, bytes, why: 'nothing refers to it' }); }
     for (const f of assets.values()) if (!named.has(f.name)) { const bytes = f.ranges.reduce((n, [s, e]) => n + open(s, e), 0); if (bytes) unreferenced.push({ name: f.name, at: f.start, bytes, why: 'nothing refers to it' }); }
     for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
     unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
     const inline = { calls: inlineTable.size, tables: new Set([...inlineTable.values()].filter(t => t >= 0)).size, unknown: unknownInline };
-    return { state, disputed, unfit, unreferenced, inline, reads, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
+    return { state, disputed, unfit, unreferenced, inline, reads, unverified, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
 }
