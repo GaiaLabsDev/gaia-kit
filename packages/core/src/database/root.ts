@@ -438,7 +438,7 @@ export class DbRootUtils {
       const type = root.fileExtLookup[entry.extension];
       if(!type) continue;
 
-      const existing = chunkFiles.find(x => x.name === entry.name && x.type.type === type.type);
+      const existing = chunkFiles.find(x => x.name === entry.name && x.type.name === type.name);
       const chunkFile = existing ?? new ChunkFile(type, entry.name);
 
       if(group) chunkFile.group = group;
@@ -463,7 +463,7 @@ export class DbRootUtils {
     // config.keepPacked: the packed form of a file, as extraction wrote it next to the unpacked one
     for (const entry of packedEntries) {
       const type = root.fileExtLookup[entry.extension!.slice(0, -'.packed'.length)];
-      const chunkFile = type && chunkFiles.find(x => x.name === entry.name && x.type.type === type.type);
+      const chunkFile = type && chunkFiles.find(x => x.name === entry.name && x.type.name === type.name);
       if (chunkFile?.compressed) chunkFile.packedData = await readFileAsBinary(entry.path);
     }
     return chunkFiles;

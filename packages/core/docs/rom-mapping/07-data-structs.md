@@ -9,6 +9,8 @@ The goal is no `Binary` part at the end. Each range is one of these:
 5. text ([09](09-strings.md)),
 6. listed as unknown, with a reason ([below](#data-you-cannot-explain)).
 
+**User's rule: blocks are for code and text.** The parts of `blocks.json` describe asm (code, and the tables and structs that code reads, whose values are numbers, pointers and labels) and text. Graphics, tile maps, tile sets, sprite layouts, palettes, sound and music data, sound driver uploads and filler are files: an entry in `files.json` with a file type of the matching built-in `type` ([10, Types](10-files-graphics-audio.md#types)). A struct such as `&PaletteAnimStep` whose items are colours is palette data, not a table: make the colours a file, and keep in the block only what refers to labels. When a format has an edge case a plain file cannot hold (a pointer inside the data, records of different sizes, a size the loader reads), write a codec for it ([11](11-compression.md), [10, Views](10-files-graphics-audio.md#views)) or a file type with a `struct`; do not keep the data in a block for that reason. `audit --sanity` lists data parts that look like such data (`asset-parts`).
+
 ## Types
 
 | Type | Bytes | Meaning |

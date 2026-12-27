@@ -104,6 +104,8 @@ The byte-exact test cannot see a wrong name or note, or data that is typed `Code
 | `islands` | read | `Binary` parts between two `Code` parts |
 | `binary` | read | `Binary` parts without a part note (a block note counts when the block is that one part) |
 | `unk-structs` | read | Structs named `unkN` |
+| `file-types` | read | File types whose `type` is not built in (`Unknown`), or is `Binary` while their view codec or name says what the data is (`SoundDriver`, `RoomMap`), or contradicts their view (`Tileset` with `snes-planar`): with the built-in type to use. Core guide 10, "Types" |
+| `asset-parts` | read | Data parts of blocks.json that look like graphics, maps, palettes, sprite layouts or sound: by the words of their struct (`&PaletteAnimStep`, `sprite-set`), or of their name for a `Byte`, `Word` or `Binary` part (`MenuBgPalette`, `SpcDriverBlock`). Left out: parts under 16 bytes, and names with a word of an index (ref, pointer, id, table, list, track, script, ...). Make the data a file (core guide 07, User's rule) |
 
 `wrong` must reach 0. `read` goes down by reading: core guide 06, "Read the gaps". To remove stale entries, take the offsets from the JSON report into one `types` operation (`{ "op": "types", "set": { "1234": null } }`); a script of yours may write that spec. All of them can go at once: no label changes. `orphan-types` can not: go bank by bank with `--dry-run`, and where the byte-exact test fails, read the place instead.
 

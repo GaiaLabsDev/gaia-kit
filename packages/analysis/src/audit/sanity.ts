@@ -4,6 +4,7 @@
  * Each has the reason why it is not acceptable and what to do, since a count alone invites hiding it.
  */
 import type { AsmTree } from '../lib/asm-index.ts';
+import { assetChecks, type FileTypeEntry } from './assets.ts';
 
 export interface SanityPart { name: string; block: string; start: number; end: number; type: string }
 export interface SanityInput {
@@ -24,6 +25,8 @@ export interface SanityInput {
     explained(part: SanityPart): boolean;
     /** overrides.json entries at no instruction (overrides.ts): undefined when the extract has no address tags */
     deadOverrides?: Array<{ at: number; entry: Record<string, unknown>; text: string }>;
+    /** fileTypes.json, also the types the region takes over from another one: for `file-types` */
+    fileTypes?: Readonly<Record<string, FileTypeEntry>>;
 }
 export interface SanityHit { at: number; label: string; text: string }
 export interface SanityCheck {
@@ -55,7 +58,7 @@ export function reachesCode(type: string, structs: SanityInput['structs'], seen 
     return false;
 }
 
-export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStructs, offsets, explained, deadOverrides = [] }: SanityInput): SanityReport {
+export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStructs, offsets, explained, deadOverrides = [], fileTypes }: SanityInput): SanityReport {
     const sorted = [...parts].sort((a, b) => a.start - b.start);
     const byStart = new Map(sorted.map(p => [p.start, p]));
     const offsetOf = (label: string) => { const m = /_([0-9A-F]{6})$/.exec(label); return m ? parseInt(m[1], 16) : offsets.get(label); };
@@ -188,6 +191,7 @@ export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStruc
             why: 'A number tells a reader that a layout exists, not what it is for.',
             fix: 'Read the code that reads the record, and name the struct after what it does.' },
     ];
+    checks.push(...assetChecks(sorted, structs, fileTypes));
     for (const c of checks) c.hits.sort((a, b) => a.at - b.at);
     return { checks, counts: Object.fromEntries(checks.map(c => [c.id, c.hits.length])), bytes, binaryBytes };
 }
