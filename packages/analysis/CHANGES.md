@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · plans, lock
+`request`, `feedback` and the other commands that change one entry of a plan file no longer fail now and then on Windows with `EPERM: operation not permitted` when two agents write at the same time. They wait, as they do for any lock.
+Run: the command that failed. Expect: it works.
+
 ## 2026-12-27 · views, samples
 New view codec `snes-brr`: a file that is one BRR sample, with `"skip": 2` when the file keeps a size word in front (not with `"header": -2`). `render` draws it, `audio` writes it as WAV, `npm test` checks its bytes. Do not add it to a game's files yet: the published checks of gaia-games use a core without it, until the next release.
 Run: `npm run render -- sample_00 --codec=snes-brr --game=brainlord --region=us` (its samples have no size word). Expect: `sample_00: snes-brr, ... values, ... s at 32000 Hz` and a PNG with the outline of the sound.
