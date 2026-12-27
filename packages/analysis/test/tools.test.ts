@@ -269,6 +269,16 @@ describe('asm index and audit', () => {
         assert.deepEqual([...newClosureGaps(before, more)], ['chunk -> spm']);
     });
 
+    test('a reference to a file of files.json needs no ?INCLUDE, also one that extracts as asm (iog-R5)', () => {
+        const tree = (includes: string[]) => ({
+            files: new Map([['town_door', { includes }], ['spriteset_npc_props', { includes: [] }]]),
+            refs: [{ fileName: 'town_door', fromLabel: 'town_door', toFile: 'spriteset_npc_props', to: 'spriteset_npc_props' }],
+        }) as any;
+        // the part was a block that town_door included; to-file made it a sprite set file, which core includes nowhere
+        assert.deepEqual([...newClosureGaps(tree(['spriteset_npc_props']), tree([]), new Set(['spriteset_npc_props']))], []);
+        assert.deepEqual([...newClosureGaps(tree(['spriteset_npc_props']), tree([]))], ['town_door -> spriteset_npc_props']);
+    });
+
     test('a reference whose label a retype renames is not a new gap (robotrek-R3)', () => {
         const tree = (refs: [string, string, string, string][]) => ({
             files: new Map([['chunk', { includes: [] }], ['spm', { includes: [] }]]),

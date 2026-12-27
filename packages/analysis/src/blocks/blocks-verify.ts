@@ -358,18 +358,14 @@ function sample(list: string[], n = SHOW): string {
     return list.slice(0, n).join('; ') + (list.length > n ? `; ... (+${list.length - n})` : '');
 }
 
-function closureGaps(tree: AsmTree): Set<string> {
+function closureGaps(tree: AsmTree, files: ReadonlySet<string> = new Set()): Set<string> {
     const gaps = new Set<string>();
     for (const r of tree.refs) {
-        if (r.fileName !== r.toFile && !tree.files.get(r.fileName)!.includes.includes(r.toFile)) gaps.add(`${r.fileName} -> ${r.toFile}`);
+        if (r.fileName !== r.toFile && !files.has(r.toFile) && !tree.files.get(r.fileName)!.includes.includes(r.toFile)) gaps.add(`${r.fileName} -> ${r.toFile}`);
     }
     return gaps;
 }
 
-/**
- * The references without an ?INCLUDE that a change adds, as file pairs: a reference from the same label to the same label
- * that had no ?INCLUDE before is not new, also when a cut puts it in another file (iog-R2).
- */
 /**
  * The 2-byte references (`short`) whose label also gives its bank to the same routine or table (`#$&label` with
  * `#$^label`): a long pointer built from one label, which moves with its bank (brainlord-R3, as audit R-2).
@@ -379,9 +375,15 @@ export function bankPaired<R extends { form: string; fromLabel: string; to: stri
     return new Set(refs.filter(r => r.form === 'short' && bank.has(`${r.fromLabel}\u0000${r.to}`)));
 }
 
-export function newClosureGaps(before: AsmTree, after: AsmTree): Set<string> {
+/**
+ * The references without an ?INCLUDE that a change adds, as file pairs: a reference from the same label to the same label
+ * that had no ?INCLUDE before is not new, also when a cut puts it in another file (iog-R2). A reference to a file of
+ * files.json (`files`) needs none: ?INCLUDE joins blocks, and the rebuild finds a file, also one with a struct that
+ * extracts as asm (a sprite set, iog-R5), by its name.
+ */
+export function newClosureGaps(before: AsmTree, after: AsmTree, files: ReadonlySet<string> = new Set()): Set<string> {
     const key = (r: AsmTree['refs'][number]) => `${r.fromLabel}\u0000${r.to}`;
-    const open = (tree: AsmTree) => tree.refs.filter(r => r.fileName !== r.toFile && !tree.files.get(r.fileName)!.includes.includes(r.toFile));
+    const open = (tree: AsmTree) => tree.refs.filter(r => r.fileName !== r.toFile && !files.has(r.toFile) && !tree.files.get(r.fileName)!.includes.includes(r.toFile));
     const pair = (r: AsmTree['refs'][number]) => `${r.fileName} -> ${r.toFile}`;
     const old = new Set(open(before).map(key));
     // the same target from the same file is known too when the label the reference stands under is renamed (a retyped
@@ -721,7 +723,10 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (dangling.size) report.errors.push(`${dangling.size} ?INCLUDE target(s) do not exist: ${sample([...dangling])}`);
         const badQualifier = a.tree.refs.filter(r => r.qualifier !== null && r.qualifier !== r.toFile).map(r => `${r.fileName}: ${r.qualifier}.${r.to}`);
         if (badQualifier.length) report.errors.push(`${badQualifier.length} qualified reference(s) name the wrong block: ${sample(badQualifier)}`);
-        const gapsBefore = closureGaps(b.tree), gapsAfter = closureGaps(a.tree), gapsNew = newClosureGaps(b.tree, a.tree);
+        // the files of files.json after the spec: references to them need no ?INCLUDE (newClosureGaps)
+        const fileNames = new Set<string>();
+        for (const g of Object.values(after.files ?? db.files ?? {})) for (const sc of Object.values(g as Record<string, any>)) for (const n of Object.keys(sc)) fileNames.add(n);
+        const gapsBefore = closureGaps(b.tree, fileNames), gapsAfter = closureGaps(a.tree, fileNames), gapsNew = newClosureGaps(b.tree, a.tree, fileNames);
         if (gapsNew.size) report.errors.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (${gapsBefore.size} before), new: ${sample([...gapsNew])}`);
         else if (gapsAfter.size > 0) report.warnings.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (${gapsBefore.size} before, none from a new reference): ${sample([...gapsAfter])}`);
         const incBefore = new Set([...b.tree.files.values()].flatMap(f => f.includes.map(i => `${f.name}>${i}`)));
