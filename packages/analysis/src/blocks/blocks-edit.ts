@@ -263,6 +263,18 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         }
     }
     if (w.json.size) w.changed = true;
+    // a renamed file whose first byte has its old name in names/: that entry would still print the old name (rs1-R19)
+    const fileRenames = [...w.partRenames].filter(([, n]) => w.renamedFiles.has(n));
+    if (fileRenames.length && existsSync(project.namesDir)) {
+        const after = fileEntries(w.files);
+        for (const f of readdirSync(project.namesDir).filter(f => f.endsWith('.json'))) {
+            const data = loadJsonFile(join(project.namesDir, f)) as Record<string, string>;
+            for (const [o, n] of fileRenames) {
+                const start = after.get(n)?.[2].start;
+                if (start !== undefined && data[start] === o) errors.push(`file '${o}' -> '${n}': names/${f} names its first byte '${o}' (${start}), and would print that name: rename it with names instead ({ "address": ${start}, "old": "${o}", "new": "${n}" }), which renames the file too`);
+            }
+        }
+    }
     console.log(`Blocks: ${raw.length} operation(s)`);
     for (const l of w.log) console.log(l);
     if (errors.length > 0) return null;
@@ -275,6 +287,23 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     }
 
     return { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w };
+}
+
+/**
+ * The text of each path with the mentions of renamed names rewritten (textMap), into `writes`. A path the spec already
+ * writes (files.json after `file` operations, types.json, ...) starts from that planned text, not from the disk: else the
+ * rename would drop the earlier operations of the spec (rs1-R19). Returns the paths that change.
+ */
+export function mentionRewrites(paths: readonly string[], textMap: ReadonlyMap<string, string>, writes: Map<string, string>): string[] {
+    const changed: string[] = [];
+    const planned = new Map([...writes.keys()].map(k => [resolve(k), k]));
+    for (const f of paths) {
+        const key = planned.get(resolve(f)) ?? f;
+        const text = writes.get(key) ?? readFileSync(f, 'utf-8');
+        const out = replaceWords(text, textMap);
+        if (out !== text) { writes.set(key, out); changed.push(key); }
+    }
+    return changed;
 }
 
 /**
@@ -446,13 +475,8 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         const files: string[] = [];
         const skip = (p: string) => resolve(p) === project.namesDir;
         for (const d of project.textDirs) walk(d, files, skip);
-        for (const f of files) {
-            if (resolve(f) === resolve(blocksPath) || resolve(f) === resolve(transformsPath)) continue;
-            if (project.aliasesPath !== null && resolve(f) === resolve(project.aliasesPath)) continue;   // holds old names on purpose
-            const text = readFileSync(f, 'utf-8');
-            const out = replaceWords(text, textMap);
-            if (out !== text) { writes.set(f, out); perFile.push([rel(f), 1]); }
-        }
+        const own = [blocksPath, transformsPath, ...(project.aliasesPath !== null ? [project.aliasesPath] : [])];   // aliases.json holds old names on purpose
+        for (const f of mentionRewrites(files.filter(f => !own.some(o => resolve(o) === resolve(f))), textMap, writes)) perFile.push([rel(f), 1]);
         if (existsSync(project.baseromDir)) {
             const stale: string[] = [];
             const all: string[] = [];

@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R19 · blocks
+A `file` rename after other `file` operations in the same spec (a `remove`, a new `end`) keeps them: files.json is written with all of them, not with the rename alone. A rename of a file whose first byte has its old name in names/ is refused, and the error gives the `names` entry that renames both.
+Run: a spec [file X remove, file Y end, file Y rename Z] with --dry-run, then without. Expect: files.json without X, Z with the new end; a file named in names/ gets "names its first byte ... rename it with names instead".
+
 ## 2026-12-27 · names
 `names` refuses an entry whose `old` label sits at another address than the spec gives, and names that address (before: a warning, and the name was written at the wrong address). Where a label sits: the tag of its first instruction, its part in blocks.json, its names entry, or the offset its auto name ends in. It also refuses `"old": null` at an address where the extraction already prints a label. New: `"new": null` drops the names entry at `address` (`old` is its name); refused while the name is still used, unless another entry of the same spec gives the name to another address, which moves a misplaced name.
 Run: a dry run with `{ "address": <offset of string_04EAC1 + 8>, "old": "string_04EAC1", "new": "x" }` (robotrek us). Expect: `X entry #1: 'string_04EAC1' is at 322241 (the file offset its name ends in), not at 322249`, nothing written. Move a misplaced name: `[{ "address": <wrong>, "old": "<name>", "new": null }, { "address": <right>, "old": "<label there>", "new": "<name>" }]`.

@@ -2,11 +2,11 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeCopdef } from '../src/lib/json-layout.ts';
-import { normalizeBlocks, planBlocks, applyBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors } from '../src/blocks/blocks-edit.ts';
+import { normalizeBlocks, planBlocks, applyBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors, mentionRewrites } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson } from './helpers.ts';
 import { writeFileSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const known = (b: any) => new Set(Object.values<any>(b).flatMap(m => Object.keys(m)));
 
@@ -163,6 +163,36 @@ describe('blocks: file and add-block', () => {
             const q = await plan(ops, two);
             try { assert.match(q.errors.join('\n'), message); } finally { q.cleanup(); }
         }
+    });
+
+    test('a rename after other file operations keeps them, also in the text that is written (rs1-R19)', async () => {
+        const two = { gfx: { '': { a: { start: 1000, end: 2000, type: 'Bitmap' }, b: { start: 2000, end: 2100, type: 'Bitmap' } } } };
+        const r = await plan([{ op: 'file', name: 'b', remove: true }, { op: 'file', name: 'a', end: 2100 }, { op: 'file', name: 'a', rename: 'title_logo' }], two);
+        try {
+            assert.deepEqual(r.errors, []);
+            assert.deepEqual(r.plan!.w.files, { gfx: { '': { title_logo: { start: 1000, end: 2100, type: 'Bitmap' } } } });
+            // the mentions of the old name are rewritten in the text the spec writes, not in the text on disk
+            const { filesJsonPath, filesText, w } = r.plan!;
+            const doc = join(dirname(filesJsonPath), 'notes.md');
+            writeFileSync(doc, 'a and b\n');
+            const writes = new Map([[filesJsonPath, serializeFiles(w.files, filesText)]]);
+            const changed = mentionRewrites([filesJsonPath, doc], new Map([['a', 'title_logo']]), writes);
+            assert.deepEqual(changed, [doc]);
+            assert.deepEqual(JSON.parse(writes.get(filesJsonPath)!), w.files);
+            assert.equal(writes.get(doc), 'title_logo and b\n');
+        } finally { r.cleanup(); }
+    });
+
+    test('a file rename is refused when names/ names its first byte with the old name (rs1-R19)', async () => {
+        const p = makeProject();
+        writeJson(p.root, 'db-us/files.json', files);
+        writeJson(p.root, 'db-us/names/bank00.json', { 1000: 'a' });
+        const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+        const errors: string[] = [], warnings: string[] = [], log = console.log; console.log = () => {};
+        try {
+            await planBlocks(project, [{ op: 'file', name: 'a', rename: 'title_logo' }], errors, warnings);
+            assert.match(errors.join('\n'), /names\/bank00\.json names its first byte 'a' \(1000\).*rename it with names instead \(\{ "address": 1000, "old": "a", "new": "title_logo" \}\)/);
+        } finally { console.log = log; p.cleanup(); }
     });
 
     test('a file of an unknown type, or one that is not there, is refused', async () => {
