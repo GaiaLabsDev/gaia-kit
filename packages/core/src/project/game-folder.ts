@@ -18,6 +18,7 @@ import type { ViewCodec } from '../views/types';
 import type { ByteExactOptions } from './byte-exact';
 import { fileTypeWarnings } from '../types/resources';
 import { CORE_VERSION } from '../version';
+import { span } from '../utils/timing';
 import addressingModes from '../../snes/addressingModes.json' with { type: 'json' };
 import vectors from '../../snes/vectors.json' with { type: 'json' };
 import headers from '../../snes/headers.json' with { type: 'json' };
@@ -230,6 +231,10 @@ export function readGameManifest(folder: string): GameManifest {
 
 /** Loads one region of a game folder. */
 export async function loadGameFolder(folder: string, region: string, options: GameLoadOptions = {}): Promise<LoadedGame> {
+    return span('load game folder', () => loadGameFolderSpans(folder, region, options));
+}
+
+async function loadGameFolderSpans(folder: string, region: string, options: GameLoadOptions): Promise<LoadedGame> {
     folder = resolve(folder);
     const manifest = readGameManifest(folder);
     const files: Record<string, unknown> = { 'game.json': manifest };
