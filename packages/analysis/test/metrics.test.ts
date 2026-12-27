@@ -10,7 +10,7 @@ import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
-import { commentProblem, measureDocumented, namedThroughParent, PIECE_MAX } from '../src/metrics/documented.ts';
+import { commentProblem, measureDocumented, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import type { MapInput } from '../src/metrics/map.ts';
@@ -531,10 +531,45 @@ describe('Documented', () => {
         assert.equal(commentProblem(24, 3), null);
         assert.match(commentProblem(17, 0)!, /0 of 17 instructions have a comment, the floor is 3/);
         assert.match(commentProblem(24, 2)!, /2 of 24 instructions have a comment, the floor is 3/);
+        assert.equal(commentProblem(40, 1, 8, 16, 12), null, 'brainlord-F13: 12 after the unrolled runs');
+        assert.match(commentProblem(40, 2, 8, 16, 24)!, /2 of 40 instructions have a comment \(24 with each unrolled run as one copy\), the floor is 3/);
+    });
+
+    test('brainlord-F13: an unrolled run, a block 4 times or more in a row whose numbers move by one step, counts as one copy', () => {
+        const body = (lines: string[]) => ['Name {', ...lines.map((l, i) => `    ${l} ; {${i}}`), '}'];
+        const copy = (k: number) => [`LDA #$&gfx+${(k * 0x400).toString(16).toUpperCase()}`, 'STA $D_ptr', `LDA #$${(0x10 + 8 * k).toString(16).toUpperCase()}`, 'STA $72', 'JSL $@Upload'];
+        // 4 copies of 5 instructions with steps $400 and 8: 20 instructions count as 5, the 2 around them stay
+        assert.equal(unrolledInstructions(body(['REP #$20', ...[0, 1, 2, 3].flatMap(copy), 'RTL'])), 7);
+        // 3 copies are too few; a copy with another step, another label or another addressing mode ends the run
+        assert.equal(unrolledInstructions(body([0, 1, 2].flatMap(copy))), 15);
+        assert.equal(unrolledInstructions(body([0, 1, 2, 4].flatMap(copy))), 20, 'the last step is $800');
+        assert.equal(unrolledInstructions(body([...[0, 1, 2].flatMap(copy), ...copy(3).map(l => l.replace('Upload', 'Other'))])), 20);
+        assert.equal(unrolledInstructions(body([...[0, 1, 2].flatMap(copy), ...copy(3).map(l => l.replace('STA $72', 'STA $72,X'))])), 20);
+        // other data in each copy (texts, masks that do not move by one step) is no unrolled run: a comment says what differs
+        assert.equal(unrolledInstructions(body(['#$8000', '#$4000', '#$2000', '#$1000'].flatMap(m => [`BIT ${m}`, 'BEQ loc_000010']))), 8);
+        // one instruction 8 times (a step of 0 too), and sub-labels and comments in between, do not matter
+        assert.equal(unrolledInstructions(body([...Array(8).fill('INY'), 'RTS'])), 2);
+        assert.equal(unrolledInstructions(body(Array(7).fill('LSR'))), 7, 'fewer than 8 instructions in all');
+        assert.equal(unrolledInstructions(['Name {', ...[0, 1, 2, 3].flatMap(k => [`  loc_00000${k}:`, `    STZ $${(0x10 + 2 * k).toString(16)} ; {${k}} clears ${k}`, `    BRA loc_00000${k + 1} ; {${k}}`]), '}']), 2);
+    });
+
+    test('brainlord-F13: a routine short of its floor counts when its unrolled runs count as one copy', () => {
+        const run = [0, 1, 2, 3, 4, 5, 6, 7].flatMap(k => [`    LDA #$${k} ; {${10 * k}}`, `    STA $${(0x20 + 2 * k).toString(16).toUpperCase()} ; {${10 * k + 2}}`]).join('\n');
+        const asm = [`Unrolled {\n    REP #$20 ; {0} sets the 8 words\n${run}\n    RTS ; {90}\n}`, `Plain {\n${Array.from({ length: 18 }, (_, i) => `    NOP ; {${0x100 + i}}`).join('\n')}\n}`].join('\n\n') + '\n';
+        const e = evidence(asm, { Unrolled: [0, 0x100, 'Code'], Plain: [0x100, 0x200, 'Code'] });
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Unrolled: note, Plain: note }, blockNotes: {} });
+        // Unrolled: 18 instructions, 1 comment; counted 4 (REP, LDA, STA, RTS), under the floor's start. Plain: 18 NOPs are one
+        // instruction 18 times with no number, an unrolled run as well
+        assert.deepEqual(d.undocumented.map(p => p.name), []);
+        const lda = asm.replace(/LDA #\$(\d)/g, (_, k) => `LDA #$${'31415926'[Number(k)]}`);
+        const f = evidence(lda, { Unrolled: [0, 0x100, 'Code'] });
+        assert.deepEqual(measureDocumented({ map: f.map, units: f.units, tree: f.tree, partNotes: { Unrolled: note }, blockNotes: {} }).undocumented.map(p => [p.name, p.why]),
+            [['Unrolled', '1 of 18 instructions have a comment, the floor is 3']], 'other data in each copy');
     });
 
     test('a unit counts with a name, a note above the floor and its comments; block notes count nothing', () => {
-        const nops = (from: number, n: number, commented: number) => Array.from({ length: n }, (_, i) => `    NOP ; {${from + i}}${i < commented ? ' a comment' : ''}`).join('\n');
+        // numbers that move by no one step: no unrolled run (brainlord-F13)
+        const nops = (from: number, n: number, commented: number) => Array.from({ length: n }, (_, i) => `    LDA #$${(i * i).toString(16).toUpperCase()} ; {${from + i}}${i < commented ? ' a comment' : ''}`).join('\n');
         const asm = [`Good {\n${nops(0, 12, 3)}\n}`, `Sparse {\n${nops(16, 12, 1)}\n}`, `code_000020 {\n${nops(32, 4, 0)}\n}`, `Thin {\n${nops(48, 4, 0)}\n}`, 'Words [\n  #$0001   ;00\n]', 'Bare [\n  #$0001   ;00\n]'].join('\n\n') + '\n';
         const e = evidence(asm, { Good: [0, 16, 'Code'], Sparse: [16, 32, 'Code'], code_000020: [32, 48, 'Code'], Thin: [48, 64, 'Code'], Words: [64, 80, 'Word'], Bare: [80, 96, 'Word'] });
         const partNotes = { Good: note, Sparse: note, code_000020: note, Thin: 'Waits a frame.', Words: `${note} Each word is one frame.` };
@@ -624,6 +659,7 @@ describe('Documented', () => {
         assert.ok(own.undocumented.some(p => p.name === 'word_000020'));
         assert.equal(own.count.through!.records, 1);
     });
+
 
     test('blazer-F10: a text that a fully documented routine shows counts through it; its own words never', () => {
         const asm = ['Main {\n    LDA $&text_000070 ; {0}\n}', 'Thin {\n    LDA $&text_000078 ; {4}\n}', 'text_000070 `Hello there`', 'text_000078 `Goodbye`',

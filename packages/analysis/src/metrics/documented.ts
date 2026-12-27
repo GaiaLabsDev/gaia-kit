@@ -4,7 +4,8 @@
  *
  *   - a name of its own (not a generated `kind_XXXXXX`),
  *   - a part note above the floor of `audit` (audit/note-floor.ts); a file may have it as its block note,
- *   - for a routine of more than COMMENT_FROM instructions: a line comment for each COMMENT_EVERY instructions.
+ *   - for a routine of more than COMMENT_FROM instructions: a line comment for each COMMENT_EVERY instructions. An
+ *     unrolled run (brainlord-F13, `unrolledInstructions`) counts as one copy of its block.
  *
  * A short code piece may count through its parent instead (blazer-F5, `PIECE_MAX`): see `measureDocumented`. A leaf of an
  * explained data table (`namedThroughParent`, blazer-F4) counts through the table. A data unit that only one explained table
@@ -30,6 +31,9 @@ export const COMMENT_EVERY = 8;
 export const PIECE_MAX = 6;
 /** How many stubs in a row (`_Far` -> `_Entry` -> the routine) a stub may follow to its routine (rs1-F6) */
 export const STUB_HOPS = 4;
+/** brainlord-F13: a block repeated UNROLL_REPEATS times or more in a row, UNROLL_MIN instructions or more in all, is an unrolled run */
+export const UNROLL_REPEATS = 4;
+export const UNROLL_MIN = 8;
 /** The longest lists of a report */
 export const DOCUMENTED_LIST_MAX = 100;
 
@@ -84,10 +88,59 @@ export interface DocumentedInput {
     textDelimiters?: readonly string[];
 }
 
-/** What a routine lacks in comments, or null */
-export function commentProblem(instructions: number, commented: number, every = COMMENT_EVERY, from = COMMENT_FROM): string | null {
-    if (instructions <= from || commented * every >= instructions) return null;
-    return `${commented} of ${instructions} instructions have a comment, the floor is ${Math.ceil(instructions / every)}`;
+/** What a routine lacks in comments, or null. `counted`: the instructions the floor goes by, fewer than `instructions` when unrolled runs count as one copy (brainlord-F13) */
+export function commentProblem(instructions: number, commented: number, every = COMMENT_EVERY, from = COMMENT_FROM, counted = instructions): string | null {
+    if (counted <= from || commented * every >= counted) return null;
+    return `${commented} of ${instructions} instructions have a comment${counted < instructions ? ` (${counted} with each unrolled run as one copy)` : ''}, the floor is ${Math.ceil(counted / every)}`;
+}
+
+const UNROLL_LINE = /^\s+([A-Z]{3})(?=\s|$)\s*([^;]*)/;
+
+/**
+ * brainlord-F13: the instructions of a routine that the comment floor goes by, when each unrolled run counts as one copy of
+ * its block. An unrolled run is a block of instructions that follows itself UNROLL_REPEATS times or more in a row, with
+ * UNROLL_MIN instructions or more in all, where each copy is the one before it with every number moved by the same step:
+ *
+ *   - each instruction of a copy has the mnemonic and the operand of the same instruction of the block, written the same
+ *     way (addressing mode, pointer signs, `,X`), with the same label names;
+ *   - only numbers differ (`$2118`, `#$0010`, `+400`, the address of a generated label `loc_02D246`), and each number
+ *     differs from the copy before by the same step in every copy (a step of 0 too).
+ *
+ * Copies whose data differ (other texts, other masks), or a block that changes from copy to copy, are no unrolled run:
+ * a comment there says what differs. Sub-labels and comments do not matter. Runs are found from the start, the run that
+ * covers the most instructions first; a run ends where a copy differs.
+ */
+export function unrolledInstructions(body: readonly string[]): number {
+    const lines: { shape: string; values: number[] }[] = [];
+    for (const line of body.slice(1)) {
+        const m = line.match(UNROLL_LINE);
+        if (!m) continue;
+        const values: number[] = [];
+        const operand = m[2].trim().replace(/_([0-9A-F]{6})\b/g, (_, hex: string) => (values.push(parseInt(hex, 16)), '_#'))
+            .replace(/[A-Za-z_][A-Za-z0-9_.]*|[0-9A-F]+\b/g, t => /^[0-9A-F]+$/.test(t) ? (values.push(parseInt(t, 16)), '#') : t);
+        lines.push({ shape: `${m[1]} ${operand}`, values });
+    }
+    const n = lines.length, step = (a: number, b: number) => lines[b].values.map((v, k) => v - lines[a].values[k]).join();
+    let counted = n;
+    for (let i = 0; i < n;) {
+        let best = { block: 0, copies: 0 };
+        for (let block = 1; block * UNROLL_REPEATS <= n - i; block++) {
+            let copies = 1;
+            const steps: string[] = [];
+            copy: for (; i + (copies + 1) * block <= n; copies++) {
+                for (let j = 0; j < block; j++) {
+                    const a = i + (copies - 1) * block + j, b = a + block;
+                    if (lines[b].shape !== lines[i + j].shape) break copy;
+                    const s = step(a, b);
+                    if (copies > 1 && s !== steps[j]) break copy;
+                    steps[j] = s;
+                }
+            }
+            if (copies >= UNROLL_REPEATS && copies * block >= UNROLL_MIN && copies * block > best.copies * best.block) best = { block, copies };
+        }
+        if (best.block) { counted -= (best.copies - 1) * best.block; i += best.copies * best.block; } else i++;
+    }
+    return counted;
 }
 
 /**
@@ -179,7 +232,9 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         if (typeof note !== 'string' || !note.trim()) { why.push('no part note'); flags.note = true; }
         else if ((flags.thin = noteProblem(note, p.name, templates))) why.push(flags.thin);
         if (p.code) {
-            const a = p.asmKey ? asm.get(p.asmKey) : undefined, problem = commentProblem(a?.instructions ?? 0, a?.commented ?? 0, comments.every, comments.from);
+            const a = p.asmKey ? asm.get(p.asmKey) : undefined, instructions = a?.instructions ?? 0, commented = a?.commented ?? 0;
+            // brainlord-F13: only a routine short of its floor is searched for unrolled runs
+            const problem = commentProblem(instructions, commented, comments.every, comments.from) && commentProblem(instructions, commented, comments.every, comments.from, unrolledInstructions(a!.body));
             if (problem) { why.push(problem); flags.comments = true; }
         }
         return { why, ...flags };
