@@ -106,12 +106,13 @@ test('mapSanity reports both checks, also without file types', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('asset-parts: a table of palette numbers is listed, and the fix makes it a file (brainlord-F2)', () => {
+test('asset-parts: a table of palette numbers is listed by its name, stays in the block, and leaves the list by a name for what it holds (brainlord-F2)', () => {
     const hits = assetPartHits([part('icon_palettes_08A000', 0x100, 0x180, 'Byte')], {});
     assert.deepEqual(hits.map(h => `${h.label}: ${h.text}`), ['icon_palettes_08A000: 128 bytes, Palette data by its name, Byte']);
+    assert.deepEqual(assetPartHits([part('icon_palette_numbers_08A000', 0x100, 0x180, 'Byte')], {}), []);
     const check = assetChecks([], {}, undefined).find(c => c.id === 'asset-parts')!;
     assert.match(check.fix, /`to-file`/);
-    assert.match(check.fix, /`Binary`, or a file type with a `struct`, for a table of numbers/);
-    assert.match(check.fix, /a part note does not take a part off this list/);
+    assert.match(check.fix, /stays in the block, typed, so that patches can override it/);
+    assert.match(check.fix, /A part note does not take a part off this list/);
     assert.doesNotMatch(check.fix, /leave it/i);
 });

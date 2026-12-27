@@ -1,7 +1,7 @@
 /**
- * Two checks of `audit --sanity` for User's rule that blocks.json describes code and text only, and that every other
- * data is a file with a built-in file type (core guide 10, "Types"): assets, and tables of numbers or records too
- * (`Binary`, or a file type with a `struct`):
+ * Two checks of `audit --sanity` for User's rules that assets are files with a built-in file type (core guide 10,
+ * "Types"), and that tables code reads (pointers, offsets, struct records, numbers) stay asm in blocks so that
+ * patches can override them (core guide 07):
  *
  * - `file-types`: file types whose `type` is not built in, or is `Binary` while their view codec or their name says
  *   what the data is, or contradicts what their view codec reads.
@@ -11,9 +11,10 @@
  * Both guess from names, so they are `read` checks, and they are kept narrow: a name counts only by whole words
  * (`PaletteAnimStep` is palette, `pad_profile` is not filler), and a word that marks an index into such data
  * (ref, pointer, id, index, table, list, load, slot, vram, offset, track, script, ...) takes the part out: this check
- * looks for asset data, and such a name says the part is about other data. That does not make it code: a table of numbers
- * or records becomes a file as well, of type `Binary` or a file type with a `struct`. A part whose name says asset
- * (`icon_palettes` that holds palette numbers) is listed, and the same fix takes it off the list: `to-file`.
+ * looks for asset data, and such a name says the part is a table about other data. User's rule: tables (pointers,
+ * offsets, struct records, numbers that code reads) stay asm in blocks so that patches can override them; only asset
+ * data becomes a file. A table whose name says asset (`icon_palettes` that holds palette numbers) is listed until it
+ * is named for what it holds (`icon_palette_numbers`).
  * Parts under 16 bytes are left out.
  */
 import type { SanityCheck, SanityHit, SanityPart } from './sanity.ts';
@@ -33,7 +34,7 @@ const has = (w: string[], ...any: string[]) => any.some(a => w.includes(a));
 /** Words that say a name is about an index into data, not the data itself */
 const INDEX_WORDS = ['ref', 'refs', 'ptr', 'ptrs', 'pointer', 'pointers', 'id', 'ids', 'index', 'indices', 'table', 'tables', 'list', 'lists',
     'load', 'loads', 'upload', 'uploads', 'slot', 'slots', 'vram', 'dma', 'address', 'addresses', 'offset', 'offsets', 'count', 'size', 'sizes', 'bank', 'directory', 'dir', 'entry', 'entries',
-    'track', 'tracks', 'script', 'scripts'];
+    'track', 'tracks', 'script', 'scripts', 'number', 'numbers', 'num', 'nums'];
 /** Of those, the words that take a part out by its own name also when its struct says asset: a table of pointers to such data */
 const POINTER_WORDS = ['ref', 'refs', 'ptr', 'ptrs', 'pointer', 'pointers', 'id', 'ids', 'index', 'indices', 'vram', 'dma', 'address', 'addresses', 'offset', 'offsets', 'script', 'scripts'];
 /** Smaller parts are left out: a palette line is 16 bytes, and a few bytes are mostly a value code sets */
@@ -120,6 +121,6 @@ export function assetChecks(parts: readonly SanityPart[], structs: Readonly<Reco
             fix: 'Set the built-in type (core guide 10, "Types") with `json`: { "file": "fileTypes", "path": ["<name>", "type"], "set": "<type>" }. A guess from the name that is wrong: leave it Binary and say in the note what it is.' },
         { id: 'asset-parts', level: 'read', what: 'data part(s) in blocks.json that look like graphics, map, palette or sound data', hits: assetPartHits(parts, structs),
             why: 'User\'s rule: blocks describe code and text. Assets are files with a file type, so a program can show and edit them (core guide 07 and 10).',
-            fix: 'Read the part, then make it a file with `to-file` of `blocks`, of a file type with a built-in type: the type of the data for assets (a format with an edge case gets a codec or a struct file type); `Binary`, or a file type with a `struct`, for a table of numbers or records that only names such data (a table of palette numbers). Blocks keep code and text only, so a part note does not take a part off this list.' },
+            fix: 'Read the part. Asset data (the graphics, tile map, palette or sound itself): make it a file with `to-file` of `blocks`, of a file type with the built-in type of the data (a format with an edge case gets a codec or a struct file type). A table that code reads (pointers, offsets, struct records, numbers such as palette numbers or ids) stays in the block, typed, so that patches can override it: rename it for what it holds (`icon_palette_numbers`, `enemy_palette_ids`), and it leaves this list. A part note does not take a part off this list.' },
     ];
 }
