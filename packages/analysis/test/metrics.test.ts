@@ -594,6 +594,25 @@ describe('Documented', () => {
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: {} }).count.through!.texts, 0);
     });
 
+    test('blazer-R9: a text with a name of its own counts when any documented unit refers to it; a generated name does not', () => {
+        // Main passes on its own; code_000004 is a piece in its span (blazer-F5); Pages is a table documented on its own;
+        // Thin has a thin note. Pages and Thin both refer to PageText and text_000098, so neither counts as a record of one table
+        const asm = ['Main {\n    JSR $&code_000004 ; {0}\n}', 'code_000004 {\n    LDA $&PieceText ; {4}\n    LDA $&text_000078 ; {7}\n}', 'Thin {\n    LDA $&ByThin ; {16}\n    LDA $&PageText ; {17}\n    LDA $&text_000098 ; {18}\n}',
+            'Pages [\n  &PageText   ;00\n  &text_000098   ;02\n]', 'PieceText `Hello there`', 'text_000078 `Goodbye`', 'ByThin `Alone`', 'PageText `Page one`', 'text_000098 `Page two`',
+            'Noted `Noted text`', 'Other {\n    LDA $&Noted ; {20}\n}'].join('\n\n') + '\n';
+        const blocks: Record<string, [number, number, string]> = {
+            Main: [0, 16, 'Code'], Thin: [16, 20, 'Code'], Other: [20, 24, 'Code'], Pages: [0x60, 0x68, '&Text'], PieceText: [0x68, 0x70, 'Text'], text_000078: [0x78, 0x80, 'Text'],
+            ByThin: [0x80, 0x88, 'Text'], PageText: [0x88, 0x90, 'Text'], text_000098: [0x98, 0xA0, 'Text'], Noted: [0xA0, 0xA8, 'Text'],
+        };
+        const e = evidence(asm, blocks, { 0: [0x20] }, { offsets: new Map([...Object.entries(blocks).map(([n, b]) => [n, b[0]] as [string, number]), ['code_000004', 4]]) });
+        const partNotes = { Main: note, Thin: 'Shows a text.', Pages: note, Other: note, Noted: 'A text.' };
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: {}, textDelimiters: ['`'] });
+        // PieceText: a piece documented through Main shows it. PageText: a table documented on its own refers to it.
+        // text_000078 and text_000098: the same, but generated names. ByThin: only a routine with a thin note. Noted: a thin note of its own
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['ByThin', 'Noted', 'Thin', 'text_000078', 'text_000098']);
+        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2 });
+    });
+
     test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ load }) => {
         const r = await measureRegion(await load());
         assert.equal(r.format, 2);

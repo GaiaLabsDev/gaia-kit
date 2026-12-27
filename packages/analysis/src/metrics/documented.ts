@@ -8,8 +8,9 @@
  *
  * A short code piece may count through its parent instead (blazer-F5, `PIECE_MAX`): see `measureDocumented`. A leaf of an
  * explained data table (`namedThroughParent`, blazer-F4) counts through the table. A data unit that only one explained table
- * refers to counts through that table (terranigma-F6), and a text that a fully documented routine shows counts through the
- * routine (blazer-F10): see `measureDocumented`. None of these rules makes a unit a parent for another.
+ * refers to counts through that table (terranigma-F6), a text that a fully documented routine shows counts through the
+ * routine (blazer-F10), and a text with a name of its own counts when any documented unit refers to it (blazer-R9): see
+ * `measureDocumented`. None of these rules makes a unit a parent for another.
  *
  * Block notes of blocks.json and notes on sub-labels count nothing. The metric measures that the explaining was done,
  * never that it is right: that is what Accuracy and reviews are for.
@@ -46,7 +47,8 @@ export interface DocumentedCount {
     /** Units that miss nothing but a name of their own (a note above the floor and their comments): `onlyName` lists them */
     onlyName?: number;
     /** Units that fail their own test and count through a parent, by rule: a code piece (blazer-F5), a leaf of an explained
-     *  table (blazer-F4), a record that only one explained table refers to (terranigma-F6), a text a documented routine shows (blazer-F10) */
+     *  table (blazer-F4), a record that only one explained table refers to (terranigma-F6), a text a documented routine shows (blazer-F10)
+     *  or, with a name of its own, any documented unit refers to (blazer-R9) */
     through?: { pieces: number; leaves: number; records: number; texts: number };
     /** The rule this report was measured with */
     rule: { noteWords: number; commentEvery: number; commentFrom: number };
@@ -106,6 +108,10 @@ export function commentProblem(instructions: number, commented: number, every = 
  * A text (blazer-F10: a data unit whose label line opens a string, `textDelimiters`) that fails its own test still counts
  * when at least one code unit that passes the whole test on its own refers to it. Other references do not matter. Its own
  * words never count.
+ *
+ * blazer-R9: a text with a name of its own (no generated `kind_XXXXXX`) and no part note counts as well when any unit that
+ * counts as documented by the rules above refers to it: a code piece through its parent, a table on its own, a record. Its
+ * words are readable; the name is what it must bring itself. A text with a generated name never counts this way.
  *
  * Strict: a parent passes on its own. A unit that counts through a parent is never the parent of another. Named does not
  * change with these two rules: only leaves of explained tables count as named through a parent.
@@ -203,13 +209,21 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         return textDelimiters.some(d => d && line.startsWith(d));
     };
     const shownByRoutine = (i: number) => isText(i) && fromOf(i).some(at => at !== undefined && list[at].code && missed[at].why.length === 0);
+    // a leaf, record or text with a note of its own that fails the test stays undocumented: its note is to repair, not to hide
+    const rules = list.map((p, i) => !missed[i].why.length ? null : throughParent(i) ? 'pieces' as const : p.asmKey === null || !missed[i].note ? undefined : leaves.has(p.asmKey) ? 'leaves' as const
+        : p.code || p.file ? undefined : throughTable(i) ? 'records' as const : shownByRoutine(i) ? 'texts' as const : undefined);
+    // blazer-R9: a text with a name of its own that any unit documented by the rules above refers to (a piece through its
+    // parent, a table on its own). Its words are readable; a generated name never counts this way
+    const documentedBefore = rules.map(r => r !== undefined);
+    for (const [i, p] of list.entries()) {
+        if (rules[i] !== undefined || p.asmKey === null || p.code || p.file || !missed[i].note || missed[i].name || !isText(i)) continue;
+        if (fromOf(i).some(at => at !== undefined && at !== i && documentedBefore[at])) rules[i] = 'texts';
+    }
     for (const [i, p] of list.entries()) {
         const { why, thin } = missed[i], unnamed = missed[i].name;
         const side = p.code ? count.code : count.data;
         side.of += p.bytes; count.of += p.bytes;
-        // a leaf, record or text with a note of its own that fails the test stays undocumented: its note is to repair, not to hide
-        const rule = !why.length ? null : throughParent(i) ? 'pieces' : p.asmKey === null || !missed[i].note ? undefined : leaves.has(p.asmKey) ? 'leaves'
-            : p.code || p.file ? undefined : throughTable(i) ? 'records' : shownByRoutine(i) ? 'texts' : undefined;
+        const rule = rules[i];
         if (rule !== undefined) {
             good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes;
             if (rule) count.through![rule]++;
