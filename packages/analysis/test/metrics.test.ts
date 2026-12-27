@@ -143,6 +143,20 @@ describe('Accuracy', () => {
         assert.deepEqual(e.disputed.map(f => f.name), ['words', 'Odd']);
     });
 
+    test('the typed table right after a call to a routine of inlineTables.json is referred to and reached; the call does not go on (robotrek-R8)', () => {
+        const asm = 'Main {\n    JSR $&Jump ; {0}\n}\n\ntable [\n  &A   ;00\n  &B   ;01\n]\n\nJump {\n    RTS ; {16}\n}\n\nA {\n    JSR $&Jump ; {48}\n    RTS ; {51}\n}\n\nB {\n    RTS ; {56}\n}\n';
+        const blocks: Record<string, [number, number, string]> = { Main: [0, 3, 'Code'], table: [3, 7, '&Code'], Jump: [16, 17, 'Code'], A: [48, 52, 'Code'], B: [56, 57, 'Code'] };
+        const bytes = { 0: [0x20, 0x10, 0x80], 16: [0x60], 48: [0x20, 0x10, 0x80], 51: [0x60], 56: [0x60] };
+        const before = evidence(asm, blocks, bytes);
+        assert.deepEqual(before.at(0, 16, 3, 48, 56), [REFERENCE, REFERENCE, NOTHING, NOTHING, NOTHING]);
+        assert.deepEqual(before.unreferenced.map(f => f.name), ['table']);
+        const e = evidence(asm, blocks, bytes, { inlineTables: ['Jump', 'Gone'] });
+        assert.deepEqual(e.at(3, 5, 48, 56), [REFERENCE, REFERENCE, REFERENCE, REFERENCE], 'the table, and the routines it points at');
+        assert.deepEqual(e.at(51), [NOTHING], 'a call to the routine with code right after it: no table, and it does not go on');
+        assert.deepEqual(e.unreferenced, []);
+        assert.deepEqual(e.inline, { calls: 2, tables: 1, unknown: ['Gone'] });
+    });
+
     test('a COP command that ends the script ends the code', () => {
         const asm = 'Main {\n    COP [09] ; {0}\n    NOP ; {2}\n}\n';
         assert.deepEqual(evidence(asm, { Main: [0, 3, 'Code'] }, { 0: [2, 9] }).at(0, 2), [REFERENCE, NOTHING]);
