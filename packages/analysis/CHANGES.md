@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · brainlord-F2 · audit --sanity
+The fix of `asset-parts` no longer says to leave a table that only names asset data (a table of palette numbers) in blocks with a note. User's rule: blocks describe code and text only; every other table is a file of a built-in type, a table of numbers or records too (`Binary`, or a file type with a `struct`). A part note does not take a part off the list; `to-file` does. Which parts are listed is unchanged. Core guides 07 and 10 say the same.
+Run: `npm run audit -- --game=<game> --sanity --region=<region>`. Expect: the `asset-parts` fix "make it a file with `to-file` ... `Binary`, or a file type with a `struct`, for a table of numbers"; after a `to-file` of such a part (brainlord us `icon_palettes_08xxxx`), the count falls by one.
+
 ## 2026-12-27 · rebuild, structs
 A list of plain values inside a record (`Byte[@0]`, `Byte[2]`) no longer takes away the delimiter of the untyped list the record stands in: when such a record was the last of a delimited list, the rebuild dropped the list's end byte (`02 07 08 09 FF` became `02 07 08 09`). No region that passed before changes.
 Run: `npm test <game>`. Expect: the same PASS as before; a struct with a counted member as the last record of a list now rebuilds byte-exact.
