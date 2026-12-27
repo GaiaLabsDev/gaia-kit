@@ -123,7 +123,7 @@ Read-only. Four numbers for a region, never added up, because each can be high w
 
 ```
 metrics                  the numbers, and the first places of each list (--top=N)
-metrics --json=<path>    the full report: every list, the numbers per group, a picture of the ROM
+metrics --json=<path>    the full report: every list (the largest 100 of a longer one), the numbers per group, a picture of the ROM
 metrics --test=pass      put the result of the byte-exact test into the report
 metrics --traces=<dir>   other traces than metrics/<game>/traces
 ```
@@ -140,7 +140,7 @@ Work from its lists; each one names the places:
 - **Disputed:** the bytes speak against the type. A trace ran bytes typed as data, code holds a `WDM` or `STP`, or a `BRK` in a game whose BRK vector leads nowhere, or a file does not unpack. Settle these first.
 - **Does not fit:** reached, but the end or the type is wrong. Most are one record too long or too short.
 - **Undocumented, the largest first:** each unit with what it misses: a name, a note, a note above the floor, comments. **Thin notes** are those that miss only the floor of their note: the cheapest to raise. `audit` counts the notes below the floor too.
-- **Nothing refers to it:** typed data without a reference. Mostly the map lacks a link, not the data a use: a pointer that is still a number (`labels`, `rewrites`, a pointer type in a struct), or a `chain`. Whole areas behind one missing link stay unverified, so the largest places come first.
+- **Nothing refers to it:** typed data without a reference. Mostly the map lacks a link, not the data a use: a pointer that is still a number (`labels`, `rewrites`, a pointer type in a struct), or a `chain`. Whole areas behind one missing link stay unverified, so the largest places come first. Every place is listed, however small; a report keeps the largest 100, and "... N more" says when the count holds more.
 
 Low accuracy is not a wrong map. It says that nothing shows yet that the map is right. Do not raise a number by typing `Binary` as `Byte`: Mapped goes up and accuracy down, and the change is in the history.
 
