@@ -177,9 +177,9 @@ Example, the thinker lists of Illusion of Gaia (`rewrites.json`: `"845810": 8458
 
 Keep a list, for example `docs/code/unknown-data.md`, generated from the database. RS1's has the columns part, block, address, size, entropy, type, reason and earlier note. It lists 74 parts with 27,000 bytes.
 
-Before a part goes on the list: search for direct and computed references, watch it with a read breakpoint during a sweep, try decoding it as code, text and graphics, and check the known codecs. Then type it `Byte`, give a reason ("no reader found", "fill: all `$FF`", "read at computed offsets, layout open"), and leave it where it is.
+Before a part goes on the list: search for direct and computed references, watch it with a read breakpoint during a sweep, try decoding it as code, text and graphics, and check the known codecs. Then leave it `Binary`, give it a part note with the reason ("no reader found", "read at computed offsets, layout open"), and leave it where it is. Real padding of one value is `Filler`.
 
-Changing `Binary` to `Byte` without a reason only hides the gap.
+Do not change `Binary` to `Byte` or `Word`: a bare array of 64 bytes or more counts as not mapped all the same, and as a raw block ([04](04-workflow-and-gates.md#mapped-accuracy-named)). It hides the gap and changes no number.
 
 ## Checks
 

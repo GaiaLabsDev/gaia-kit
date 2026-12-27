@@ -58,6 +58,24 @@ describe('Mapped', () => {
         assert.deepEqual(mixedFillers(map, rom), ['junk']);
         assert.equal(buildMap(input({ size: 0x20000, memoryMode: 'Hi', files, mixedFillers: new Set(['junk']) })).binary, 16);
     });
+
+    test('a file whose type reads as Binary, and a bare Byte or Word array of 64 bytes or more, count as not mapped', () => {
+        const map = buildMap(input({
+            blocks: { g: {
+                big: { start: 0, end: 0x100, type: 'Word' }, small: { start: 0x100, end: 0x13F, type: 'Byte' },
+                ptrs: { start: 0x200, end: 0x300, type: '&Word' }, rec: { start: 0x300, end: 0x400, type: 'Stat' },
+                hex: { start: 0x400, end: 0x500, type: 'Binary' },
+            } },
+            files: { g: { '': { res: { start: 0x1000, end: 0x1100, type: 'PackedResource' }, pic: { start: 0x1100, end: 0x1200, type: 'Tiles' } } } },
+            fileTypes: { PackedResource: { type: 'Binary' }, Tiles: { type: 'Bitmap' } },
+        }));
+        assert.equal(map.arrays, 0x100, 'the Word array; the Byte array of 63 bytes still counts');
+        assert.equal(map.opaque, 0x100);
+        assert.equal(map.binary, 0x100);
+        assert.equal(map.mapped, 0x3F + 0x100 + 0x100 + 0x100 + 64);
+        assert.deepEqual(map.rawBlocks.map(b => [b.name, b.kind]), [['big', 'array'], ['hex', 'binary'], ['res', 'opaque']]);
+        assert.equal(map.typed[0x10], 0);
+    });
 });
 
 describe('filler with more than one value (terranigma-F3)', () => {
@@ -112,7 +130,7 @@ describe('filler with more than one value (terranigma-F3)', () => {
         const after = await measureRegion(await load());
         assert.deepEqual([after.mapped.bytes - before.mapped.bytes, after.lists.mixedFillers, after.lists.fillerChecks?.[0].counted], [0x100, [], true]);
         assert.match(printMetrics(after).join('\n'), /nobody uses, counted as mapped: 1\n    filler_7000: no run and no read in us-run\.json/);
-        assert.deepEqual(mappedOf(folder, 'us', after), { bytes: after.mapped.bytes, binary: after.mapped.binary, of: 0x8000 });
+        assert.deepEqual(mappedOf(folder, 'us', after), { bytes: after.mapped.bytes, binary: after.mapped.binary, of: 0x8000, opaque: 0, arrays: 0 });
 
         // the trace read it after all: Binary again
         flags.fill(2, 0x7040, 0x7041);
@@ -349,6 +367,8 @@ async function withGame(blocks: object, fn: (game: { root: string; folder: strin
         writeJson(root, 'games/toy/game.json', { format: 1, id: 'toy', title: 'Toy', version: '0.1.0', credits: [], regions: { us: { sha1 } } });
         writeJson(root, 'games/toy/regions/us/config.json', { memoryMode: 'Lo', cpuMode: 'Slow', chipset: 0, ramSize: 0, countryCode: 1, developerId: 1, gameTitle: 'TOY', gameVersion: 0, compression: null, emulationReset: 0x8000 });
         writeJson(root, 'games/toy/regions/us/blocks.json', blocks);
+        // a struct of one number: a bare Byte or Word array of 64 bytes or more counts as not mapped
+        writeJson(root, 'games/toy/regions/us/structs.json', { Pad: { types: ['Byte'] }, Pair: { types: ['Word'] } });
         writeJson(root, 'games/toy/regions/us/fileTypes.json', { Assembly: { extension: 'asm', type: 'Assembly', isBlock: true } });
         mkdirSync(join(root, 'local'), { recursive: true });
         writeFileSync(join(root, 'local/toy.sfc'), rom);
@@ -367,7 +387,7 @@ describe('a whole region', () => {
         assert.deepEqual(r.cells, ['.'.repeat(64)]);
     }));
 
-    test('data nothing refers to is listed however small, and a list says when the report keeps only its largest (blazer-R7)', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, lost: { start: 0x20, end: 0x28, type: 'Byte' }, rest: { start: 0x28, end: 0x7FC0, type: 'Byte' } } } } }, async ({ load }) => {
+    test('data nothing refers to is listed however small, and a list says when the report keeps only its largest (blazer-R7)', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, lost: { start: 0x20, end: 0x28, type: 'Byte' }, rest: { start: 0x28, end: 0x7FC0, type: 'Pad' } } } } }, async ({ load }) => {
         const r = await measureRegion(await load());
         assert.deepEqual(r.lists.unreferencedData.map(f => [f.name, f.bytes]), [['rest', 0x7F98], ['lost', 8]]);
         assert.equal(r.unreferenced.places, 2);
@@ -384,14 +404,14 @@ describe('a whole region', () => {
         assert.equal(r.verified.byReference, 7, 'the loop and the routine it calls');
         assert.deepEqual([r.stage, r.test, r.folder, r.documented.described.ofBlocks], ['started', 'pass', 'abc', 1]);
         // without the ROM, the number is the same
-        assert.deepEqual(mappedOf(folder, 'us', r), { bytes: r.mapped.bytes, binary: r.mapped.binary, of: 0x8000 });
+        assert.deepEqual(mappedOf(folder, 'us', r), { bytes: r.mapped.bytes, binary: r.mapped.binary, of: 0x8000, opaque: 0, arrays: 0 });
         const text = JSON.stringify(r);
         assert.ok(!/EAEA|234,234/.test(text), 'no bytes of the ROM');
         await extract(false);
         await assert.rejects(measureRegion(await load()), /no address tags/);
     }));
 
-    test('a review counts until its part changes, and verifies only with a reason', () => withGame({ g: { a: { parts: { main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Byte' } } } } }, async ({ root, folder, load }) => {
+    test('a review counts until its part changes, and verifies only with a reason', () => withGame({ g: { a: { parts: { main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ root, folder, load }) => {
         const review = (names: string[], options: object) => load().then(p => quiet(() => runReview(p, names, { date: '2026-12-26', ...options })));
         assert.equal((await review(['nope'], { by: 'x' })).value, false);
         assert.equal((await review(['rest'], {})).value, false, 'nobody named');
@@ -410,14 +430,14 @@ describe('a whole region', () => {
         const moved = renamedReviews(await load(), new Map([['rest', 'noise_table'], ['other', 'x']]))!;
         assert.deepEqual([moved.count, Object.keys(JSON.parse(moved.text))], [1, ['main', 'noise_table']]);
         assert.equal(renamedReviews(await load(), new Map([['other', 'x']])), null);
-        writeJson(root, 'games/toy/regions/us/blocks.json', { g: { a: { parts: { main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Word' } } } } });
+        writeJson(root, 'games/toy/regions/us/blocks.json', { g: { a: { parts: { main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pair' } } } } });
         assert.equal((await measureRegion(await load())).verified.byReview, 0);
         assert.match((await review([], { list: true })).out, /rest .*VOID/);
         assert.equal((await review(['rest'], { remove: true })).value, true);
         assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(folder, 'notes/us/reviews.json'), 'utf-8'))), ['main']);
     }));
 
-    test('names takes the record of a part along', () => withGame({ g: { a: { parts: { a: { start: 0, end: 0x20, type: 'Code' }, byte_008020: { start: 0x20, end: 0x7FC0, type: 'Byte' } } } } }, async ({ root, folder, load, extract }) => {
+    test('names takes the record of a part along', () => withGame({ g: { a: { parts: { a: { start: 0, end: 0x20, type: 'Code' }, byte_008020: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ root, folder, load, extract }) => {
         const list = async () => quiet(await load().then(p => () => runReview(p, [], { list: true }))).out;
         const said = quiet(await load().then(p => () => runReview(p, ['byte_008020'], { by: 'agent-1', verified: 'Read in a hex viewer: it is the noise table.' })));
         assert.match(said.out, /verified: "Read in a hex viewer: it is the noise table\." \(stored as you see it here/, 'the reason is echoed as stored');
@@ -574,7 +594,7 @@ describe('Documented', () => {
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: {} }).count.through!.texts, 0);
     });
 
-    test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Byte' } } } } }, async ({ load }) => {
+    test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ load }) => {
         const r = await measureRegion(await load());
         assert.equal(r.format, 2);
         assert.deepEqual([r.documented.bytes, r.documented.of, r.documented.ofUnits], [0, 0x7FC0, 5]);

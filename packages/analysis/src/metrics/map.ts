@@ -5,6 +5,10 @@
  * A byte belongs to the most specific entry that covers it: its part in blocks.json, then an entry of types.json inside
  * that part, then a file of files.json, then the header of the cartridge. It counts once, and only when its type says
  * what it is: `Binary` and `Unknown` say "nobody has looked".
+ *
+ * Two more say no more than that, and count the same (the standard of "mapped", 2026-12-27): a file whose file type
+ * reads as `Binary` (`PackedResource`, `Packed`: the codec is known, what it unpacks to is not), and a part or entry of
+ * types.json that is a bare `Byte` or `Word` array of `RAW_ARRAY_MIN` bytes or more: hex with a count, not a struct.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,6 +42,8 @@ export interface MapInput {
     extendedHeader: boolean;
     /** Filler files and parts that hold more than one byte value: what is in them is not known. Only the ROM shows this */
     mixedFillers?: ReadonlySet<string>;
+    /** fileTypes.json: the type each file type reads as. A file whose type reads as `Binary` or `Unknown` is opaque */
+    fileTypes?: Record<string, { type?: string }>;
 }
 
 export interface RomMap {
@@ -50,10 +56,22 @@ export interface RomMap {
     mapped: number;
     binary: number;
     header: number;
+    /** Bytes of files whose type reads as Binary, and of bare Byte or Word arrays of RAW_ARRAY_MIN bytes or more. Not in `mapped`, not in `binary` */
+    opaque: number;
+    arrays: number;
+    /** The raw entries of RAW_ARRAY_MIN bytes or more, by their own bytes: what the gate counts and the report lists */
+    rawBlocks: RawBlock[];
 }
+
+export interface RawBlock { name: string; at: number; bytes: number; type: string; kind: 'binary' | 'opaque' | 'array' }
+
+/** From this many bytes of its own an entry of raw bytes is a block: a bare Byte or Word array no longer counts as mapped, and the gate counts it */
+export const RAW_ARRAY_MIN = 64;
 
 /** A type that says "nobody has looked", also as the target of a pointer table, which shares its part with what it points at */
 export const isRawType = (type: string): boolean => /^[&@*^~]*(?:Binary|Unknown)(?![\w-])/.test(type);
+/** A bare array of numbers, without a pointer sign or a struct: `Byte`, `Word`, also with a bank or a count */
+export const isBareArray = (type: string): boolean => /^(?:Byte|Word)(?![\w-])/.test(type);
 export const isFiller = (type: string): boolean => /^[&@*^~]*Filler(?![\w-])/.test(type);
 
 /** The header and the vectors: $FFB0 or $FFC0 to $FFFF in bank 0 of the CPU */
@@ -102,10 +120,18 @@ export function buildMap(input: MapInput): RomMap {
 
     const owner = new Uint32Array(size), known = new Uint8Array(size);
     entries.forEach((e, i) => { for (const [s, t] of e.ranges) owner.fill(i + 1, Math.max(0, s), Math.min(size, t)); });
-    const says = entries.map(e => !isRawType(e.type) && !(isFiller(e.type) && input.mixedFillers?.has(e.name)));
-    let mapped = 0, binary = 0;
-    for (let i = 0; i < size; i++) if (owner[i]) { if (says[owner[i] - 1]) { known[i] = 1; mapped++; } else binary++; }
-    return { entries, owner, typed: known, mapped, binary, header: to <= size ? to - from : 0 };
+    const own = new Uint32Array(entries.length);
+    for (let i = 0; i < size; i++) if (owner[i]) own[owner[i] - 1]++;
+    const opaqueFile = (e: MapEntry) => e.source === 'file' && isRawType(String(input.fileTypes?.[e.type]?.type ?? ''));
+    // 0 says what it is, 1 Binary, 2 an opaque file, 3 a bare array
+    const kind = entries.map((e, i) => isRawType(e.type) || (isFiller(e.type) && input.mixedFillers?.has(e.name)) ? 1
+        : opaqueFile(e) ? 2 : e.source !== 'file' && isBareArray(e.type) && own[i] >= RAW_ARRAY_MIN ? 3 : 0);
+    const counts = [0, 0, 0, 0];
+    for (let i = 0; i < size; i++) if (owner[i]) { const k = kind[owner[i] - 1]; counts[k]++; if (!k) known[i] = 1; }
+    const rawBlocks: RawBlock[] = [];
+    entries.forEach((e, i) => { if (kind[i] && own[i] >= RAW_ARRAY_MIN) rawBlocks.push({ name: e.name, at: e.start, bytes: own[i], type: e.type, kind: (['binary', 'binary', 'opaque', 'array'] as const)[kind[i]] }); });
+    rawBlocks.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
+    return { entries, owner, typed: known, mapped: counts[0], binary: counts[1], opaque: counts[2], arrays: counts[3], rawBlocks, header: to <= size ? to - from : 0 };
 }
 
 /** Whether the map says more than the header, which comes from the ROM itself: from here on a region is `started` */
@@ -121,12 +147,17 @@ export function readMapInput(gameDir: string, region: string, size: number, mixe
         const { extends: base, own } = regions[name], mine = read(`regions/${name}/config.json`);
         return base === undefined || own?.includes('config') ? mine : { ...config(base), ...mine };
     };
+    // a region takes the file types of the one it extends, its own win
+    const fileTypes = (name: string): Record<string, { type?: string }> => {
+        const { extends: base, own } = regions[name], mine = read(`regions/${name}/fileTypes.json`);
+        return base === undefined || own?.includes('fileTypes') ? mine : { ...fileTypes(base), ...mine };
+    };
     const { memoryMode, developerId } = config(region), dir = `regions/${region}`, names: number[] = [];
     if (existsSync(join(gameDir, dir, 'names'))) for (const file of readdirSync(join(gameDir, dir, 'names'))) if (file.endsWith('.json')) {
         for (const at of Object.keys(read(`${dir}/names/${file}`))) if (/^\d+$/.test(at)) names.push(Number(at));
     }
     return {
-        memoryMode, size, blocks: read(`${dir}/blocks.json`), files: read(`${dir}/files.json`), types: read(`${dir}/types.json`), names,
+        memoryMode, size, blocks: read(`${dir}/blocks.json`), files: read(`${dir}/files.json`), types: read(`${dir}/types.json`), names, fileTypes: fileTypes(region),
         extendedHeader: developerId === 51, mixedFillers: new Set(mixedFillers),
     };
 }
