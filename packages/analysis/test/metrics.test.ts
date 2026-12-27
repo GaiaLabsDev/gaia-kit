@@ -10,7 +10,7 @@ import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
-import { commentProblem, measureDocumented, namedThroughParent } from '../src/metrics/documented.ts';
+import { commentProblem, measureDocumented, namedThroughParent, PIECE_MAX } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import type { MapInput } from '../src/metrics/map.ts';
@@ -496,6 +496,20 @@ describe('Documented', () => {
         assert.deepEqual(['Steps', 'Plain', 'Thin', 'Main', 'word_000010'].map(d.explained), [true, false, false, true, false], 'a name of its own and a note above the floor');
         // Plain has no note, Thin a thin one, Main is code: a data label in a code part, and a code piece, keep their own test
         assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], ['chunk\nword_000010']);
+    });
+
+    test('blazer-F5: a code piece of 6 instructions or fewer that only its fully documented parent reaches counts through it', () => {
+        const nops = (from: number, n: number) => Array.from({ length: n }, (_, i) => `    NOP ; {${from + i}}`).join('\n');
+        const asm = ['Script {\n    NOP ; {0}\n    JSR $&code_000010 ; {1}\n}', 'code_000010 {\n    JSR $&code_000018 ; {16}\n}', `code_000018 {\n${nops(24, PIECE_MAX - 1)}\n}`, `Tail {\n${nops(30, 1)}\n}`,
+            `code_000020 {\n${nops(32, PIECE_MAX + 1)}\n}`, `code_000030 {\n${nops(48, 1)}\n}`, `code_000038 {\n${nops(56, 1)}\n}`, 'Other {\n    JSR $&code_000030 ; {64}\n}', `Bare {\n${nops(80, 1)}\n}`, `code_000058 {\n${nops(88, 1)}\n}`].join('\n\n') + '\n';
+        const blocks: Record<string, [number, number, string]> = { Script: [0, 64, 'Code'], Other: [64, 80, 'Code'], Bare: [80, 96, 'Code'] };
+        const e = evidence(asm, blocks, { 1: [0x20], 16: [0x20], 64: [0x20] }, { offsets: new Map([...Object.entries(blocks).map(([n, b]) => [n, b[0]] as [string, number]), ['Tail', 30]]) });
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Script: note, Other: note, Bare: 'Waits.', Tail: 'Ends.' }, blockNotes: {} });
+        // in Script's span: code_000010 (only Script calls it), code_000018 (only a piece of the span calls it), Tail (a name and
+        // a thin note). code_000020 has PIECE_MAX + 1 instructions and ends the span: code_000038 after it has no parent, and
+        // Other calls code_000030. Bare, the parent of code_000058, has a thin note itself
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Bare', 'code_000020', 'code_000030', 'code_000038', 'code_000058']);
+        assert.deepEqual([d.count.units, d.count.ofUnits, d.count.missing.name], [5, 10, 4]);
     });
 
     test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Byte' } } } } }, async ({ load }) => {

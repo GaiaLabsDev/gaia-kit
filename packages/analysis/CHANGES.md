@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · blazer-F5 · metrics
+Documented counts a short code piece through its parent, strictly: a code unit of 6 instructions or fewer that fails the test on its own counts when it lies in the span of a parent that passes the whole test on its own (name, note above the floor, comments) and every reference to it comes from that span. The span is the parent and the units right after it in the same part that are such pieces or data with a generated name; any other unit, and the end of the part, ends it. A piece that something else calls, or that follows an undocumented routine, still needs its own name and note. Named does not change for code. Name and note internal branch targets where you can; when that would be a large amount of work for little gain, write a `concern` with the counts and pause that pass until User answers. Core guides 04 (Documented) and 14.
+Run: `npm run metrics blazer us`. Expect: `Documented 86.6 %  2963 of 6107 units`, code 54.7 % (85.9 %, 2262 units, code 47.4 % before); `missing: ... 557 a note above the floor` (1252 before).
+
 ## 2026-12-27 · blazer-F4 · metrics
 Named counts a leaf of an explained data table as named through the table: a top-level label with a generated name (`word_`, `animframe_`, `paletteanimstep_`, ...) that is no code label and starts inside a part of blocks.json whose type is not `Code`, when that part's own label has a name of its own and a note above the floor of Documented. Such leaves have no honest name but an index: leave them numbered. Code pieces still need names of their own; Documented does not change. Core guide 04, "Mapped, accuracy, named".
 Run: `npm run metrics blazer us`. Expect: `Named 98.3 %  5994 of 6100 labels` (76.4 %, 4662, before); a table without a note above the floor keeps its leaves unnamed.
