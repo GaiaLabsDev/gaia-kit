@@ -63,8 +63,9 @@ The `type` of a file type says what its data is. Extraction and rebuild do not r
 | `Music` | Sequences and songs | sound |
 | `Sound` | Samples (BRR), sample directories, sound effects | sound |
 | `SoundProgram` | Uploads to the sound CPU: the SPC700 driver, its tables and other code or data sent to it | sound |
+| `Input` | Recorded controller input, one pad state per frame or per step: attract demos, replays. Counts as mapped, like the other types; the player that reads it goes in its `partNotes` | binary |
 | `Filler` | Free space and padding that nothing reads, often with `pinnedOnly`. Counts as mapped when it is one byte value throughout; with more values only after a trace check ([04](04-workflow-and-gates.md#mapped-accuracy-named)) | filler |
-| `Binary` | Data whose kind is not known yet. Its `partNotes` say what it is believed to be, and why ("read by the demo player, probably pad input") | binary |
+| `Binary` | Data whose kind is not known yet. Its `partNotes` say what it is believed to be, and why ("read by the title code, probably a table of offsets") | binary |
 | `Assembly` | The file type with `isBlock`: the extracted blocks. Not for files | – |
 | `Patch` | The file type with `isPatch`: patches | – |
 | `Transform` | Reserved for transform files | – |

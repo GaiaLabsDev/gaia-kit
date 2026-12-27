@@ -27,8 +27,8 @@ export function words(name: string): string[] {
     return name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 }
 
-/** Core's BinType (core guide 10, "Types"); kept here so that this check runs with a core from before Filler and SoundProgram */
-const BUILT_IN_FILE_TYPES = ['Bitmap', 'Tilemap', 'Tileset', 'Palette', 'Sound', 'Music', 'SoundProgram', 'Meta17', 'Spritemap', 'Filler', 'Assembly', 'Patch', 'Transform', 'Binary'];
+/** Core's BinType (core guide 10, "Types"); kept here so that this check runs with a core from before Filler, SoundProgram and Input */
+const BUILT_IN_FILE_TYPES = ['Bitmap', 'Tilemap', 'Tileset', 'Palette', 'Sound', 'Music', 'SoundProgram', 'Meta17', 'Spritemap', 'Input', 'Filler', 'Assembly', 'Patch', 'Transform', 'Binary'];
 
 const has = (w: string[], ...any: string[]) => any.some(a => w.includes(a));
 
@@ -46,6 +46,7 @@ export function typeOfName(name: string, strict: boolean): string | undefined {
     const w = words(name);
     if (has(w, 'spc', 'apu') || has(w, 'driver') && (strict || has(w, 'sound', 'audio', 'music'))) return 'SoundProgram';
     if (has(w, 'filler', 'padding')) return 'Filler';
+    if (!strict && (has(w, 'input', 'inputs', 'joypad', 'replay', 'replays') || has(w, 'demo') && has(w, 'pad', 'key', 'keys', 'button', 'buttons'))) return 'Input';
     if (has(w, 'palette', 'palettes', 'pal', 'cgram', 'color', 'colors', 'colour', 'colours')) return 'Palette';
     if (has(w, 'spritemap', 'spritemaps', 'oam') || has(w, 'sprite', 'sprites') && has(w, 'set', 'sets', 'frame', 'frames', 'layout', 'layouts', 'map', 'maps', 'piece', 'pieces')) return 'Spritemap';
     if (has(w, 'song', 'songs', 'music', 'bgm') || !strict && has(w, 'sequence', 'sequences')) return 'Music';
