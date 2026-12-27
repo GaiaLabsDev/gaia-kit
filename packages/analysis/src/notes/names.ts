@@ -622,7 +622,7 @@ function report(project: Project, result: NamesResult, options: NamesOptions): N
         return result;
     }
     if (options.dryRun) console.log(`\n[DRY RUN] ${result.filesChanged.length} file(s) would change; nothing written.`);
-    else if (result.filesChanged.length > 0) console.log(`\nWrote ${result.filesChanged.length} file(s).\n\nNext: ${project.commands.extractTagged}, check the output, then ${project.commands.rebuild} (checksum must not change).\nSentences that call the OLD name wrong or misleading now read oddly: fix them with npm run merge.`);
+    else if (result.filesChanged.length > 0) console.log(`\nWrote ${result.filesChanged.length} file(s).\n\nThe extract is now stale: ${project.extracted}/ still has the old labels, so a script or command that reads it sees the state before this step.\nNext: ${project.commands.extractTagged}, check the output, then ${project.commands.rebuild} (checksum must not change).\nSentences that call the OLD name wrong or misleading now read oddly: fix them with npm run merge.`);
     else console.log('\nNothing to change.');
     return result;
 }
