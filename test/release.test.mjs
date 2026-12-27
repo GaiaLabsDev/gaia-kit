@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { changelogWith, folderId, nextVersion, raiseDependents, refusal, releaseStates, tag } from '../scripts/release.mjs';
+import { changelogWith, changeNotes, folderId, nextVersion, notesFor, notesSince, raiseDependents, refusal, releaseStates, showNotes, tag } from '../scripts/release.mjs';
 
 test('a report counts only for the folder and version it was made with, and core needs its games', t => {
     const root = mkdtempSync(join(tmpdir(), 'gaia-kit-test-'));
@@ -38,9 +38,50 @@ test('a refusal of npm says why', () => {
 test('versions and changelog', () => {
     assert.deepEqual(['patch', 'minor', 'major', '2.5.0', undefined].map(s => nextVersion('1.2.3', s)), ['1.2.4', '1.3.0', '2.0.0', '2.5.0', '1.2.3']);
     assert.throws(() => nextVersion('1.2.3', 'big'), /not patch/);
-    const first = changelogWith(undefined, '1.0.0', '2026-12-24', []);
+    const first = changelogWith(undefined, '1.0.0', '2026-12-24', ['Start']);
     assert.match(changelogWith(first, '1.1.0', '2027-01-02', ['Faster']), /^# Changelog\n\n## 1\.1\.0 \(2027-01-02\)\n\n- Faster\n\n## 1\.0\.0/);
     assert.match(changelogWith('# Changelog\n\n## Unreleased\n\n- By hand\n', '1.2.0', '2027-02-01', ['x']), /## 1\.2\.0 \(2027-02-01\)\n\n- By hand\n$/);
+    // Released again before npm had it: what is new goes to the end of its section, and nothing is lost
+    const twice = changelogWith('# Changelog\n\n## 1.1.0 (2027-01-02)\n\n- A\n\n## 1.0.0 (2026-12-24)\n\n- Start\n', '1.1.0', '2027-01-03', ['B']);
+    assert.equal(twice, '# Changelog\n\n## 1.1.0 (2027-01-02)\n\n- A\n- B\n\n## 1.0.0 (2026-12-24)\n\n- Start\n');
+    assert.equal(changelogWith(twice, '1.1.0', '2027-01-04', []), twice);
+    assert.equal(changelogWith('# Changelog\r\n\r\n## Unreleased\r\n\r\n- C\r\n\r\n## 1.0.0 (2026-12-24)\r\n\r\n- Start\r\n', '1.1.0', '2027-01-02', []), '# Changelog\n\n## 1.1.0 (2027-01-02)\n\n- C\n\n## 1.0.0 (2026-12-24)\n\n- Start\n');
+});
+
+test('change notes come from the commits since the last release of the package', t => {
+    assert.deepEqual(changeNotes('port: x\n\nWhy.\nChange-core: One\n  goes on\nChange-view: Two\nChange-core:\n\nCo-Authored-By: A <a@x>', 'core'), ['One goes on']);
+    const root = mkdtempSync(join(tmpdir(), 'gaia-notes-test-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', '-c', 'commit.gpgsign=false', ...args], { cwd: root, stdio: 'pipe', encoding: 'utf-8' }).trim();
+    let n = 0;
+    const commit = (id, message, path = `packages/${id}/a.ts`) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), `${++n}`); git('add', '.'); git('commit', '-qm', message); };
+    git('init', '-q');
+    commit('core', 'old\n\nChange-core: Old');
+    assert.equal(notesSince(root, 'core').first, true);
+    git('checkout', '-qb', 'side');
+    commit('core', 'side\n\nChange-core: From a branch\nCo-Authored-By: A <a@x>');
+    git('checkout', '-q', '-');
+    commit('core', 'Release core 1.0.0', 'releases/core.json');
+    git('merge', '-q', '--no-ff', '-m', 'Merge side', '-X', 'ours', 'side');   // made before the release, merged after it
+    commit('core', 'quiet repair');
+    commit('core', 'Release view 1.0.0');
+    commit('core', 'for view\n\nChange-view: Seen in view');
+    const since = notesSince(root, 'core');
+    assert.deepEqual(since.notes, ['From a branch']);
+    assert.deepEqual(since.silent.map(s => s.slice(8)), ['quiet repair']);
+    const said = [];
+    showNotes(root, ['core'], text => said.push(text));
+    assert.match(said.join('\n'), /core\n- From a branch\n\n {2}Commits without a note:\n {4}\w{7} quiet repair$/);
+});
+
+test('a release needs to say what changes', () => {
+    const none = { first: false, notes: [], silent: ['abc1234 quiet'] }, log = '# Changelog\n\n## 1.0.0 (2026-12-24)\n\n- Start\n';
+    assert.throws(() => notesFor('core', '1.1.0', log, none), /Commits without a note:\n {4}abc1234 quiet[\s\S]*--internal/);
+    assert.deepEqual(notesFor('core', '1.1.0', log, none, true), ['Maintenance: nothing changes for users']);
+    assert.deepEqual(notesFor('core', '1.1.0', log, { ...none, notes: ['A'] }, true), ['A']);
+    assert.deepEqual(notesFor('core', '1.0.0', log, none), []);   // the same version again
+    assert.deepEqual(notesFor('core', '1.1.0', log.replace('## 1', '## Unreleased\n\n- By hand\n\n## 1'), none), []);
+    assert.deepEqual(notesFor('view', '0.1.0', undefined, { first: true, notes: [], silent: [] }), ['First release from gaia-kit']);
 });
 
 test('every version on npm gets a tag and a release, also one that was replaced before this ran', async t => {

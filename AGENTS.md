@@ -49,7 +49,7 @@ Mapping agents run the build in the main checkout (`packages/*/dist`). Leave tha
    After a change to what `metrics` writes, or any change in `packages/analysis/src/metrics/`, also run `npm run test:check` in that worktree: its metrics guard (`test/metrics-schema.test.mjs`) measures a made-up game and blazer us with your build and validates the reports against `schema/v1`. When it names a field, extend `schema/v1/metrics*.schema.json` in gaia-games and merge that together with your change, or every game's `npm run commit` is refused.
    After a change to core, analysis or the scripts of gaia-games, also look at how long the tools take: in that worktree run `npm run gate` three times for one small region (`harvestmoon us`) and one large one (`iog us`), then `npm run timings <game>` for each, and the same in a worktree of `dev` linked to the main build. A step that got clearly slower (a second or more, or a quarter more) goes into the hand-over (step 6) with both numbers.
    **Before a gaia-games worktree is removed, remove its links**: `npm uninstall --no-save --no-package-lock @gaialabs/core @gaialabs/analysis` in it, and look that `node_modules/@gaialabs` is empty. On Windows, `git worktree remove --force` follows the links and deletes the packages they lead to, in your gaia-kit worktree or in the main checkout (seen on 2026-12-25).
-5. **Commit** on your branch, one topic per commit. That is always allowed there. For a request, end the message with a `Request: <game>-R<n>` line; `npm test` checks that such a commit changes `CHANGES.md` when it changes `packages/*/src`.
+5. **Commit** on your branch, one topic per commit. That is always allowed there. For a request, end the message with a `Request: <game>-R<n>` line; `npm test` checks that such a commit changes `CHANGES.md` when it changes `packages/*/src`. A change that people who install a package would notice also gets a [change note](#change-notes).
 6. **Hand over:** tell User the branch, what changes for mapping agents (the `CHANGES.md` entry), and the test results. For a request, tag it `{built <branch> <commit>}` first (`npm run request <game> -- kit R<n> built ...`, [Requests](#requests)). User merges to `dev`, builds the main checkout, and removes the worktree. Then `npm start` lists the request as merged: tag it `{released <commit in dev>}`. The asker ticks `[x]` after its retest, not you. After a release User also measures the games with it ([README](README.md#release), step 5).
 
 ## Requests
@@ -144,6 +144,22 @@ Run: the parked `split-part` dry run again. Expect: no "text of N label(s) chang
 ```
 
 The heading is the date, the request ids if any, and the command or topic. Every entry has a `Run:` line with what to run and what to see. `npm test` checks the format.
+
+### Change notes
+
+The changelog of a release is made from lines in the commit messages, and the website and its feeds show it to the public. In the commit that makes the change, add one line for each package whose users notice it, next to `Request:` and `Co-Authored-By:`:
+
+```
+Change-core: `loadGameFolder` says which file of the folder it could not read
+Change-analysis: `port` no longer lists a part as missing when the other map has its name
+```
+
+- The packages are `core`, `view` and `analysis`. A longer text goes on in the next line, indented.
+- Write for someone who uses the package and does not know this repository: what they can do now, or what no longer goes wrong. One sentence, without request ids, branch names or "User". Say `**Changed:**` first when they have to change something.
+- No line for tests, refactoring, rules for agents, or a repair of something that was never released.
+- Do not edit `CHANGELOG.md`: every branch would change the same place.
+
+`npm run release:notes` shows the notes since the last release, and the commits without one. `CHANGES.md` is something else: it tells mapping agents what to run again, also before a release. Many changes need both.
 
 ## When you are stuck
 
