@@ -92,9 +92,10 @@ test('a range that becomes a file takes its types entries along', () => {
         const edits = new DatabaseEdits(p.project, { types: { 9: 'Binary', 10: 'Binary', 19: 'Word', 20: 'Binary' } } as any);
         assert.equal(edits.dropTypes(10, 20), 2);
         assert.deepEqual(edits.after('types'), { 9: 'Binary', 20: 'Binary' });
-        assert.equal(edits.size - edits.idle, 0, 'the checks of the regroup stay as strict as without them');
+        // they count as a change of types for the checks of the regroup, as a types operation that set them to null would (harvestmoon-F7)
+        assert.equal(edits.size, 2);
         edits.apply({ op: 'types', set: { 20: 'Code' } }, '#1', []);
-        assert.equal(edits.size - edits.idle, 1);
+        assert.equal(edits.size, 3);
     } finally { p.cleanup(); }
 });
 

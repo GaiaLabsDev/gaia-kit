@@ -453,6 +453,31 @@ export function joinBack(joined: ReadonlySet<string>, partStart: ReadonlyMap<str
 }
 
 /**
+ * The labels before that parts which became files account for. `toFiles` holds the part names that `to-file` took;
+ * a later `file` operation of the spec may have renamed the file (`partRenames`, harvestmoon-F7), so the file goes by
+ * its new name. `becameFiles`: such a part's own label, now an asset of that name. `dropped`: a generated label that
+ * nothing refers to, inside one of the new files or a range of `retypedRanges` (the extractor made it up while the part
+ * was raw data; a file has no labels). A label with a name of its own is in neither, and so still counts as lost.
+ */
+export function goneIntoNewFiles(beforeLabels: readonly string[], afterLabels: { has(l: string): boolean }, referenced: ReadonlySet<string>, assets: ReadonlySet<string>, afterFiles: Record<string, Record<string, Record<string, { start: number; end: number }>>>, toFiles: ReadonlySet<string>, partRenames: ReadonlyMap<string, string>, retypedRanges: readonly [number, number][] = []): { newFiles: Set<string>; dropped: string[]; becameFiles: Set<string> } {
+    const fileNameAfter = (n: string) => partRenames.get(n) ?? n;
+    const newFiles = new Set([...toFiles].map(fileNameAfter));
+    const ranges: [number, number][] = [...retypedRanges];
+    for (const g of Object.values(afterFiles)) for (const scene of Object.values(g)) for (const [n, f] of Object.entries(scene)) if (newFiles.has(n)) ranges.push([f.start, f.end]);
+    const unreferencedInside = (l: string) => {
+        if (!ranges.length || !AUTO_LABEL.test(l) || referenced.has(l)) return false;
+        const o = parseInt(l.slice(-6), 16);
+        return ranges.some(([s, e]) => o >= s && o < e);
+    };
+    const gone = beforeLabels.filter(l => !afterLabels.has(l));
+    return {
+        newFiles,
+        dropped: gone.filter(unreferencedInside),
+        becameFiles: new Set(gone.filter(l => toFiles.has(l) && assets.has(fileNameAfter(l)))),
+    };
+}
+
+/**
  * Compares the state before and after in a scratch folder. When the state before does not extract or rebuild there is
  * nothing to compare with, whatever the operations are: the new state alone must then extract, rebuild and pass the
  * byte-exact test.
@@ -524,17 +549,12 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         const retypedRanges: [number, number][] = [];
         for (const g of Object.values(after.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (retyped.has(n)) retypedRanges.push([q.start, q.end]);
         const afterFiles = after.files ?? db.files ?? {};
-        for (const g of Object.values<any>(afterFiles)) for (const scene of Object.values<any>(g)) for (const [n, f] of Object.entries<any>(scene)) if (toFiles.has(n)) retypedRanges.push([f.start, f.end]);
         const referenced = new Set(b.tree.refs.map(r => r.to));
-        const unreferencedInRetyped = (l: string) => {
-            if (!retypedRanges.length || !AUTO_LABEL.test(l) || referenced.has(l)) return false;
-            const o = parseInt(l.slice(-6), 16);
-            return retypedRanges.some(([s, e]) => o >= s && o < e);
-        };
-        const dropped = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && unreferencedInRetyped(l));
+        const { newFiles, dropped, becameFiles } = goneIntoNewFiles([...b.tree.labels.keys()], a.tree.labels, referenced, a.assets, afterFiles, toFiles, partRenames, retypedRanges);
         if (dropped.length) report.info.push(`labels: ${dropped.length} unreferenced generated label(s) inside retyped parts or new files gone: ${sample(dropped)}`);
-        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree) && !dropped.includes(l) && !(partRenames.has(l) && a.tree.labels.has(partRenames.get(l)!)));
-        if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...toFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
+        const droppedSet = new Set(dropped);
+        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !becameFiles.has(l) && !joined.has(l) && !renamedGen(l, a.tree) && !droppedSet.has(l) && !(partRenames.has(l) && a.tree.labels.has(partRenames.get(l)!)));
+        if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...newFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
         const renamedTo = new Set(partRenames.values());
         const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l) && !renamedTo.has(l));
         if (partRenames.size) report.info.push(`labels: ${partRenames.size} renamed part(s) or file(s), their references read with the new name: ${sample([...partRenames].map(([o, n]) => `${o} -> ${n}`))}`);

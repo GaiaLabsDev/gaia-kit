@@ -467,7 +467,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         const structsBefore = ((db as any).structs ?? {}) as Record<string, unknown>;
         warnings.push(...newAssetPartWarnings(partsOfBlocks(current), partsOfBlocks(w.blocks), structsBefore, ((moduleAfter as any).structs ?? structsBefore) as Record<string, unknown>));
     }
-    const runVerify = () => verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
+    const runVerify = () => verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0 || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
     let verify = await runVerify();
     // a joined data part that a reference reaches: the new extract labels its first byte (a typed pointer), so a names/
     // entry with its name keeps the text of the references; checked again with that entry (rs1-R21)

@@ -35,8 +35,9 @@ export function renameGenerated(w: Work, group: string, owner: string, part: str
 }
 
 /** Takes a Binary part out of its block for a file. The block keeps the parts on both sides of the hole: gaia-core places
- *  each run of adjacent parts at its original place in the byte-exact test, and the normal build packs them together. */
-export function takePart(w: Work, part: string, where: string, errors: string[]): { start: number; end: number; group: string } | null {
+ *  each run of adjacent parts at its original place in the byte-exact test, and the normal build packs them together.
+ *  `emptied`: the block, when this was its last part and it is removed. */
+export function takePart(w: Work, part: string, where: string, errors: string[]): { start: number; end: number; group: string; emptied: string | null } | null {
     const owner = partOwner(w).get(part);
     if (owner === undefined) { errors.push(`${where}: part '${part}' does not exist`); return null; }
     const g = groupOf(w, owner)!;
@@ -44,9 +45,10 @@ export function takePart(w: Work, part: string, where: string, errors: string[])
     const p = block.parts[part];
     if (p.type !== 'Binary') { errors.push(`${where}: part '${part}' is ${p.type}; only a Binary part becomes a file`); return null; }
     delete block.parts[part];
-    if (Object.keys(block.parts).length === 0) { delete w.blocks[g][owner]; w.log.push(`  block    ${owner} is now empty and removed`); }
+    const emptied = Object.keys(block.parts).length === 0 ? owner : null;
+    if (emptied !== null) { delete w.blocks[g][owner]; w.log.push(`  block    ${owner} is now empty and removed`); }
     w.touched.add(g);
-    return { start: p.start, end: p.end, group: g };
+    return { start: p.start, end: p.end, group: g, emptied };
 }
 
 export function opSplitPart(w: Work, spec: Raw, where: string, errors: string[], warnings: string[], fileNames: ReadonlySet<string>): void {

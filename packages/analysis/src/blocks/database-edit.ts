@@ -58,14 +58,13 @@ export class DatabaseEdits {
 
     get size(): number { return [...this.edits.values()].reduce((n, e) => n + e.set.size, 0); }
 
-    /** Entries that `dropTypes` removed. They had no effect any more, so they do not count as a change of how the ROM is read */
-    idle = 0;
-
-    /** Removes the types.json entries in a range that becomes a file: a file has no labels, so they would stay for nothing. */
+    /** Removes the types.json entries in a range that becomes a file: a file has no labels, so they would stay for nothing.
+     *  This is a change of how the ROM is read like a `types` operation: the generated labels of the entries go, and code
+     *  that pointed at them reads differently; the verification allows that as it does for `types` (harvestmoon-F7). */
     dropTypes(start: number, end: number): number {
         const inside = Object.keys(this.after('types') ?? this.current('types')).filter(k => Number(k) >= start && Number(k) < end);
         const edit = this.file('types');
-        for (const k of inside) { if (!edit.set.has(k)) this.idle++; edit.set.set(k, null); }
+        for (const k of inside) edit.set.set(k, null);
         return inside.length;
     }
 

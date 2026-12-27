@@ -4,6 +4,18 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · brainlord-F14 · notes
+Rule, core guide 14, Notes: write each note and comment yourself, from the routine you read; never generate them with a script or a filled-in template. A script may list what to read and carry the text you wrote into a spec.
+Run: nothing new. Expect: before a batch of comments, a list of routines to read, and each comment written after reading its routine.
+
+## 2026-12-27 · harvestmoon-F7 · blocks
+A `to-file` whose range holds types.json entries is checked as if a `types` operation set them to null first: the entries go with the file, and so do their generated labels; code that pointed at them may read differently (`text: N label(s) read differently with the new types`), checked by the byte-exact test. A label with a name of its own that disappears is still refused. The label check also follows a `file` rename later in the same spec: before, it looked for the new files by their old part names and refused their own labels and those inside them as `N label(s) disappear`. The `types` operation in front that you used as a workaround is no longer needed; it does no harm.
+Run: `blocks --dry-run` of `to-file` plus `file` `rename` for parts with types.json entries inside, without a `types` operation. Expect: `labels: N unreferenced generated label(s) inside retyped parts or new files gone`, `files: N part(s) became files, N found as assets`, and no error.
+
+## 2026-12-27 · brainlord-F11 · blocks
+A `to-file` that takes the last part of a block removes the block and now moves its block note to the new file, so `merge --check` and the commit gate no longer fail on an orphaned block note, and no `merge --prune` is needed. A `file` rename later in the spec takes the note along. When the file has a note already (its part note became one), the block note is dropped and the dry run prints its text to fold in.
+Run: `blocks --dry-run` of a `to-file` of the only part of a block with a block note. Expect: `note     the block note of <block>, now empty and removed, becomes the block note of the file <part>`, and the bank file of blockNotes among the files that change.
+
 ## 2026-12-27 · iog-F2 · audit --sanity runs-on
 `runs-on` left out every part whose type names `Code`, so a pointer table typed `&Code` that ran on over the code after its entries was never listed (iog jp DialogStringCommandTable, 26 entries, one part of 19545 bytes over bank 02). A part whose type is a table of pointers or banks (`&`, `@`, `^`, `*`) now counts: it holds addresses, not the code. Records that hold code (an actor-def) are still left out. The wrong count goes up where such tables are in a map; measured on 2026-12-27: evermore us 0 -> 1, iog us 0 -> 2 (world_map_options, table_09EC74), iog jp 0 -> 1 (world_map_options), robotrek us 0 -> 4, robotrek jp 33 -> 45; the other regions do not change. `npm run commit` only notes the rise, since the tools changed.
 Run: `npm run audit -- --sanity --game=iog --region=us`. Expect: `2 wrong runs-on`, with `world_map_options: &Code, 1760 bytes; code from 03B44F, 80 routine(s) in it`. End each table at its last entry (`split-part`) and type the rest Code. On the jp map before the cut at 02B0C8 (gaia-games bd74fb48) it lists `DialogStringCommandTable: &Code, 19545 bytes; code from 02B0C8`.
