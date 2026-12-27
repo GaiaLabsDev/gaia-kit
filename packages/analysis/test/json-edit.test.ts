@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { moduleOf } from '../src/blocks/blocks-verify.ts';
-import { editText, stringSlots, applyJson, diffLines, snapshotOf } from '../src/json/json-edit.ts';
+import { editText, stringSlots, applyJson, diffLines, snapshotOf, JsonEdits } from '../src/json/json-edit.ts';
 import { makeProject } from './helpers.ts';
 
 type Key = string | number;
@@ -73,6 +73,17 @@ describe('json: editText', () => {
         assert.throws(() => editText(strings, ['DialogString', 'dictionaries', 'kanji1', 'entries', 1], { remove: true }), /set it to null/);
         assert.throws(() => editText(strings, ['DialogString', 'nope', 'x'], { set: 1 }), /does not exist/);
         assert.throws(() => editText(strings, ['DialogString', 'layers', 'x'], { set: 1 }), /not an index/);
+    });
+
+    test('an appended element follows the rows of its array: one per line, or a new row when the last is full (rs1-R32)', () => {
+        const perLine = '{\n  "m": [\n    "a",\n    "b"\n  ]\n}\n';
+        assert.equal(editText(perLine, ['m', 2], { set: 'c' }), '{\n  "m": [\n    "a",\n    "b",\n    "c"\n  ]\n}\n');
+        const rows = '{ "m": [\n  "a", "b",\n  "c"\n] }';
+        const three = editText(rows, ['m', 3], { set: 'd' });
+        assert.equal(three, '{ "m": [\n  "a", "b",\n  "c", "d"\n] }');
+        assert.equal(editText(three, ['m', 4], { set: 'e' }), '{ "m": [\n  "a", "b",\n  "c", "d",\n  "e"\n] }');
+        const crlf = perLine.replace(/\n/g, '\r\n');
+        assert.equal(editText(crlf, ['m', 2], { set: 'c' }), '{\n  "m": [\n    "a",\n    "b",\n    "c"\n  ]\n}\n'.replace(/\n/g, '\r\n'));
     });
 
     test('keeps CRLF line ends', () => {
@@ -173,8 +184,9 @@ describe('json: stringTypes', () => {
     test('refuses a slot that does not exist or a bad character', async () => {
         const slot = (k: Key, value: unknown, table: Key[] = ['dictionaries', 'kanji1', 'entries']) => ({ file: 'stringTypes', path: ['DialogString', ...table, k], set: value });
         for (const [op, re] of [
-            [slot('$03', 'y'), /no such slot: the table has 3 slots \(\$00-\$2\)/],
-            [slot(8, 'y', ['layers', 0, 'map']), /no such slot: the map has 8 slots/],
+            [slot('$04', 'y'), /no such slot: the table has 3 slots \(\$00-\$2\); .*a new slot only goes at the end, index 3 \(\$03\)/],
+            [slot(9, 'y', ['layers', 0, 'map']), /no such slot: the map has 8 slots/],
+            [slot(8, 'a`b', ['layers', 0, 'map']), /contains the delimiter/],
             [slot('$01', ''), /non-empty string/],
             [slot('$01', 5), /non-empty string/],
             [slot('$01', 'a`b'), /contains the delimiter/],
@@ -183,6 +195,46 @@ describe('json: stringTypes', () => {
             const t = await run([op]);
             try { assert.match(t.r.errors.join('\n'), re, JSON.stringify(op)); assert.equal(t.text(), strings); } finally { t.cleanup(); }
         }
+    });
+
+    test('appends slots at the end of a map: by index, or the whole map as a longer array (rs1-R32)', () => {
+        const map = ['DialogString', 'layers', 0, 'map'];
+        const edits = (spec: Record<string, unknown>[], finish = false) => {
+            const p = makeProject();
+            writeFileSync(join(p.project.dbDir, 'stringTypes.json'), strings);
+            const e = new JsonEdits(p.project), errors: string[] = [], lines: string[] = [];
+            try {
+                for (const op of spec) lines.push(...e.apply(op, 'op', errors));
+                if (finish) e.finish(errors, []);
+                return { errors, lines, after: e.writes()[0]?.[2] };
+            } finally { p.cleanup(); }
+        };
+        const want = strings.replace('"e", " ", null, "h"\n', '"e", " ", null, "h",\n          "\\"", "2"\n');
+        const byIndex = edits([{ file: 'stringTypes', path: [...map, 8], set: '"' }, { file: 'stringTypes', path: [...map, '$09'], set: '2' }]);
+        assert.deepEqual(byIndex.errors, []);
+        assert.equal(byIndex.after, want);
+        assert.match(byIndex.lines.join('\n'), /map\[8\]: \(none\) -> "\\""/);
+        const whole = edits([{ file: 'stringTypes', path: map, set: ['a', 'b', 'c', 'd', 'e', ' ', null, 'h', '"', '2'] }]);
+        assert.deepEqual(whole.errors, []);
+        assert.equal(whole.after, want);
+        assert.equal(whole.lines.length, 2);
+        const same = edits([{ file: 'stringTypes', path: map, set: ['a', 'b', 'c', 'd', 'e', ' ', null, 'h'] }]);
+        assert.deepEqual(same.errors, []);
+        assert.equal(same.after, undefined);
+        for (const [set, re] of [
+            [['a', 'b', 'c', 'd', 'e', ' ', null], /not removed/],
+            [['a', 'b', 'c', 'd', 'X', ' ', null, 'h', '"'], /slot \$04 would change from "e" to "X"/],
+            [['a', 'b', 'c', 'd', 'e', ' ', 'h', '"', null], /slot \$06 would change from null to "h"/],
+            [['a', 'b', 'c', 'd', 'e', ' ', null, 'h', 5], /new slot \$08: a character slot takes a non-empty string/],
+            [['a', 'b', 'c', 'd', 'e', ' ', null, 'h', 'b'], /'b' is mapped to layers\[0\]\[\$01\] and layers\[0\]\[\$08\]/],
+            ['x', /only set to a longer array/],
+        ] as const) {
+            const r = edits([{ file: 'stringTypes', path: map, set }], true);
+            assert.match(r.errors.join('\n'), re, JSON.stringify(set));
+        }
+        assert.match(edits([{ file: 'stringTypes', path: map, remove: true }]).errors.join('\n'), /only set to a longer array/);
+        assert.equal(edits([{ file: 'stringTypes', path: ['DialogString', 'dictionaries', 'kanji1', 'entries'], set: ['一', 'ー', 'x', '口'] }]).after,
+            strings.replace('["一", "ー", "x"]', '["一", "ー", "x", "口"]'));
     });
 
     test('refuses a change of the top-level shape', async () => {
