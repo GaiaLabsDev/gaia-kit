@@ -6,11 +6,12 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
-import { addressing, bankPaired, joinBack, missingBinaryTargets, partStarts, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped } from '../src/blocks/blocks-verify.ts';
-import { joinedNameStarts } from '../src/blocks/blocks-edit.ts';
+import { addressing, bankPaired, joinBack, missingBinaryTargets, partStarts, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped, joinedTargets } from '../src/blocks/blocks-verify.ts';
+import { joinedNameStarts, keepJoinedNames } from '../src/blocks/blocks-edit.ts';
 import { loadAsmTree, parseAsmFile } from '../src/lib/asm-index.ts';
 import { addStringDelimiters, bankFromDirective, TOP_LABEL } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
+import { collectLabels } from '../src/notes/merge.ts';
 import { resolveProject } from '../src/project.ts';
 import { makeProject, quiet, readNotes, readText, writeJson, writeText } from './helpers.ts';
 import type { TestProject } from './helpers.ts';
@@ -98,6 +99,40 @@ describe('names', () => {
         assert.deepEqual(readNotes(root, 'partNotes', 0), { AlphaEntry: 'AlphaEntry is the entry.' });
         assert.match(readText(root, 'src/names.ts'), /import bank00 from '\.\.\/db-us\/names\/bank00\.json'/);
         assert.equal(quiet(() => checkNames(project)).value, true);
+    }));
+
+    test('a part of one value is a label for names and merge: `<label> &<value>` (robotrek-R7)', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        writeText(root, 'extracted/engine/base.asm', '?BANK 00\n\naddr_008100 &addr_008100\n\nbank_008102 ^AlphaMain\n');
+        const { value } = quiet(() => applyNames(project, writeJson(root, 'spec.json', [{ address: 0x8100, old: 'addr_008100', new: 'item_range_base' }]), { dryRun: true }));
+        assert.deepEqual(value.errors, []);
+        const labels = collectLabels(readText(root, 'extracted/engine/base.asm').split('\n'));
+        assert.deepEqual([...labels.keys()], ['addr_008100', 'bank_008102']);
+    }));
+
+    test('an entry whose label sits at another address is refused, with the address it has (robotrek-F1, rs1-F1)', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        writeText(root, 'extracted/engine/strings.asm', '?BANK 00\n\nstring_008200 #00\n');
+        const errors = (...entries: object[]) => quiet(() => applyNames(project, writeJson(root, 'spec.json', entries), { dryRun: true })).value.errors.join('\n');
+        assert.match(errors({ address: 33002, old: 'AlphaMain', new: 'AlphaEntry' }), /'AlphaMain' is at 33000 \(the tag of its first instruction\), not at 33002/);
+        assert.match(errors({ address: 0x8208, old: 'string_008200', new: 'title_text' }), /'string_008200' is at 33280 \(the file offset its name ends in\), not at 33288/);
+        assert.match(errors({ address: 244000, old: 'dialogstring_03B928', new: 'title_text' }), /'dialogstring_03B928' is at 244008 .*, not at 244000/);
+        assert.match(errors({ address: 33005, old: null, new: 'AlphaRepeat' }), /prints 'AlphaLoop' at 33005: give "old": "AlphaLoop"/);
+        assert.equal(errors({ address: 0x8200, old: 'string_008200', new: 'title_text' }), '');
+        assert.equal(readText(root, 'src/names.ts'), NAMES_TS, 'nothing written');
+    }));
+
+    test('"new": null drops a name: refused while it is used, unless the spec gives it to another address', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        const run = (...entries: object[]) => quiet(() => applyNames(project, writeJson(root, 'spec.json', entries))).value;
+        const drop = { address: 244008, old: 'dialogstring_03B928', new: null };
+        assert.match(run(drop).errors.join('\n'), /'dialogstring_03B928' is dropped but still used in 1 file\(s\): notes[\\/]partNotes[\\/]bank03\.json/);
+        assert.match(run({ address: 244000, old: 'dialogstring_03B928', new: null }).errors.join('\n'), /address 244000 is named nothing .*'dialogstring_03B928' is at 244008/);
+        const moved = run(drop, { address: 33005, old: 'AlphaLoop', new: 'dialogstring_03B928' });
+        assert.deepEqual(moved.errors, []);
+        assert.deepEqual(JSON.parse(readText(root, 'db-us/names/bank03.json')), {});
+        assert.equal(JSON.parse(readText(root, 'db-us/names/bank00.json'))['33005'], 'dialogstring_03B928');
+        assert.deepEqual(run({ address: 33005, old: 'dialogstring_03B928', new: null }).errors.length, 1, 'still used by the note');
     }));
 
     test('folders outside the project follow a rename unless localOnly is set', withProject(({ root, project }) => {
@@ -321,6 +356,26 @@ describe('blocks verify: a join and a file cut (brainlord-R4)', () => {
         const current = { g: { b: { parts: { idle: { start: 10, end: 20, type: 'Code' }, walk: { start: 20, end: 30, type: 'Code' }, speeds: { start: 30, end: 40, type: 'Binary' }, speeds_y: { start: 40, end: 50, type: 'Binary' } } } } } as any;
         assert.deepEqual([...joinedNameStarts(current, new Set(['walk', 'speeds_y']))], [[40, 'speeds_y']]);
     });
+    test('a joined data part that a typed pointer reaches keeps its name in names/ (rs1-R21)', withProject(p => {
+        // do_00 and do_01 are joined into scripts; the pointer table reaches do_01 (a generated do_script_00002A after the
+        // join), nothing reaches do_02; a Code part keeps its name anyway
+        const before = { g: { b: { parts: { scripts: { start: 0x20, end: 0x2A, type: 'Binary' }, do_01: { start: 0x2A, end: 0x30, type: 'Binary' }, do_02: { start: 0x30, end: 0x38, type: 'Binary' }, run: { start: 0x38, end: 0x40, type: 'Code' } } } } } as any;
+        const joined = new Set(['do_01', 'do_02', 'run']);
+        const targets = joinedTargets(joined, before, new Set(['do_01', 'run']), new Set(['scripts', 'do_01', 'do_02', 'run']), ['scripts', 'do_script_00002A', 'loc_000038']);
+        assert.deepEqual([...targets], [['do_01', 0x2A]]);
+        assert.deepEqual([...joinedTargets(joined, before, new Set(), new Set(), ['do_script_00002A'])], []);
+        // the name goes into its bank file, among the others in the order of their offset
+        writeJson(p.root, 'db-us/names/bank00.json', { 16: 'start', 64: 'later' });
+        const writes = new Map<string, string>(), warnings: string[] = [];
+        const kept = quiet(() => keepJoinedNames(p.project, targets, writes, warnings)).value;
+        assert.deepEqual([...kept], [['do_01', 0x2A]]);
+        assert.deepEqual(Object.entries(JSON.parse([...writes.values()][0])), [['16', 'start'], ['42', 'do_01'], ['64', 'later']]);
+        // another name there stays; a bank file that is not there gets a warning and no entry
+        writeJson(p.root, 'db-us/names/bank00.json', { 42: 'script_hero' });
+        assert.equal(quiet(() => keepJoinedNames(p.project, targets, new Map(), [])).value.size, 0);
+        assert.equal(quiet(() => keepJoinedNames(p.project, new Map([['do_x', 0x50000]]), new Map(), warnings)).value.size, 0);
+        assert.match(warnings.join('\n'), /names\/bank05\.json does not exist; add the name with names \(\{ "address": 327680, "old": null, "new": "do_x" \}\) before the join/);
+    }));
     test('a removed part whose bytes now start a file reads as that file (rs1-R11)', () => {
         const files = { gfx: { '': { tiles: { start: 200, end: 300 } } } } as any;
         const back = joinBack(new Set(['index_end']), new Map([['index_end', 200]]), {} as any, files);

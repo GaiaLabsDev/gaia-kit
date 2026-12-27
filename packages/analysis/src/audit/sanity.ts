@@ -4,6 +4,7 @@
  * Each has the reason why it is not acceptable and what to do, since a count alone invites hiding it.
  */
 import type { AsmTree } from '../lib/asm-index.ts';
+import { assetChecks, type FileTypeEntry } from './assets.ts';
 
 export interface SanityPart { name: string; block: string; start: number; end: number; type: string }
 export interface SanityInput {
@@ -22,6 +23,10 @@ export interface SanityInput {
     offsets: ReadonlyMap<string, number>;
     /** Whether a part has a part note, or its block a block note */
     explained(part: SanityPart): boolean;
+    /** overrides.json entries at no instruction (overrides.ts): undefined when the extract has no address tags */
+    deadOverrides?: Array<{ at: number; entry: Record<string, unknown>; text: string }>;
+    /** fileTypes.json, also the types the region takes over from another one: for `file-types` */
+    fileTypes?: Readonly<Record<string, FileTypeEntry>>;
 }
 export interface SanityHit { at: number; label: string; text: string }
 export interface SanityCheck {
@@ -53,7 +58,7 @@ export function reachesCode(type: string, structs: SanityInput['structs'], seen 
     return false;
 }
 
-export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStructs, offsets, explained }: SanityInput): SanityReport {
+export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStructs, offsets, explained, deadOverrides = [], fileTypes }: SanityInput): SanityReport {
     const sorted = [...parts].sort((a, b) => a.start - b.start);
     const byStart = new Map(sorted.map(p => [p.start, p]));
     const offsetOf = (label: string) => { const m = /_([0-9A-F]{6})$/.exec(label); return m ? parseInt(m[1], 16) : offsets.get(label); };
@@ -167,6 +172,9 @@ export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStruc
         { id: 'rewrite-at-part', level: 'wrong', what: 'rewrites.json entr(ies) from the first byte of a part', hits: rewritten,
             why: 'A reference to the part prints as another label plus a distance (`table+2000, X`), not as the part: mostly an entry from before a `split-part` cut there.',
             fix: 'Remove it in a `blocks` spec, `{ "op": "rewrites", "set": { "<offset>": null } }`, unless the code really indexes the other table from there; the byte-exact test proves it either way.' },
+        { id: 'dead-overrides', level: 'wrong', what: 'overrides.json entr(ies) at no instruction', hits: deadOverrides.map(d => ({ at: d.at, label: hex(d.at), text: `${JSON.stringify(d.entry)} ${d.text}` })),
+            why: 'The extractor reads an override only where an instruction starts: these do nothing, and come back with a state nobody checked when the place is read as code again.',
+            fix: 'Remove them in a `blocks` spec, `{ "op": "overrides", "set": { "<offset>": null } }`; the byte-exact test proves it. The list: `audit --overrides`.' },
         { id: 'stale-types', level: 'wrong', what: 'types.json entr(ies) at an offset with no label', hits: stale,
             why: 'They do nothing: most lie in ranges that are files now. They bury the entries that count, and come back to life if the range is code or data again.',
             fix: 'Remove all of them in one `types` operation (null); the byte-exact test proves it. Offsets: `audit --sanity --json=<path>`.' },
@@ -183,6 +191,7 @@ export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStruc
             why: 'A number tells a reader that a layout exists, not what it is for.',
             fix: 'Read the code that reads the record, and name the struct after what it does.' },
     ];
+    checks.push(...assetChecks(sorted, structs, fileTypes));
     for (const c of checks) c.hits.sort((a, b) => a.at - b.at);
     return { checks, counts: Object.fromEntries(checks.map(c => [c.id, c.hits.length])), bytes, binaryBytes };
 }

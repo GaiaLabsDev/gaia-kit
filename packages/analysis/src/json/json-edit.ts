@@ -28,6 +28,7 @@ import type { DbGameRomModule } from '@gaialabs/core';
 import type { Project } from '../project.ts';
 import { normalizeBlocks, verifyRegroup } from '../blocks/blocks-verify.ts';
 import type { Snapshot } from '../blocks/blocks-verify.ts';
+import { canonicalText, inline, inlineDepth, layoutOf } from '../lib/json-layout.ts';
 
 /** The files this command edits -> the module field gaia-core reads each into. */
 export const JSON_FILES: Record<string, keyof DbGameRomModule> = { stringTypes: 'strings', structs: 'structs', fileTypes: 'fileTypes', groups: 'groups', records: 'records' };
@@ -126,8 +127,9 @@ function indexOf(key: Key): number | null {
     return null;
 }
 
-/** The text with one value set or removed; the layout of everything else is kept. Throws with a reason. */
-export function editText(text: string, path: Key[], op: { set?: unknown; remove?: boolean }): string {
+/** The text with one value set or removed; the layout of everything else is kept. A value at a depth of `inlineFrom`
+ *  or more (lib/json-layout.ts: 1 for a struct of structs.json) is written on one line. Throws with a reason. */
+export function editText(text: string, path: Key[], op: { set?: unknown; remove?: boolean }, inlineFrom = Infinity): string {
     if (path.length === 0) throw new Error('path is empty');
     let node = parseSpans(text);
     for (let d = 0; d < path.length - 1; d++) {
@@ -150,7 +152,8 @@ export function editText(text: string, path: Key[], op: { set?: unknown; remove?
             const prevEnd = members[at - 1].node.end;
             return text.slice(0, prevEnd) + text.slice(m.node.end);
         }
-        const value = JSON.stringify(op.set);
+        const oneLineHere = path.length >= inlineFrom;
+        const value = oneLineHere ? inline(op.set) : JSON.stringify(op.set);
         if (at >= 0) { const n = members[at].node; return text.slice(0, n.start) + value + text.slice(n.end); }
         // a new key in a file laid out one key per line is written the same way, in the file's indentation (evermore-R1)
         const eol = text.includes('\r\n') ? '\r\n' : '\n';
@@ -160,7 +163,7 @@ export function editText(text: string, path: Key[], op: { set?: unknown; remove?
             const isRoot = node.start === text.length - text.trimStart().length;
             if (!isRoot && !text.trim().includes('\n')) return text.slice(0, node.start + 1) + `${JSON.stringify(last)}: ${value}` + text.slice(node.end - 1);
             const outer = isRoot ? '' : lineIndent(node.start), inner = outer + unit;
-            return text.slice(0, node.start + 1) + eol + inner + `${JSON.stringify(last)}: ${pretty(inner)}` + eol + outer + text.slice(node.end - 1);
+            return text.slice(0, node.start + 1) + eol + inner + `${JSON.stringify(last)}: ${oneLineHere ? value : pretty(inner)}` + eol + outer + text.slice(node.end - 1);
         }
         const lastMember = members[members.length - 1];
         const sameLine = !text.slice(members[0].start, lastMember.start).includes('\n') && members.length > 1
@@ -168,7 +171,7 @@ export function editText(text: string, path: Key[], op: { set?: unknown; remove?
         const indent = lineIndent(lastMember.start);
         // siblings that are objects or arrays on one line each (copdef.json, files.json) take a new one on one line too
         const oneLine = lastMember.node.kind !== 'value' && !text.slice(lastMember.node.start, lastMember.node.end).includes('\n');
-        const entry = `${JSON.stringify(last)}: ${sameLine || oneLine ? value : pretty(indent)}`;
+        const entry = `${JSON.stringify(last)}: ${sameLine || oneLine || oneLineHere ? value : pretty(indent)}`;
         const sep = sameLine ? ', ' : `,${eol}${indent}`;
         return text.slice(0, lastMember.node.end) + sep + entry + text.slice(lastMember.node.end);
     }
@@ -251,7 +254,9 @@ export class JsonEdits {
         try { root = JSON.parse(t.after); } catch (e) { errors.push(`${where}: ${name}.json is not valid JSON: ${e}`); return []; }
         if (name === 'stringTypes') { const bad = slotProblem(root, path, hasSet ? op.set : undefined, op.remove === true); if (bad) { errors.push(`${where}: ${show(path)}: ${bad}`); return []; } }
         try {
-            const next = editText(t.after, path, hasSet ? { set: op.set } : { remove: true });
+            // a file in the layout of its name (lib/json-layout.ts) stays in it; another keeps its own, new values on one line where the layout has them
+            const edited = editText(t.after, path, hasSet ? { set: op.set } : { remove: true }, inlineDepth(layoutOf(name)));
+            const next = canonicalText(name, t.after) === t.after ? canonicalText(name, edited) ?? edited : edited;
             const old = valueAt(t.after, path);
             const shape = shapeProblem(root, JSON.parse(next));
             if (shape) { errors.push(`${where}: ${show(path)}: ${shape}`); return []; }

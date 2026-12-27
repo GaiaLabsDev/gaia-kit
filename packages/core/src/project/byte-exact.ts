@@ -213,7 +213,7 @@ export function byteExactModule(source: DbGameRomModule, options: ByteExactOptio
     module.config = { ...source.config, ...options.config };
     module.strings = exactStrings(source.strings);
     module.files = exactFiles(source.files);
-    module.fileTypes = { ...source.fileTypes, [RAW_FILE_TYPE]: { extension: 'exact', type: 'Unknown' } };
+    module.fileTypes = { ...source.fileTypes, [RAW_FILE_TYPE]: { extension: 'exact', type: 'Binary' } };
     module.blocks = exactBlocks(source.blocks, options.rawRanges ?? {}, source.names ?? {});
     return module;
 }

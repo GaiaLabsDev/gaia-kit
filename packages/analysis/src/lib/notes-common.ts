@@ -38,9 +38,12 @@ export interface FileEdit {
  * loaded (resolveProject), so that a type with a delimiter of its own is read like the others (rs1-R16).
  */
 const labelDelimiters = new Set(['`', '~', '|']);
-/** What may follow a top label, as the inside of a character class: [ { # and the string delimiters */
-export const labelOpeners = (): string => ['[', '{', '#', ...labelDelimiters].map(c => c.replace(/[\]\\^-]/g, '\\$&')).join('');
-/** Top-level label: "Name {", "Name [", or data parts ("Name #hex", "Name `string", "Name ~string", "Name |string"). */
+/**
+ * What may follow a top label, as the inside of a character class: [ { #, the pointer and bank markers & ^ * of a part
+ * of one value (`addr_01C16C &addr_01C16C`, robotrek-R7; core's LABEL_SPACE) and the string delimiters.
+ */
+export const labelOpeners = (): string => ['[', '{', '#', '&', '^', '*', ...labelDelimiters].map(c => c.replace(/[\]\\^-]/g, '\\$&')).join('');
+/** Top-level label: "Name {", "Name [", or data parts ("Name #hex", "Name &label", "Name `string", "Name ~string", "Name |string"). */
 export let TOP_LABEL = new RegExp(`^(\\w+)\\s+[${labelOpeners()}]`);
 /** Adds the delimiters of a region's string types to what may follow a top label */
 export function addStringDelimiters(delimiters: Iterable<unknown>): void {

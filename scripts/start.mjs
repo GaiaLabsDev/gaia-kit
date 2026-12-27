@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PACKAGES } from './release.mjs';
 import { claimBranch, parseRequests, requestGroup } from './requests.mjs';
-import { parseFeedback } from '../packages/analysis/src/plans/plans.ts';
+import { feedbackAnswers, parseFeedback } from '../packages/analysis/src/plans/plans.ts';
 
 const git = (cwd, ...args) => { const run = spawnSync('git', args, { cwd, encoding: 'utf-8' }); return run.status === 0 ? run.stdout.trimEnd() : ''; };
 const newest = dir => Math.max(0, ...readdirSync(dir, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => statSync(join(f.parentPath, f.name)).mtimeMs));
@@ -38,6 +38,25 @@ export function openFeedback(games) {
         const path = join(local, id, 'plans/feedback.md');
         return existsSync(path) ? parseFeedback(readFileSync(path, 'utf-8')).filter(f => !f.done).map(f => ({ ...f, game: id, path })) : [];
     }).sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
+}
+
+/** The answer of the tools agent that an entry has last, or null */
+export const lastAnswer = f => feedbackAnswers(f).at(-1)?.answer ?? null;
+
+/**
+ * Open feedback split for its two readers: `tools`, what the tools agent still answers (all but those it passed on to
+ * User), and `user`, what User decides: every open concern, and every entry the tools agent answered with `user`
+ */
+export function feedbackFor(feedback) {
+    return {
+        tools: feedback.filter(f => lastAnswer(f) !== 'user'),
+        user: feedback.filter(f => f.kind === 'concern' || lastAnswer(f) === 'user'),
+    };
+}
+
+/** One entry of feedback for the list of npm start: its id, kind, region and title, then its lines */
+export function feedbackLine(f) {
+    return `  ${`${f.game}-${f.short}`.padEnd(16)} ${f.kind ?? '?'}${f.region && f.region !== 'all' ? ` ${f.region}` : ''}: ${f.title}${f.body.length ? `\n${f.body.filter(Boolean).map(b => `                     ${b}`).join('\n')}` : ''}`;
 }
 
 /** What the list of open requests says for each group, in this order */
@@ -94,8 +113,12 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
         console.log(`  ${GROUPS[group]}`);
         for (const r of rs) console.log(`    ${(r.id ?? r.game).padEnd(16)} ${group === 'claimed' ? `[${claimBranch(r)}] ` : ''}${r.words.length ? `{${r.words.join(' ')}} ` : ''}${r.title}`);
     }
-    const feedback = openFeedback(games);
-    console.log(feedback.length ? '\nFeedback of the mapping agents: answer each with npm run feedback <game> -- kit F<n> <answer> "<text>" (AGENTS.md, "Feedback")' : '\nNo open feedback in local/<game>/plans/feedback.md');
-    for (const f of feedback) console.log(`  ${`${f.game}-${f.short}`.padEnd(16)} ${f.kind ?? '?'}${f.region && f.region !== 'all' ? ` ${f.region}` : ''}: ${f.title}${f.body.length ? `\n${f.body.filter(Boolean).map(b => `                     ${b}`).join('\n')}` : ''}`);
+    const { tools, user } = feedbackFor(openFeedback(games));
+    console.log(tools.length ? '\nFeedback of the mapping agents: answer each with npm run feedback <game> -- kit F<n> <answer> "<text>" (AGENTS.md, "Feedback")' : '\nNo open feedback for the tools agent in local/<game>/plans/feedback.md');
+    for (const f of tools) console.log(feedbackLine(f));
+    if (user.length) {
+        console.log('\nFor User: concerns of the mapping agents, and feedback passed on with kit F<n> user. Tell User of each in your answer');
+        for (const f of user) console.log(feedbackLine(f));
+    }
     if (checks.some(c => !c.ok)) process.exitCode = 1;
 }

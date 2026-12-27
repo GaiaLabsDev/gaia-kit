@@ -80,7 +80,7 @@ For example `kit R4 accepted "analysis only (blocks-verify.ts)"`, `kit R4 built 
 
 ### Feedback
 
-Mapping agents also write `local/<game>/plans/feedback.md` (format: AGENTS.md of gaia-games, "Feedback"): what works, what slows them down, their mistakes and ideas. `npm start` lists the open entries under the requests, oldest first. Read them at the start of a session, and answer each, in gaia-games:
+Mapping agents also write `local/<game>/plans/feedback.md` (format: AGENTS.md of gaia-games, "Feedback"): what works, what slows them down, their mistakes, ideas and concerns. A `concern` is something the agent thinks is wrong or risky and cannot settle itself: what it saw and what it would do. `npm start` lists the open entries under the requests, oldest first, and again under "For User" every open concern and every entry you answered with `user`. Read them at the start of a session, and answer each, in gaia-games:
 
 ```powershell
 npm run feedback <game> -- kit F<n> <answer> "<what you did or will do>"
@@ -90,11 +90,12 @@ npm run feedback <game> -- kit F<n> <answer> "<what you did or will do>"
 |---|---|---|
 | `planned` | A change on the plan; say which | Stays open |
 | `request` | Made into a request; name it | Stays open |
+| `user` | Only User can settle it (a rule, a change to what core extracts, a risk to accept); say the one question | Stays open, listed under "For User" |
 | `done` | Changed in dev; name the commit or guide page | Closed |
 | `noted` | True, no change now; say why | Closed |
 | `no-change` | Not a problem of the tools; say what to do instead | Closed |
 
-A `pitfall` that two games report is a guide page to repair at the place the agent was reading, or a check. Never answer by changing the entry's text.
+Answer a concern like any other entry: what you can settle, settle; what needs User, `user` with the question. Name every entry under "For User" in your final answer to User. A `pitfall` that two games report is a guide page to repair at the place the agent was reading, or a check. Never answer by changing the entry's text.
 
 ### Requests for GaiaMesen
 

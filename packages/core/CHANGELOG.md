@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.23 (2026-12-27)
+
+- rebuild: a list of plain values in a record keeps the list's delimiter
+- core: optional struct members by flag bits, Type?[@N & mask]
+- rebuild: !label+N, a module member reference into a file
+- blocks: refuse a labels entry whose target is too far from every label
+- blocks: join-parts keeps the name of a data part a typed pointer reaches
+- analysis: a label.bXX reference refers to its label
+- analysis: game folders (--game) take the string delimiters too
+- metrics: Documented asks a comment for each 8 instructions, in routines of more than 16
+- Overrides: core diagnostic, audit --overrides --state, blocks warning
+- metrics: Documented, names + notes above a floor + comments, byte-weighted
+- core: built-in file types Filler and SoundProgram, a warning for others
+- feedback: a concern kind, the answer user, and For User in npm start
+
 ## 1.0.22 (2026-12-26)
 
 - rebuild: what may follow a label comes from the string types

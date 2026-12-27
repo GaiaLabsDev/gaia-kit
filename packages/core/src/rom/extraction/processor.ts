@@ -1,4 +1,5 @@
 import { Registers } from '../../assembly';
+import { StatusFlags } from '../../types';
 
 export class MapExt<K, V> extends Map<K, V> {
 
@@ -24,6 +25,33 @@ export class MapExt<K, V> extends Map<K, V> {
   }
 }
 
+/** What arrived at one entry of overrides.json for one key, over every read of the instruction there */
+export interface OverrideKeyArrivals {
+  /** Reads of the instruction (or arrivals of the state) */
+  reads: number;
+  /** Reads where the state arrived with another value, or with none known: the entry changed something */
+  differs: number;
+}
+
+/**
+ * The override diagnostic (opt-in, `BlockReader.probeOverrides`): for each entry of overrides.json and each key of it,
+ * how often the state arrived at the instruction and how often it did not already have the entry's value. It only
+ * records: the extraction reads and writes the same with it on and off. A key with no reads never acted (no
+ * instruction is read there, or `D` in a part without direct page names); one with reads and no `differs` changed
+ * nothing (the state arrives with that value on every way in), so removing it alone leaves the extraction the same.
+ */
+export class OverrideProbe {
+  public readonly entries = new Map<number, Record<string, OverrideKeyArrivals>>();
+
+  /** One arrival at `location` for `key`: `arrived` is the value the state had without the override (undefined: not known) */
+  public note(location: number, key: string, arrived: unknown, value: unknown): void {
+    const e = this.entries.get(location) ?? this.entries.set(location, {}).get(location)!;
+    const k = e[key] ?? (e[key] = { reads: 0, differs: 0 });
+    k.reads++;
+    if (arrived === undefined || arrived === null || arrived !== value) k.differs++;
+  }
+}
+
 /**
  * Manages CPU processor state during ROM analysis
  * Converted from GaiaLib/Rom/Extraction/ProcessorStateManager.cs
@@ -39,6 +67,14 @@ export class ProcessorStateManager {
    * it names and always wins: `{ "M": 0 }` makes A 16-bit and leaves X as it is.
    */
   public readonly flagOverrides = new Map<number, { mask: number; value: number }>();
+  /** overrides.json `B`, also kept here for the diagnostic: the stored data bank at the location is the override's */
+  public readonly bankOverrides = new Map<number, number>();
+  /** The data bank a reference tried to store at a `B` override's location first (the override kept it out) */
+  public readonly bankBlocked = new Map<number, number>();
+  /** The override diagnostic, when it is on */
+  public probe?: OverrideProbe;
+  /** The location hydrated last: the first instruction of an entry is hydrated twice in a row, the second time with the override in */
+  private _lastHydrated = -1;
 
   /** Records an override of one status flag at a location. */
   public overrideFlag(location: number, flag: number, set: boolean): void {
@@ -59,6 +95,9 @@ export class ProcessorStateManager {
    * Uses Registers from gaia-core/assembly for processor state management
    */
   public hydrateRegisters(position: number, reg: Registers): void {
+    const probe = this.probe && position !== this._lastHydrated ? this.probe : undefined;
+    this._lastHydrated = position;
+    const bankBefore = reg.value['dataBank'];
 
     for (const [key, value] of Object.entries(this._buckets)) {
       const val = value.get(position);
@@ -83,6 +122,14 @@ export class ProcessorStateManager {
     // }
 
     const o = this.flagOverrides.get(position);
+    if (probe) {
+      const flags = reg.value['statusFlags'];
+      for (const [key, bit] of [['M', StatusFlags.AccumulatorMode], ['X', StatusFlags.IndexMode]] as const) {
+        if (o && o.mask & bit) probe.note(position, key, flags === undefined ? undefined : flags & bit, o.value & bit);
+      }
+      const bank = this.bankOverrides.get(position);
+      if (bank !== undefined) probe.note(position, 'B', this.bankBlocked.get(position) ?? bankBefore, bank);
+    }
     if (o) reg.value['statusFlags'] = ((reg.value['statusFlags'] ?? 0) & ~o.mask) | o.value;
     const stack = this.stackPositions.get(position);
     if (stack !== undefined) {

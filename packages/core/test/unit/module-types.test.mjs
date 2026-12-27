@@ -11,8 +11,8 @@ const memberTypes = {
   Big: { size: 2, read: (rom, p) => (rom[p] << 8) | rom[p + 1], write: () => { throw new Error('a number'); }, encode: big },
   /** distance of the target from the start of the part that holds the value */
   Offset: { size: 2, read: (rom, p, { part }) => ({ target: part.location + ((rom[p] << 8) | rom[p + 1]) }), write: (target, p, { part }) => big(target.location - part.location) },
-  /** size of the file the label names */
-  Size: { size: 2, read: () => 0, write: (target) => big(target.size) },
+  /** size of the file the label names; FFFF when there is none (a place inside a file) */
+  Size: { size: 2, read: () => 0, write: (target) => big(target.size ?? 0xFFFF) },
 };
 const structs = {
   table: { name: 'table', types: ['Big', 'entry[@0]', 'Byte', 'Byte[@2]'] },
@@ -48,4 +48,12 @@ test('an empty counted list writes nothing, not a delimiter', async () => {
 test('! needs a struct member of a module type, and the type decides what it can write', async () => {
   await assert.rejects(build('table [\n  table < #$0000, [ ], !first, [ ] >\n]\n'), /needs a struct member of a module member type, not Byte/);
   await assert.rejects(build('table [\n  table < !first, [ ], #00, [ ] >\n]\n'), /a number/);
+});
+
+test('!label+N and !label-N point into a file: write() gets its location plus N and no size', async () => {
+  const text = 'table [\n  table < #$0002, [\n    entry < !second+3, !second+3 >\n    entry < !second-1, !second >\n  ], #00, [ ] >\n]\n';
+  const { at, bytes, second } = await build(text);
+  assert.deepEqual(bytes, [0, 2, ...big(second + 3 - at), 0xFF, 0xFF, ...big(second - 1 - at), 0, 5, 0]);
+  await assert.rejects(build(text.replace('+3,', '+G3,')), /Invalid offset in '!second\+G3'/);
+  await assert.rejects(build(text.replace('!second+3,', '!nowhere+3,')), /Unknown label '!nowhere\+3'/);
 });

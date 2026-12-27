@@ -9,6 +9,8 @@ The goal is no `Binary` part at the end. Each range is one of these:
 5. text ([09](09-strings.md)),
 6. listed as unknown, with a reason ([below](#data-you-cannot-explain)).
 
+**User's rule: blocks are for code and text.** The parts of `blocks.json` describe asm (code, and the tables and structs that code reads, whose values are numbers, pointers and labels) and text. Graphics, tile maps, tile sets, sprite layouts, palettes, sound and music data, sound driver uploads and filler are files: an entry in `files.json` with a file type of the matching built-in `type` ([10, Types](10-files-graphics-audio.md#types)). A struct such as `&PaletteAnimStep` whose items are colours is palette data, not a table: make the colours a file, and keep in the block only what refers to labels. When a format has an edge case a plain file cannot hold (a pointer inside the data, records of different sizes, a size the loader reads), write a codec for it ([11](11-compression.md), [10, Views](10-files-graphics-audio.md#views)) or a file type with a `struct`; do not keep the data in a block for that reason. `audit --sanity` lists data parts that look like such data (`asset-parts`).
+
 ## Types
 
 | Type | Bytes | Meaning |
@@ -32,7 +34,8 @@ Every name in `structs.json` and `stringTypes.json` is a type too.
 | `@Type` | 3-byte pointer |
 | `Type[N]` | N items, **hex** |
 | `Type(N)` | Fixed size of N bytes, **hex** (strings) |
-| `Type[@N]` | Struct member: as many items as earlier member N (a `Byte`, `Word` or module number) says, **decimal** index. A list of plain values (`Byte[@1]`) is written on one line: `[ #00, #03 ]` |
+| `Type[@N]` | Struct member: as many items as earlier member N (a `Byte`, `Word` or module number) says, **decimal** index. A list of plain values (`Byte[@1]`) is written on one line: `[ #00, #03 ]`. It has no delimiter of its own and leaves that of the list around its record alone |
+| `Type?[@N & mask]` | Struct member: present only when the value of earlier member N (a `Byte` or `Word`, **decimal** index) AND `mask` (`0x80` or `128`) is non-zero; absent, it takes no bytes and is not written. See [Members by flag bits](#members-by-flag-bits) |
 | `~Type` | Soft: does not replace an existing type |
 | `Type!` | Raw string, see [09](09-strings.md#dictionaries) |
 
@@ -82,6 +85,7 @@ Take the layout from the code that reads the table, not from the look of the byt
 - A sub-record that only its owner uses belongs into the owner's struct as a nested member.
 - A piece that nothing refers to belongs to the record before it. It does not get its own part.
 - Give a record its own part only when code or an untyped pointer names it.
+- To join parts of records into one, use `join-parts` of `blocks`. A record that a typed pointer reaches keeps its name: `blocks` writes it into names/ at the record's first byte, and the pointer table reads as before.
 
 Brain Lord first made one part per record, then merged 10,756 parts to 3,542 with `merge-ranges.mjs`.
 
@@ -94,6 +98,17 @@ Brain Lord first made one part per record, then merged 10,756 parts to 3,542 wit
 Member 0 holds the number of `frame_piece` items. The index is decimal, counts from 0, and must name an earlier `Byte` member of the same struct. A count of 0 gives an empty list.
 
 The rebuild does not recalculate the count. When you add an item in the `.asm`, change the count too.
+
+### Members by flag bits
+
+```json
+"map_record": { "types": ["Byte", "Byte", "map_colour[1]?[@1 & 0x80]", "map_tiles[1]?[@1 & 0x40]", "Byte?[@1 & 0x20]", "map_args"] },
+"map_colour": { "types": ["Byte", "Byte", "Byte"] }
+```
+
+Bit 7 of member 1 adds a colour record, bit 6 a tile list, bit 5 one byte. Each bit decides alone, so any mix of the sections reads as one record; variants would need one struct per combination. The index is decimal, counts from 0, and must name an earlier `Byte` or `Word` member of the same record that is present; the mask is `0x` hex or decimal. Write a single nested record as `Type[1]` (`map_colour[1]?[...]`): a struct type without `[1]` reads records up to the next label or the end of the part. A counted member can be optional too (`Byte[@0]?[@1 & 0x20]`).
+
+An absent member is not in the text: `map_record < #00, #00, [ ... ] >` when no bit is set. The rebuild takes the flags from the values written in the record, so when you set a bit in the `.asm`, add the member at its place; when you clear one, remove it. A last member of a struct type without a delimiter (`map_args` above) runs to the next label or the end of the part ([below](#a-list-that-ends-after-a-record-not-at-a-delimiter)).
 
 ### Variants
 

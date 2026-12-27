@@ -84,6 +84,7 @@ export function runReview(project: Project, names: string[], options: ReviewOpti
         if (options.remove) delete reviews[name];
         else reviews[name] = { by: options.by!.trim(), kind: options.person ? 'person' : 'agent', date, checked, ...(options.verified !== undefined ? { verified: options.verified.trim() } : {}), hash: reviewHash(known.get(name)!, entries) };
         console.log(`  ${options.remove ? 'removed' : 'reviewed'} ${name}`);
+        if (!options.remove && options.verified !== undefined) console.log(`    verified: "${options.verified.trim()}" (stored as you see it here: a shell eats $ and \` inside double quotes; use single quotes)`);
     }
     if (options.dryRun) { console.log('Dry run: nothing was written.'); return true; }
     mkdirSync(dirname(path), { recursive: true });

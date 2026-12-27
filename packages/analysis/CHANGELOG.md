@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.6 (2026-12-27)
+
+- Release core 1.0.23
+- rebuild: a list of plain values in a record keeps the list's delimiter
+- core: optional struct members by flag bits, Type?[@N & mask]
+- rebuild: !label+N, a module member reference into a file
+- blocks: refuse a labels entry whose target is too far from every label
+- blocks: join-parts keeps the name of a data part a typed pointer reaches
+- names: refuse an entry at another address than its label; new: null drops a name
+- analysis: a label.bXX reference refers to its label
+- blocks: a file rename keeps the earlier file operations of its spec
+- analysis: game folders (--game) take the string delimiters too
+- analysis: metrics lists every place of data that nothing refers to
+- names, merge: read a part of one value with & ^ * as a label
+- review: print the --verified reason as stored; single quotes in the guide
+- metrics: Documented asks a comment for each 8 instructions, in routines of more than 16
+- Overrides: core diagnostic, audit --overrides --state, blocks warning
+- audit --overrides, and dead-overrides in audit --sanity
+- metrics: Documented, names + notes above a floor + comments, byte-weighted
+- analysis: one layout per database file, and json --format
+- audit --sanity: file-types and asset-parts
+- core: built-in file types Filler and SoundProgram, a warning for others
+- feedback: a concern kind, the answer user, and For User in npm start
+
 ## 0.2.5 (2026-12-26)
 
 - Release core 1.0.22

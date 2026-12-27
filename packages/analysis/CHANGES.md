@@ -4,6 +4,82 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rebuild, structs
+A list of plain values inside a record (`Byte[@0]`, `Byte[2]`) no longer takes away the delimiter of the untyped list the record stands in: when such a record was the last of a delimited list, the rebuild dropped the list's end byte (`02 07 08 09 FF` became `02 07 08 09`). No region that passed before changes.
+Run: `npm test <game>`. Expect: the same PASS as before; a struct with a counted member as the last record of a list now rebuilds byte-exact.
+
+## 2026-12-27 · rs1-R20 · structs
+A struct member can exist by flag bits of an earlier member: `Type?[@N & mask]` in `types` of structs.json is present when the value of member N (a `Byte` or `Word` of the same record) AND the mask (`0x80` or `128`) is non-zero; an absent member takes no bytes and is not written. Extraction and rebuild both follow the flags, the rebuild those written in the `.asm`. Write a single nested record as `Type[1]?[...]`; a last struct member without a delimiter already runs to the next label or the end of the part. Opt-in: no struct changes by itself (core guide 07, "Members by flag bits").
+Run: add a struct such as `"map_record": { "types": ["Byte", "Byte", "map_colour[1]?[@1 & 0x80]", "map_args"] }` with `json`, then set the part's type with `blocks` and its dry run. Expect: records without the bit read `map_record < #00, #00, [ ... ] >` with no colour, the scratch rebuild is identical, and byte-exact passes.
+
+## 2026-12-27 · evermore-R8, terranigma-R15 · rebuild, module member types
+A module member reference into a file, `!file+N` (hex, also `-N`), now builds: the rebuild splits the offset off the label and calls the member type's `write()` with `target.location` = the file's location plus N, and no `target.size`, as `&file+N` already worked. The extraction printed this form before; only the rebuild stopped on it with `Unknown label '!file+N'`. A plain `!label` builds as before (core guide 08, "Module member types").
+Run: the parked dry run of your Case (evermore us `sprite-bundles-1.json`, terranigma eu `c13-map-meta-pointers.json`). Expect: no `Unknown label '!...+N'`; the byte-exact test of the region passes.
+
+## 2026-12-27 · brainlord-F1 · review
+`review --verified` prints the reason as it was stored, so an address a shell took for a variable (`$CF:8000` in double quotes) shows as missing right away. AGENTS.md writes the option in single quotes.
+Run: `npm run review -- <part> --by=<you> --checked=type --verified='Read at $CF:8000 in the trace: ...' --dry-run`. Expect: a line `verified: "Read at $CF:8000 ..."` with the dollar sign.
+
+## 2026-12-27 · rs1-R22, rs1-R23 · blocks, labels
+Core names the target of a labels.json entry only when it lies less than 0x380 bytes past a label; farther it stays a number (a silent `#$D420`, a bare `AF00` in a struct member that the rebuild cannot read, or changed bytes for `^`). The `blocks` dry run now refuses a `labels` entry (`$XX`, `""`, `^`, `*`, `<`, `>`) whose target is that far, and names what to write: the text itself (`&part+N`), a rewrites entry from the exact target to the label, or for the bank the offset of the label (`^0E4A20`). Core guides 08 ("Far targets") and 10 say the same.
+Run: a dry run of `{ "op": "labels", "set": { "22616": "$1C" } }` on rs1 jp. Expect: the error `labels 22616: $1C:D420 is item_technique_names+A00, 0xA00 bytes past the nearest label; core prints it as a number. Write "&item_technique_names+A00", or a rewrites entry 939040 -> 936480`.
+
+## 2026-12-27 · rs1-R21 · blocks
+`join-parts` of a data part that a typed pointer reaches keeps its name: `blocks` writes it into names/ at its first byte (or keeps the entry there), so a pointer table that named the records goes on naming them, and the join is no longer refused for "the text of 1 label(s) changes". A joined part that nothing reaches loses its name as before.
+Run: the dry run of a join of records a pointer table reaches (rs1: local/rs1/specs/r201-display-object-join.json). Expect: "name <record> (<offset>) added in names/bankNN.json" per reached record, "text: ... identical", and names/ among the files that would change.
+
+## 2026-12-27 · rs1-R19 · blocks
+A `file` rename after other `file` operations in the same spec (a `remove`, a new `end`) keeps them: files.json is written with all of them, not with the rename alone. A rename of a file whose first byte has its old name in names/ is refused, and the error gives the `names` entry that renames both.
+Run: a spec [file X remove, file Y end, file Y rename Z] with --dry-run, then without. Expect: files.json without X, Z with the new end; a file named in names/ gets "names its first byte ... rename it with names instead".
+
+## 2026-12-27 · names
+`names` refuses an entry whose `old` label sits at another address than the spec gives, and names that address (before: a warning, and the name was written at the wrong address). Where a label sits: the tag of its first instruction, its part in blocks.json, its names entry, or the offset its auto name ends in. It also refuses `"old": null` at an address where the extraction already prints a label. New: `"new": null` drops the names entry at `address` (`old` is its name); refused while the name is still used, unless another entry of the same spec gives the name to another address, which moves a misplaced name.
+Run: a dry run with `{ "address": <offset of string_04EAC1 + 8>, "old": "string_04EAC1", "new": "x" }` (robotrek us). Expect: `X entry #1: 'string_04EAC1' is at 322241 (the file offset its name ends in), not at 322249`, nothing written. Move a misplaced name: `[{ "address": <wrong>, "old": "<name>", "new": null }, { "address": <right>, "old": "<label there>", "new": "<name>" }]`.
+
+## 2026-12-27 · robotrek-R7 · names, merge
+A part of one value whose line starts `<label> &`, `<label> ^` or `<label> *` (an `Offset` part: `addr_01C16C &addr_01C16C`) is now a label for `names`, `merge`, `audit`, `census`, `metrics` and `port`, as one that starts `<label> #` or `<label> [` was. Before, `names` said "old label ... is not defined" and `merge` "label ... not found". Parts of one value printed with `#` (`byte_01C7BF #01`) were read before and are unchanged.
+Run: `npm run names -- <spec> --game=robotrek --region=us --dry-run` with `{ "address": 115052, "old": "addr_01C16C", "new": "<name>" }`, and `npm run merge -- local/robotrek/specs/n8-notes-us.json --game=robotrek --region=us --dry-run`. Expect: `add bank01.json 115052 addr_01C16C -> <name>` and `parts +1`, no error.
+
+## 2026-12-27 · rs1-R18, terranigma-R16 · string delimiters
+rs1-R16 gave the delimiters of `stringTypes.json` to the readers of the extract only for `gaia.config.ts` projects and for `blocks`. With `--game` (every game in gaia-games) `audit`, `audit --sanity`, `names`, `merge` and `port` still knew only `` ` ``, `~` and `|`: a label followed by another delimiter (`¦`, `§`) was a stray column-0 line, and its offset had no label. Now they read the delimiters of the region's string types with `--game` too.
+Run: `npm run audit -- --game=rs1 --region=jp`. Expect: no "unexpected column-0 lines ... staff_roll_text ¦". With a string type whose delimiter is `§`, `audit --sanity` reports no `stale-types` "no label there" at its labels.
+
+## 2026-12-27 · brainlord-R5 · metrics, audit, blocks
+A reference with a bank mirror suffix (`$@sound_ids.b80`, `.b00`, `.b40`, `.bC0`, guide 08) refers to its label. Before, the reader of the extract took `sound_ids.b80` for a label `b80` of a block `sound_ids` and dropped it: `metrics` listed such data under "nothing refers to" and did not verify it, and `audit` and `blocks` did not count the reference either. `block.label.b80` was read right already.
+Run: `npm run metrics brainlord us -- --top=400`. Expect: `sound_ids` (08B9E9, 130 bytes) no longer under "Typed data that nothing refers to", and that count one lower.
+
+## 2026-12-27 · blazer-R7 · metrics
+"Typed data that nothing refers to" lists every place its count holds, however small; before, places under 64 bytes were counted but not listed, so a count of 13 could stand above no entry. A report keeps the largest 100 places: when the count holds more, the "... N more" line says so instead of pointing at `--top`.
+Run: `npm run metrics blazer us -- --top=50`. Expect: under "Typed data that nothing refers to, N bytes ...: 13" all 13 places, the largest first; `lists.unreferencedData` of `--json` has the same 13.
+
+## 2026-12-27 · metrics
+A fourth number, **Documented**: the share of mapped bytes whose routine, part or file has a name of its own, a part note above the floor (15 words or more, 5 words beyond its label, no TODO or `??`, not one of more than 10 notes that begin alike) and, in a routine of more than 16 instructions, a comment on one instruction of each 8. Block notes count nothing. It starts low in every game and says nothing about whether the notes are right (guide 04, "Documented"). The report is format 2 and lists the undocumented units, the largest first, and the thin notes; `audit` counts the notes below the floor. A drop only warns.
+Run: `npm run metrics <game> <region>`. Expect: `documented N %` in the first line, a `Documented` line with what the units miss, and the lists "Undocumented, the largest first" and "Thin notes".
+
+## 2026-12-27 · audit --sanity
+Two new `read` checks for the rule that blocks describe code and text only (core guides 07 and 10). `file-types`: file types whose `type` is not built in, or is `Binary` while their view or name says what they hold, or contradicts their view, each with the built-in type to use. `asset-parts`: data parts of blocks.json whose struct or name says graphics, map, palette, sprite layout or sound (`&PaletteAnimStep`, `sprite-set`, `MenuBgPalette`, `SpcDriverBlock`); parts under 16 bytes and names of indexes (pointer, id, table, list, entry, track, script, ...) are left out. Both guess from words: read each place before you act.
+Run: `npm run audit -- --game=<game> --sanity --region=<region>`. Expect: the two lines `file-types` and `asset-parts` with their places (blazer us: 2 and 7, `PaletteAnimLists` among them). Set a type with `json`; make an asset part a file with `to-file` and a file type of that type.
+
+## 2026-12-27 · file-types
+The `type` of a file type in `fileTypes.json` now has a fixed set of values, each with a meaning (core guide 10, "Types"): `Bitmap`, `Tileset`, `Tilemap`, `Spritemap`, `Palette`, `Music`, `Sound`, the new `SoundProgram` (SPC driver uploads) and `Filler`, and `Binary` for what is not known yet. The ROM explorer sorts and shows files by it. Loading a region with another value (`Unknown` included) prints one warning line; extraction and rebuild ignore the type, so setting it changes no byte. The rebuild now takes an extracted file to its entry by its file type, not by that type's `type`. New in guides 07 and 10, User's rule: blocks describe code and text only; graphics, maps, palettes, sprite layouts and sound are files with a file type, and a codec covers a format's edge cases.
+Run: `npm test <game>`. Expect: still PASS, and `Warning: fileTypes.json of <region>: type "Unknown" of ... is not a built-in file type` in blazer, iog, robotrek and rs1 until their `Unknown` types are `Binary` or `Filler` (`json`: `{ "file": "fileTypes", "path": ["Filler", "type"], "set": "Filler" }`).
+
+## 2026-12-27 · audit --overrides --state, blocks
+`audit --overrides --state` gives every entry of overrides.json a verdict from the extractor itself: `needed`, `partly` (some keys change nothing), `redundant` (the state already arrives with those values on every read) or `dead` (never read). `--spec=<path>` writes a `blocks` spec that removes and trims them, checked in rounds to leave the asm of every block the same. A `blocks` `overrides` operation that sets an entry which changes nothing now says so in a warning.
+Run: `npm run audit -- --overrides --state --spec=local/<game>/specs/overrides-clean.json --game=<id> --region=<r>`, then `npm run blocks -- local/<game>/specs/overrides-clean.json --dry-run --game=<id> --region=<r>`. Expect: terranigma eu 9,760 of 12,566 entries removed or trimmed, blazer jp 2,426 of 2,792; the dry run says "identical to the current build", 0 labels gone or new, every label's text identical. Read guide 06, "When an override is right", before you add one again.
+
+## 2026-12-27 · audit --overrides, audit --sanity
+`audit --overrides` lists the entries of overrides.json that cannot act: at no instruction the extractor reads (in a data part, a file, the middle of an instruction, code printed as hex), and in a region that extends another the entries with the same offset and value as there. `audit --sanity` counts the first as `dead-overrides` (level wrong), so the gate and `npm start <game>` show it.
+Run: `npm run extract <game> <region>`, then `npm run audit -- --overrides --game=<id> --region=<r>`. Expect: terranigma eu 11 dead of 12,566 (e.g. 1105559 {"M":0,"X":0}: 1 byte(s) into the instruction at 10DE96), brainlord jp 373 the same as in us; remove the dead ones with a `blocks` spec of `{ "op": "overrides", "set": { "<offset>": null } }`.
+
+## 2026-12-27 · feedback
+Feedback has a fifth kind, `concern`: something you think is wrong or risky and cannot settle yourself; the entry says what you saw and what you would do. Write concerns there, not only in chat, and write feedback before you stop and after a take-back, one entry per topic (`note F<n>` adds to one). `npm start <game>` shows a Feedback block: your open entries and the answers of the tools since your last commit. The tools agent may answer `user`: passed on to User, the entry stays open.
+Run: `npm run feedback <game> -- new concern "<title>" "<what you saw, what you would do>"`, then `npm start <game>`. Expect: the entry under "Feedback", and in gaia-kit `npm start` under "For User".
+
+## 2026-12-27 · json --format, blocks, json
+Every database file of a region is written in one layout per file name (analysis AGENTS.md, json, "The layout of the database files"): overrides, types, labels, rewrites, structs, fileTypes and records one entry per line (`"32768": { "M": 1, "X": 1 },`), groups one scene per line. `blocks` (types, overrides, rewrites, labels) and `json` write that layout; before, `blocks` wrote 4 lines per override and `json` a new struct over several lines. The first `blocks` operation on overrides.json of a file in the old layout rewrites the whole file, so put the file into its layout first: `json --format` does that and checks that the JSON values stay the same, no rebuild needed. `npm start <game>` names the files that are not in their layout.
+Run: `npm run json -- --format --game=<id> --region=<r> --dry-run`, then without `--dry-run`, then `npm run commit <game>` with the layout alone. Expect: `format   overrides.json: 50226 -> 12568 lines` (terranigma eu), and `0 file(s) would change` when run again.
+
 ## 2026-12-26 · rs1-R17 · audit --sanity, blocks
 A reference to the first byte of a part that prints as the part before it plus a distance (`field_tile_atlas_descriptors+2000, X`) comes from a rewrites.json entry at that offset, mostly one from before a `split-part` cut there. `audit --sanity` lists them as `rewrite-at-part`, and `split-part` at such an offset warns with the operation that removes it.
 Run: `npm run audit rs1 -- --sanity`. Expect: `rewrite-at-part` 3 (field_tile_attributes, scene_object_templates, ...). A `blocks` spec `[{ "op": "rewrites", "set": { "837632": null, "111037": null } }]` as a dry run: byte-exact, 10 labels read with the part's own name.

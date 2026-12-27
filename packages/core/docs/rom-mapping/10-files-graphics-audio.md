@@ -2,6 +2,8 @@
 
 An asset that is edited with its own tool belongs in `files.json`, not in a block: graphics, tile sets, tile maps, palettes, sound. Keep as blocks what refers to labels, unless the file type has a `struct`.
 
+**User's rule: blocks are for code and text.** Graphics, tile maps, tile sets, sprite layouts, palettes, sound, music, sound driver uploads and filler are files with a file type whose `type` is the built-in one that fits ([Types](#types)), never data parts of `blocks.json`. An edge case of a format (a pointer inside it, records of different sizes, a size word) is covered by a codec ([11](11-compression.md), [Views](#views)) or a file type with a `struct`, not by keeping the data in a block. `audit --sanity` lists data parts that look like such data (`asset-parts`) and file types that should get a built-in type (`file-types`).
+
 Move each asset out of the `Binary` blocks as soon as its format is known. The `to-file` operation of `blocks` does this and keeps the rebuild identical.
 
 ## files.json
@@ -34,7 +36,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | Property | Meaning |
 |---|---|
 | `extension` | Must be unique: the rebuild finds the type by it |
-| `type` | Internal kind: `Bitmap`, `Tilemap`, `Tileset`, `Palette`, `Spritemap`, `Music`, `Sound`, `Binary`, … |
+| `type` | What the data is: one of the built-in [types](#types). Programs such as the ROM explorer sort and show files by it |
 | `compressed`, `compression` | Default for the type |
 | `header` | Bytes in front of the packed data that are kept as they are (`2` for the size of a Quintet tile map). `-2`: a 2-byte size word stands in front of the data, as in the Quintet sound list |
 | `struct` | Extracts as assembly with this struct, for example sprite sets |
@@ -44,6 +46,29 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `isBlock`, `isPatch` | The types for blocks and patches |
 
 Make a type per format, not per game area. A name such as `RoomMap` (`.rmap`) or `Metatiles` (`.mtl`) says more than `Binary`. The rebuild matches files by name and extension, so changing an extension needs a new extraction.
+
+### Types
+
+The `type` of a file type says what its data is. Extraction and rebuild do not read it, so changing it changes no byte and needs no new extraction; the ROM explorer and the analysis commands sort, show and count files by it. Use the built-in one that fits, also for a file type whose name says more (`RoomMap` has `"type": "Tilemap"`):
+
+| `type` | Holds | Explorer kind |
+|---|---|---|
+| `Bitmap` | Tile pixels at any depth: background and sprite tiles, fonts, mode 7 tiles | gfx |
+| `Tileset` | Metatile or block definitions: the groups of tiles that a map places as one | map |
+| `Tilemap` | The cells of a screen, room or world: tile maps, mode 7 maps, map streams, world maps | map |
+| `Meta17` | A Quintet full-screen tile map dump that keeps a 4-byte header (IoG's inventory background) | map |
+| `Spritemap` | Sprite frame layouts: which tiles a frame places where, with flips and offsets | gfx |
+| `Palette` | Colours (BGR555) | palette |
+| `Music` | Sequences and songs | sound |
+| `Sound` | Samples (BRR), sample directories, sound effects | sound |
+| `SoundProgram` | Uploads to the sound CPU: the SPC700 driver, its tables and other code or data sent to it | sound |
+| `Filler` | Free space and padding that nothing reads, often with `pinnedOnly` | filler |
+| `Binary` | Data whose kind is not known yet. Its `partNotes` say what it is believed to be, and why ("read by the demo player, probably pad input") | binary |
+| `Assembly` | The file type with `isBlock`: the extracted blocks. Not for files | – |
+| `Patch` | The file type with `isPatch`: patches | – |
+| `Transform` | Reserved for transform files | – |
+
+Core warns when a region is loaded with a `type` that is not in this table, `Unknown` included: `Warning: fileTypes.json of us: type "Unknown" of Unknown, Filler is not a built-in file type ...`. The file is still extracted and built the same; programs show it as `binary`. Set it with `json` (`[{ "file": "fileTypes", "path": ["SpcUpload", "type"], "set": "SoundProgram", "note": "the driver upload" }]`); its check rebuilds the region before and after, and the bytes stay the same. `audit --sanity` lists `Binary` types whose name or view says what they are (`file-types`).
 
 ## Views
 
@@ -112,10 +137,10 @@ Use `true` while the pointer tables of a region are not mapped yet. The [byte-ex
 There is no flag that keeps a file at its place in a free layout, and a file that seems to need one is a sign that something is not mapped yet. The game reaches every piece of data through a number in its code or in its tables, and each of those can be written as a reference that follows the data when it moves:
 
 - An address loaded a byte at a time (a DMA source set with two `LDA #` / `STA`): `#$<label` and `#$>label` (low and high byte) with `#$^label` (bank) ([08](08-references-and-banks.md)).
-- A pointer into the middle of a file (frame N of a set of tiles, an entry of a table): keep the file whole and add a [`rewrites.json`](08-references-and-banks.md#rewritesjson) entry from the target to the start of the file, with the `rewrites` operation of `blocks`. The pointer then prints as `&file+N`, follows the file wherever the build places it, and the file stays one asset with one view. Split a file only when the bytes at that offset are another asset by their own evidence (a loader of their own, a size or header of their own), never just to give a pointer a label.
+- A pointer into the middle of a file (frame N of a set of tiles, an entry of a table): keep the file whole and add a [`rewrites.json`](08-references-and-banks.md#rewritesjson) entry from the target to the start of the file, with the `rewrites` operation of `blocks`. The pointer then prints as `&file+N` (or `!file+N` in a struct member of a [module member type](08-references-and-banks.md#module-member-types)), follows the file wherever the build places it, and the file stays one asset with one view. Split a file only when the bytes at that offset are another asset by their own evidence (a loader of their own, a size or header of their own), never just to give a pointer a label.
 - A read that runs on past the end of a file into the next one: check what the reader actually uses ([Reads past the end of a file](#reads-past-the-end-of-a-file)). Usually it copies a fixed size and the rest is never shown or read (a room loader that always sends 8 KB of tiles when the set has 4 KB). If the whole read is used, the two pieces are one file.
 - A read that wraps around in its bank (a DMA source does not leave its bank): the same check. A real wrap is a file that must sit at the end of a bank, which no label can express; so far none has turned out to be used.
-- A table address that code builds from an immediate (`ADC #$F100`, `LDX #$D200`, then a long read or a pushed bank): a [`labels`](08-references-and-banks.md#labelsjson) entry on the operand offset (the instruction plus 1): `"$1E"` for an address in bank $1E, `""` for one in the bank of the code, `"^0AA000"` for the bank byte of a file offset. A target in the middle of a part prints as `label+offset`; a far one needs a [`rewrites.json`](08-references-and-banks.md#rewritesjson) entry too. On an absolute operand (`LDA $D200,Y` with the data bank set elsewhere) a bank value resolves wrong: write the text itself (`"&audio_tables.audio_sample_d200"`).
+- A table address that code builds from an immediate (`ADC #$F100`, `LDX #$D200`, then a long read or a pushed bank): a [`labels`](08-references-and-banks.md#labelsjson) entry on the operand offset (the instruction plus 1): `"$1E"` for an address in bank $1E, `""` for one in the bank of the code, `"^0AA000"` for the bank byte of a file offset. A target less than 0x380 bytes past a label (the start of its part, or a label inside it) prints as `label+offset`. Farther, core finds no label and the target stays a number: in an instruction the silent `#$D420`, in a struct member a bare `AF00` that the rebuild cannot read, and a `^` entry breaks the bytes ([08, Far targets](08-references-and-banks.md#far-targets)). Then write the text itself (`"&item_technique_names+A00"`), or add a [`rewrites.json`](08-references-and-banks.md#rewritesjson) entry from the exact target to the start of the part; for the bank byte name the part start (`"^0E4A20"`, not the offset inside it). The `blocks` dry run refuses such an entry and names the form to write. On an absolute operand (`LDA $D200,Y` with the data bank set elsewhere) a bank value resolves wrong: write the text itself (`"&audio_tables.audio_sample_d200"`).
 - A loader that reaches only some banks (Romancing SaGa jp: the sound pointer reader changes the middle byte with a fixed run of compares, so it reaches banks $00-$09 only): the limit is in the game's code, not in the layout. A patch in `patches/` that gives the same result for every original value and works for any bank lifts it in the normal build (patches do not apply to the byte-exact test), and the module type that writes those pointers writes the general form.
 - A table the code finds by arithmetic from a bank start (`bank + n * $800`): tie its files with a [chain](#chains-records-a-loader-walks), which keeps them back to back from a page start.
 - Data cut too early: a reader that runs past the end of a part or file into the next one reads one piece. Join them, or chain them when they must stay files of their own.

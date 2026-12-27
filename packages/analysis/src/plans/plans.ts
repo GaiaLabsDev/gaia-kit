@@ -53,8 +53,36 @@ export interface Request extends PlanEntry {
     title: string;
 }
 
-/** The kinds of feedback: what helped, what slowed down, a mistake and how it was found, a change to the process */
-export const FEEDBACK_KINDS = ['works', 'friction', 'pitfall', 'idea'] as const;
+/**
+ * The kinds of feedback: what helped, what slowed down, a mistake and how it was found, a change to the process, and a
+ * concern: something the agent thinks is wrong or risky and cannot settle itself (what it saw, what it would do)
+ */
+export const FEEDBACK_KINDS = ['works', 'friction', 'pitfall', 'idea', 'concern'] as const;
+
+/**
+ * The answers of the tools agent to feedback, in a `Kit (<date>, <answer>): <text>` line under the entry. `user` passes
+ * the entry on to User; it stays open, as with `planned` and `request`. The others close it
+ */
+export const FEEDBACK_ANSWERS = ['planned', 'request', 'user', 'noted', 'no-change', 'done'] as const;
+/** The answers that leave an entry open */
+export const FEEDBACK_OPEN_ANSWERS = ['planned', 'request', 'user'] as const;
+
+/** One `Kit (<date>, <answer>): <text>` line under a feedback entry */
+export interface FeedbackAnswer {
+    date: string;
+    answer: string;
+    text: string;
+}
+
+const KIT_LINE = /^Kit \((\d{4}-\d{2}-\d{2}), ([^)]+)\): ?(.*)$/;
+
+/** The answers of the tools agent under an entry, oldest first */
+export function feedbackAnswers(entry: Pick<PlanEntry, 'body'>): FeedbackAnswer[] {
+    return entry.body.flatMap(line => {
+        const m = KIT_LINE.exec(line);
+        return m ? [{ date: m[1], answer: m[2].trim(), text: m[3] }] : [];
+    });
+}
 
 /** An entry of feedback.md: - [ ] F3 (2026-12-27, jp, pitfall) `blocks --dry-run`: what it is about */
 export interface Feedback extends PlanEntry {

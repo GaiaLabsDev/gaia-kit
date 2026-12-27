@@ -142,11 +142,13 @@ import { join, resolve } from 'node:path';
 import { addAliases } from '../lib/aliases.ts';
 import { bankFileName, loadJsonFile, serializeJson } from '../lib/notes-common.ts';
 import { replaceWords } from '../lib/asm-index.ts';
-import { normalizeBlocks, verifyRegroup } from './blocks-verify.ts';
+import { moduleOf, normalizeBlocks, verifyRegroup } from './blocks-verify.ts';
+import { statesOf } from '../audit/override-state.ts';
 export { normalizeBlocks };
 import { DatabaseEdits } from './database-edit.ts';
 import { JsonEdits } from '../json/json-edit.ts';
 import { writeCopdef } from '../lib/json-layout.ts';
+import { writeDatabase } from '../lib/json-layout.ts';
 import type { BlocksFile, Snapshot } from './blocks-verify.ts';
 import { renamedReviews } from '../metrics/review.ts';
 import { relPath } from '../project.ts';
@@ -261,6 +263,18 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
         }
     }
     if (w.json.size) w.changed = true;
+    // a renamed file whose first byte has its old name in names/: that entry would still print the old name (rs1-R19)
+    const fileRenames = [...w.partRenames].filter(([, n]) => w.renamedFiles.has(n));
+    if (fileRenames.length && existsSync(project.namesDir)) {
+        const after = fileEntries(w.files);
+        for (const f of readdirSync(project.namesDir).filter(f => f.endsWith('.json'))) {
+            const data = loadJsonFile(join(project.namesDir, f)) as Record<string, string>;
+            for (const [o, n] of fileRenames) {
+                const start = after.get(n)?.[2].start;
+                if (start !== undefined && data[start] === o) errors.push(`file '${o}' -> '${n}': names/${f} names its first byte '${o}' (${start}), and would print that name: rename it with names instead ({ "address": ${start}, "old": "${o}", "new": "${n}" }), which renames the file too`);
+            }
+        }
+    }
     console.log(`Blocks: ${raw.length} operation(s)`);
     for (const l of w.log) console.log(l);
     if (errors.length > 0) return null;
@@ -273,6 +287,46 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     }
 
     return { blocksPath, blocksText, blocksEol, current, flatBlocks, knownBlocks, transformsPath, transformsText, currentTransforms, noteBanks, noteText, noteBankOf, fileNames, filesJsonPath, filesText, currentFiles, db, w };
+}
+
+/**
+ * The text of each path with the mentions of renamed names rewritten (textMap), into `writes`. A path the spec already
+ * writes (files.json after `file` operations, types.json, ...) starts from that planned text, not from the disk: else the
+ * rename would drop the earlier operations of the spec (rs1-R19). Returns the paths that change.
+ */
+export function mentionRewrites(paths: readonly string[], textMap: ReadonlyMap<string, string>, writes: Map<string, string>): string[] {
+    const changed: string[] = [];
+    const planned = new Map([...writes.keys()].map(k => [resolve(k), k]));
+    for (const f of paths) {
+        const key = planned.get(resolve(f)) ?? f;
+        const text = writes.get(key) ?? readFileSync(f, 'utf-8');
+        const out = replaceWords(text, textMap);
+        if (out !== text) { writes.set(key, out); changed.push(key); }
+    }
+    return changed;
+}
+
+/**
+ * Puts the name of each joined data part that a reference reaches into names/ at its first byte (in `nameWrites`, from
+ * the text planned there or on disk), unless names/ has another name there. A bank file that is not there yet is left
+ * to `names`, with a warning. Returns the names kept: name -> offset (rs1-R21).
+ */
+export function keepJoinedNames(project: Project, targets: ReadonlyMap<string, number>, nameWrites: Map<string, string>, warnings: string[]): Map<string, number> {
+    const kept = new Map<string, number>();
+    for (const [n, at] of targets) {
+        const f = bankFileName(Math.floor(at / 65536));
+        const path = join(project.namesDir, f);
+        if (!existsSync(path)) { warnings.push(`${n} (${at}): a reference reaches the joined part, but names/${f} does not exist; add the name with names ({ "address": ${at}, "old": null, "new": "${n}" }) before the join`); continue; }
+        const data = JSON.parse(nameWrites.get(path) ?? readFileSync(path, 'utf-8')) as Record<string, string>;
+        if (data[at] !== undefined && data[at] !== n) continue;
+        const had = data[at] === n;
+        data[at] = n;
+        const sorted = Object.fromEntries(Object.entries(data).sort(([a], [b]) => Number(a) - Number(b)));
+        nameWrites.set(path, withEol(serializeJson(sorted), eolOf(readFileSync(path, 'utf-8'))));
+        console.log(`  name     ${n} (${at}) ${had ? 'stays' : 'added'} in names/${f}: a reference reaches the joined part, its label keeps the name`);
+        kept.set(n, at);
+    }
+    return kept;
 }
 
 /**
@@ -357,11 +411,26 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const moduleAfter = w.json.module(db);
     if (droppedNames.size) (moduleAfter as any).names = Object.fromEntries(Object.entries((db as any).names ?? {}).filter(([k]) => !droppedNames.has(k)));
     const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: moduleAfter };
-    const verify = await verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
+    const runVerify = () => verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
+    let verify = await runVerify();
+    // a joined data part that a reference reaches: the new extract labels its first byte (a typed pointer), so a names/
+    // entry with its name keeps the text of the references; checked again with that entry (rs1-R21)
+    const kept = keepJoinedNames(project, verify.joinedTargets ?? new Map(), nameWrites, warnings);
+    if (kept.size) {
+        (moduleAfter as any).names = { ...((moduleAfter as any).names ?? (db as any).names ?? {}), ...Object.fromEntries([...kept].map(([n, at]) => [String(at), n])) };
+        verify = await runVerify();
+    }
     for (const e of verify.errors) errors.push(e);
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);
     if (errors.length > 0) return report(project, result, options);
+
+    // an overrides entry the spec sets that changes nothing: a warning, since the verdict holds for the map as it is now
+    const setOverrides = w.database.setKeys('overrides').map(Number);
+    if (setOverrides.length) {
+        const states = statesOf(project, moduleOf(db, after), new Uint8Array(readFileSync(project.romPath())), setOverrides);
+        for (const s of states) if (s.verdict !== 'needed') warnings.push(`overrides ${s.at}: ${s.verdict === 'dead' ? 'no instruction is read there, so the entry never acts' : s.verdict === 'redundant' ? 'the state already arrives there with these values on every read; the entry changes nothing (a link may be what is missing: guide 06)' : `only ${Object.keys(s.keep ?? {}).join(', ')} change(s) what is read; the other keys arrive with their values already`}`);
+    }
 
     // a new block name must not be a label (unless the label is the block's own first part, as in meta_tables_008000)
     const oldNames = new Set(Object.values(current).flatMap(m => Object.keys(m)));
@@ -379,7 +448,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const blocksOut = withEol(writeBlocks(w.blocks, flatBlocks, knownBlocks), blocksEol);
     if (JSON.stringify(w.blocks) !== JSON.stringify(current) && blocksOut !== blocksText) writes.set(blocksPath, blocksOut);
     if (JSON.stringify(w.files) !== JSON.stringify(currentFiles)) writes.set(filesJsonPath, withEol(serializeFiles(w.files, filesText), eolOf(filesText)));
-    if (JSON.stringify(w.transforms) !== JSON.stringify(currentTransforms)) writes.set(transformsPath, withEol(JSON.stringify(w.transforms, null, 4) + '\n', eolOf(transformsText)));
+    if (JSON.stringify(w.transforms) !== JSON.stringify(currentTransforms)) writes.set(transformsPath, withEol(writeDatabase('transforms', w.transforms, transformsText), eolOf(transformsText)));
     for (const [p, text] of w.database.writes()) writes.set(p, text);
     for (const [p, , text] of w.json.writes()) writes.set(p, text);
     for (const [p, text] of nameWrites) writes.set(p, text);
@@ -437,13 +506,8 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         const files: string[] = [];
         const skip = (p: string) => resolve(p) === project.namesDir;
         for (const d of project.textDirs) walk(d, files, skip);
-        for (const f of files) {
-            if (resolve(f) === resolve(blocksPath) || resolve(f) === resolve(transformsPath)) continue;
-            if (project.aliasesPath !== null && resolve(f) === resolve(project.aliasesPath)) continue;   // holds old names on purpose
-            const text = readFileSync(f, 'utf-8');
-            const out = replaceWords(text, textMap);
-            if (out !== text) { writes.set(f, out); perFile.push([rel(f), 1]); }
-        }
+        const own = [blocksPath, transformsPath, ...(project.aliasesPath !== null ? [project.aliasesPath] : [])];   // aliases.json holds old names on purpose
+        for (const f of mentionRewrites(files.filter(f => !own.some(o => resolve(o) === resolve(f))), textMap, writes)) perFile.push([rel(f), 1]);
         if (existsSync(project.baseromDir)) {
             const stale: string[] = [];
             const all: string[] = [];

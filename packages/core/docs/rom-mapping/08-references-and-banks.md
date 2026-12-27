@@ -79,6 +79,16 @@ A script may find them: it reads the extract for pairs of loads that are stored 
 
 Use `labels.json` for single operands, and a bank hint on the type (`&Code$2`) for a whole table.
 
+### Far targets
+
+Core names the target of an entry by the closest label at or before it, and looks back at most 0x380 bytes (`REF_SEARCH_MAX_RANGE`). A target farther from every label stays a number: `"$1C"` on `ADC #$D420` prints the silent `#$D420`, the same on a struct member a bare `AF00` that the rebuild cannot read, and `"^0E5420"` breaks the bytes. Write instead:
+
+- the text itself: `"&item_technique_names+A00"`;
+- or a [rewrites.json](#rewritesjson) entry from the exact target to the start of the part (`939040` -> `936480`), which serves every reference to it;
+- for the bank byte (`^`, `*`), the start of the part: `"^0E4A20"`.
+
+The `blocks` dry run reports such an entry: `labels 22616: $1C:D420 is item_technique_names+A00, 0xA00 bytes past the nearest label; core prints it as a number. Write "&item_technique_names+A00", or a rewrites entry 939040 -> 936480`.
+
 ## rewrites.json
 
 ```json
@@ -106,7 +116,7 @@ The same ROM byte is visible in several banks. The rebuild computes the bank fro
 | HiROM, lower 32 KB of a bank | Always `$C0+` |
 | HiROM, upper 32 KB | `$80+` with FastROM, `$00+` with SlowROM |
 
-Where the ROM used another mirror, the extraction adds a suffix with the high two bits: `$@routine.bC0`, `.b80`, `.b40`, `.b00`. The suffix keeps the rebuild exact while the reference still follows its label.
+Where the ROM used another mirror, the extraction adds a suffix with the high two bits: `$@routine.bC0`, `.b80`, `.b40`, `.b00`. The suffix keeps the rebuild exact while the reference still follows its label. The analysis commands (`metrics`, `audit`, `blocks`) read `label.b80` as a reference to `label`, like one without the suffix.
 
 If most references carry the same suffix, set it as the default: `"bankMirror": "C0"`. Only the exceptions keep one. In Brain Lord 8,168 suffixes went and 53 stayed.
 
@@ -163,11 +173,13 @@ export const db: DbGameRomModule = { /* ... */ memberTypes: { MapPointer: { size
 | `size` | Bytes in the ROM |
 | `target` | Type of what a reference leads to, for extraction (a struct or `Binary`); leave it out when the targets are parts or files already |
 | `read(rom, position, context)` | Extraction: `{ target }`, a ROM location written as `!label`, or a plain number |
-| `write(target, position, context)` | Rebuild of `!label`: the bytes, as they go in the ROM. `target.size` is the size of the file the label names. Throw for a target the game cannot reach |
+| `write(target, position, context)` | Rebuild of `!label`: the bytes, as they go in the ROM. `target.location` is where the label is in the ROM, `target.size` the size of the file the label names. Throw for a target the game cannot reach |
 | `encode(value)` | Optional: the bytes of a plain number (`#$0047`); without it a number is written little-endian |
 
 `context` holds `part.location` (the start of the blocks.json part that holds the value, so a table's start), `members` (extraction: the members of the struct read before it, numbers or `{ target }`), `pinned` (`pinnedLayout`), `memoryMode`, and `address(location)`, the CPU address the rebuild writes for a 3-byte pointer.
 
 Core cuts Binary data at a pointer's target only when it knows the target before it reads that data. A target with `target: 'Binary'` (or a built-in `@Binary`) that lies before its pointer gets no label, and the rebuild fails with `Unknown label '!chunk_008000.binary_00BBFD'`. Give such targets a `types` entry of `"Binary"`, in the same `blocks` spec as the op that types the pointers; the dry run lists the entries it needs, ready to copy.
+
+A target inside a file (a tile of a set, a palette of a group) gets a [rewrite](#rewritesjson) to the start of the file, as for `&` pointers. The extraction then prints `!file+N` (hex), and the rebuild calls `write()` with `target.location` = the file's location plus N, and no `target.size` (evermore-R8, terranigma-R15). `!file-N` works the same way. Do not split the file to give such a pointer a label.
 
 `!` is an error outside a struct member of a module type. Models: `games/robotrek/types/` in gaia-games (map-list pointers; a pinned build writes the game's count, others the plain address for a patched loader) and `games/brainlord/types/` (big-endian offsets counted over upper halves, sizes of files, counts).
