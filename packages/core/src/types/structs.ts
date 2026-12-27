@@ -51,3 +51,26 @@ export function getListDelimiter(arr: unknown[]): { location: number; type: stri
 export function markListDelimiter(arr: unknown[], location: number, type: string): void {
   Object.defineProperty(arr, LIST_DELIMITER, { value: { location, type }, enumerable: false, configurable: true });
 }
+
+/**
+ * A struct member present only by flag bits of an earlier member of the same record: `Type?[@N & mask]`, present when
+ * the value of member N (decimal, counted from 0, a `Byte` or `Word`) AND `mask` (`0x` hex or decimal) is non-zero.
+ * An absent member takes no bytes and is not written.
+ */
+export interface OptionalMember {
+  /** The member's type when it is present */
+  type: string;
+  /** Index of the earlier member that holds the flags */
+  member: number;
+  mask: number;
+}
+
+const OPTIONAL_MEMBER = /^(.+)\?\[@(\d+)\s*&\s*(0[xX][0-9A-Fa-f]+|\d+)\]$/;
+
+/** The parts of an optional member type `Type?[@N & mask]`, or undefined for any other type */
+export function parseOptionalMember(type: string): OptionalMember | undefined {
+  const m = OPTIONAL_MEMBER.exec(type);
+  if (!m) return undefined;
+  const mask = /^0[xX]/.test(m[3]) ? parseInt(m[3].substring(2), 16) : parseInt(m[3], 10);
+  return { type: m[1], member: parseInt(m[2], 10), mask };
+}

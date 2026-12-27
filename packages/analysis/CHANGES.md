@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R20 · structs
+A struct member can exist by flag bits of an earlier member: `Type?[@N & mask]` in `types` of structs.json is present when the value of member N (a `Byte` or `Word` of the same record) AND the mask (`0x80` or `128`) is non-zero; an absent member takes no bytes and is not written. Extraction and rebuild both follow the flags, the rebuild those written in the `.asm`. Write a single nested record as `Type[1]?[...]`; a last struct member without a delimiter already runs to the next label or the end of the part. Opt-in: no struct changes by itself (core guide 07, "Members by flag bits").
+Run: add a struct such as `"map_record": { "types": ["Byte", "Byte", "map_colour[1]?[@1 & 0x80]", "map_args"] }` with `json`, then set the part's type with `blocks` and its dry run. Expect: records without the bit read `map_record < #00, #00, [ ... ] >` with no colour, the scratch rebuild is identical, and byte-exact passes.
+
 ## 2026-12-27 · metrics
 A fourth number, **Documented**: the share of mapped bytes whose routine, part or file has a name of its own, a part note above the floor (15 words or more, 5 words beyond its label, no TODO or `??`, not one of more than 10 notes that begin alike) and, in a routine of more than 16 instructions, a comment on one instruction of each 8. Block notes count nothing. It starts low in every game and says nothing about whether the notes are right (guide 04, "Documented"). The report is format 2 and lists the undocumented units, the largest first, and the thin notes; `audit` counts the notes below the floor. A drop only warns.
 Run: `npm run metrics <game> <region>`. Expect: `documented N %` in the first line, a `Documented` line with what the units miss, and the lists "Undocumented, the largest first" and "Thin notes".
