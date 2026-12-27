@@ -259,7 +259,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     });
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files };
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, textDelimiters: strings.map(s => s.delimiter) };
 }
 
 /**
@@ -297,7 +297,7 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces } = await evidenceOf(project, options);
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters } = await evidenceOf(project, options);
     const twin = options.twin === false ? null : await twinEvidence(project, map, evidence.state);
 
     // ---- bytes, by evidence and by group
@@ -305,7 +305,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0, documented: 0 };
     const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
     const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
-    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references });
+    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters });
     const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
     // a types entry inside a part belongs to the review of the part
     const partOf = map.entries.map(e => e.source === 'types' ? map.entries.find(p => p.source === 'part' && p.start <= e.start && e.start < p.end)?.name ?? '' : e.name);
@@ -408,6 +408,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     if (d.of && d.missing && d.rule) {
         const m = d.missing;
         out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`,
+            ...(d.through && Object.values(d.through).some(n => n) ? [`             through a parent: ${d.through.pieces} code pieces, ${d.through.leaves} table leaves, ${d.through.records} records of one table, ${d.through.texts} texts a routine shows`] : []),
             `             missing: ${m.name} a name${d.onlyName ? ` (${d.onlyName} of them nothing else)` : ''}, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
     }
     if (r.reads?.length) {

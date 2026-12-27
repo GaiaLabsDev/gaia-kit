@@ -4,6 +4,14 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · blazer-F10 · metrics
+Documented: a text (a data unit whose label line opens a string) that has no name or note of its own counts once a routine that passes the full test on its own (name, note above the floor, comments) refers to it. One such routine is enough. Its own words never count, and a routine that counts only through a parent shows nothing. Named does not change. Core guide 04, Documented, "Texts a routine shows".
+Run: `npm run metrics <game> <region>`. Expect: under Documented, `through a parent: ... N texts a routine shows`; the dialogue strings of documented routines leave the undocumented list.
+
+## 2026-12-27 · terranigma-F6 · metrics
+Documented: a data unit that fails its own test counts when every reference to it comes from data in one part of blocks.json that is no `Code` part and whose own label has a name of its own and a note above the floor: the records of a pointer table rest on the table's note. Nothing refers to it, or one reference from code or another part: it needs its own name and note. Struct types have no notes, so only the table form applies. No chains: a unit that counts through a parent is never the parent of another. Named does not change. The report gains `documented.through` (units per rule: pieces, leaves, records, texts). Core guide 04, Documented, "Records of one table".
+Run: `npm run metrics <game> <region>`. Expect: under Documented, `through a parent: ... N records of one table ...`; a table's records leave the undocumented list once the table has a name and a note above the floor.
+
 ## 2026-12-27 · rs1-R28 · metrics
 Accuracy counts data that a trace read, byte by byte, "by a trace": only the bytes in its `read` ranges, only in a data unit or file whose range fits its type, and only from a trace that ran no byte the map does not have as code. A read leads nowhere further. A new `Reads` line names the bytes each trace adds and each trace left out, with why. Measured: rs1 jp 85.1 % to 89.4 %, terranigma eu 93.5 % to 94.1 %; blazer us and harvestmoon us stay (blazer moves 1,581 bytes from "by review" to "by a trace"); regions without traces with reads do not change. A unit a trace read whose range does not fit its type is now listed under "Does not fit". Ranges of trace files are end-exclusive (core guide 03).
 Run: `npm run metrics <game> <region>`. Expect: a `Reads` line under Accuracy where a trace has `read` ranges, "by a trace" up by its bytes; the bytes read leave the unsupported count, also where no pointer names the data.
