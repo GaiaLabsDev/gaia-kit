@@ -29,7 +29,7 @@ export const ALLOWED: Record<string, string[]> = {
     'type': ['op', 'part', 'type', 'labels', 'row', 'note'],
     'generated-names': ['op', 'row', 'note'],
     'rename': ['op', 'block', 'to', 'row', 'note'],
-    'to-file': ['op', 'part', 'with', 'type', 'group', 'scene', 'row', 'note'],
+    'to-file': ['op', 'part', 'with', 'type', 'group', 'scene', 'base', 'struct', 'row', 'note'],
     'file-tail': ['op', 'file', 'at', 'name', 'type', 'block', 'group', 'scene', 'createGroup', 'row', 'note'],
     'set': ['op', 'block', 'blocks', 'part', 'parts', 'scene', 'group', 'order', 'movable', 'base', 'origin', 'direct', 'index', 'indexY', 'createGroup', 'row', 'note'],
     'types': ['op', 'set', 'row', 'note'],
@@ -38,7 +38,7 @@ export const ALLOWED: Record<string, string[]> = {
     'rewrites': ['op', 'set', 'row', 'note'],
     'json': ['op', ...JSON_OP_KEYS],
     'labels': ['op', 'set', 'row', 'note'],
-    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'chain', 'upper', 'split', 'sameBank', 'view', 'remove', 'rename', 'row', 'note'],
+    'file': ['op', 'name', 'group', 'scene', 'start', 'end', 'type', 'compressed', 'chain', 'upper', 'split', 'sameBank', 'view', 'base', 'struct', 'remove', 'rename', 'row', 'note'],
     'add-block': ['op', 'block', 'group', 'scene', 'movable', 'order', 'parts', 'createGroup', 'row', 'note'],
     'part': ['op', 'part', 'start', 'end', 'type', 'to', 'create', 'remove', 'row', 'note'],
 };

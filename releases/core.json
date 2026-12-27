@@ -1,10 +1,10 @@
 {
   "format": 1,
   "package": "core",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "date": "2026-12-27",
-  "folder": "6046ba8168be06843099a958fb91925624392a98",
-  "gamesCommit": "b632874d5627ff3f7c8d3df5d6902f48b4ffddfe with changes",
+  "folder": "f8b96af6e702392458c432b4e3b3d7b87dc55ebb",
+  "gamesCommit": "ac58d8a70a30e4544ecb864858b56d7a242c5b3a",
   "games": {
     "blazer": {
       "us": "pass",
@@ -13,6 +13,9 @@
     "brainlord": {
       "us": "pass",
       "jp": "pass"
+    },
+    "demoncrest": {
+      "us": "pass"
     },
     "evermore": {
       "us": "pass"

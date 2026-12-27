@@ -54,6 +54,8 @@ export class Address {
   public bank: number;
   public mode: MemoryMapMode;
   public isShort: boolean;
+  /** A pointer member of value 0 (brainlord-F12): written as its number, never as the RAM name at that address */
+  public isNull?: boolean;
   
   public static readonly UPPER_BANK = 0x8000;
   public static readonly DATA_BANK_FLAG = 0x40;

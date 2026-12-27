@@ -380,7 +380,8 @@ export class BlockWriter {
         const addr = obj as Address;
         const isWram = addr.isWram;
 
-        if (isWram || (addr.isCodeBank && addr.offset < Address.UPPER_BANK && (addr.isShort || (addr.bank & 0x7F) === 0))) {
+        // a null pointer (a pointer member of value 0) is its number, not the RAM name at 0
+        if (!addr.isNull && (isWram || (addr.isCodeBank && addr.offset < Address.UPPER_BANK && (addr.isShort || (addr.bank & 0x7F) === 0)))) {
           const offset = isWram ? addr.toInt() : addr.offset;
           const label = this._root.mnemonics[offset];
           if (label) {

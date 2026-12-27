@@ -223,8 +223,16 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
     };
 
     // ------------------------------------------------------------------ operations
+    const renamedBy = new Map<string, { op: number; to: string }>();   // a part or file name an operation of this spec renamed (iog-F4)
     raw.forEach((entry, i) => {
         if (errors.length > 0) return;
+        const before = new Map(w.partRenames), errorsBefore = errors.length;
+        try { applyOp(entry, i); } finally {
+            for (let k = errorsBefore; k < errors.length; k++) errors[k] = withRenameHint(errors[k], renamedBy);
+            for (const [o, n] of w.partRenames) if (before.get(o) !== n) renamedBy.set(before.get(o) ?? o, { op: i + 1, to: n });
+        }
+    });
+    function applyOp(entry: unknown, i: number): void {
         const where = `operation #${i + 1}${entry && typeof entry === 'object' && (entry as Raw).row ? ` (${(entry as Raw).row})` : ''}`;
         if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) { errors.push(`${where}: must be an object`); return; }
         const spec = entry as Raw;
@@ -247,7 +255,7 @@ export async function planBlocks(project: Project, raw: unknown[], errors: strin
             case 'add-block': opAddBlock(w, spec, where, errors, fileNames); break;
             case 'part': opPart(w, spec, where, errors, warnings, fileNames); break;
         }
-    });
+    }
     w.database.finish(errors);
     if (w.database.size) w.changed = true;
     w.json.finish(errors, warnings);
@@ -306,6 +314,22 @@ export function mentionRewrites(paths: readonly string[], textMap: ReadonlyMap<s
         if (out !== text) { writes.set(key, out); changed.push(key); }
     }
     return changed;
+}
+
+/**
+ * An error that a part or file does not exist, with the operation of the spec that renamed it, and the name it has now
+ * (iog-F4): a `type` that gives `code_00BF07` its generated name `thinker_def_00BF07` before a `split-part` of `code_00BF07`.
+ */
+export function withRenameHint(error: string, renamedBy: ReadonlyMap<string, { op: number; to: string }>): string {
+    const m = /\b(part|file) '([^']+)' does not exist/.exec(error);
+    if (!m || !renamedBy.has(m[2])) return error;
+    const steps: string[] = [];
+    let name = m[2];
+    for (let hop = renamedBy.get(name); hop !== undefined && steps.length < 16; hop = renamedBy.get(name)) {
+        steps.push(`operation #${hop.op} renamed it '${hop.to}'`);
+        name = hop.to;
+    }
+    return `${error}: ${steps.join(', then ')}; use '${name}' after that operation`;
 }
 
 /** The renames whose old name a labels.json value can hold: renamed files and renamed generated parts (the labels they start with). */
@@ -443,7 +467,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         const structsBefore = ((db as any).structs ?? {}) as Record<string, unknown>;
         warnings.push(...newAssetPartWarnings(partsOfBlocks(current), partsOfBlocks(w.blocks), structsBefore, ((moduleAfter as any).structs ?? structsBefore) as Record<string, unknown>));
     }
-    const runVerify = () => verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
+    const runVerify = () => verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > 0 || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
     let verify = await runVerify();
     // a joined data part that a reference reaches: the new extract labels its first byte (a typed pointer), so a names/
     // entry with its name keeps the text of the references; checked again with that entry (rs1-R21)

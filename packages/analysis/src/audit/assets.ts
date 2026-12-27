@@ -5,8 +5,9 @@
  *
  * - `file-types`: file types whose `type` is not built in, or is `Binary` while their view codec or their name says
  *   what the data is, or contradicts what their view codec reads.
- * - `asset-parts`: data parts of blocks.json whose struct, or whose name for a plain type (Byte, Word, Binary),
- *   says graphics, tile map, palette, sprite layout or sound data.
+ * - `asset-parts`: data parts of blocks.json of a plain type (Byte, Word, Binary) whose name says graphics, tile map,
+ *   palette or sound data. A part typed with a struct is left out: data a struct can express stays asm (User,
+ *   2026-12-27, iog-F7).
  *
  * Both guess from names, so they are `read` checks, and they are kept narrow: a name counts only by whole words
  * (`PaletteAnimStep` is palette, `pad_profile` is not filler), and a word that marks an index into such data
@@ -26,8 +27,8 @@ export function words(name: string): string[] {
     return name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 }
 
-/** Core's BinType (core guide 10, "Types"); kept here so that this check runs with a core from before Filler and SoundProgram */
-const BUILT_IN_FILE_TYPES = ['Bitmap', 'Tilemap', 'Tileset', 'Palette', 'Sound', 'Music', 'SoundProgram', 'Meta17', 'Spritemap', 'Filler', 'Assembly', 'Patch', 'Transform', 'Binary'];
+/** Core's BinType (core guide 10, "Types"); kept here so that this check runs with a core from before Filler, SoundProgram and Input */
+const BUILT_IN_FILE_TYPES = ['Bitmap', 'Tilemap', 'Tileset', 'Palette', 'Sound', 'Music', 'SoundProgram', 'Meta17', 'Spritemap', 'Input', 'Filler', 'Assembly', 'Patch', 'Transform', 'Binary'];
 
 const has = (w: string[], ...any: string[]) => any.some(a => w.includes(a));
 
@@ -45,6 +46,7 @@ export function typeOfName(name: string, strict: boolean): string | undefined {
     const w = words(name);
     if (has(w, 'spc', 'apu') || has(w, 'driver') && (strict || has(w, 'sound', 'audio', 'music'))) return 'SoundProgram';
     if (has(w, 'filler', 'padding')) return 'Filler';
+    if (!strict && (has(w, 'input', 'inputs', 'joypad', 'replay', 'replays') || has(w, 'demo') && has(w, 'pad', 'key', 'keys', 'button', 'buttons'))) return 'Input';
     if (has(w, 'palette', 'palettes', 'pal', 'cgram', 'color', 'colors', 'colour', 'colours')) return 'Palette';
     if (has(w, 'spritemap', 'spritemaps', 'oam') || has(w, 'sprite', 'sprites') && has(w, 'set', 'sets', 'frame', 'frames', 'layout', 'layouts', 'map', 'maps', 'piece', 'pieces')) return 'Spritemap';
     if (has(w, 'song', 'songs', 'music', 'bgm') || !strict && has(w, 'sequence', 'sequences')) return 'Music';
@@ -101,11 +103,11 @@ export function assetPartHits(parts: readonly SanityPart[], structs: Readonly<Re
         if (p.end - p.start < MIN_PART || has(words(p.name), ...POINTER_WORDS)) continue;
         const base = baseOf(p.type);
         let want: string | undefined, by: string;
-        if (Object.hasOwn(structs, base)) {
-            const w = words(base);
-            if (has(w, ...INDEX_WORDS)) continue;
-            want = typeOfName(base, true); by = `struct ${base}`;
-        } else if (VALUE_TYPE.test(p.type)) {
+        // A part typed with a struct of structs.json stays asm (User, 2026-12-27, iog-F7): data that a struct can
+        // express (uncompressed sprite sets, palette bundles, struct records) stays a typed part of its block, so that
+        // patches can override it group by group
+        if (Object.hasOwn(structs, base)) continue;
+        if (VALUE_TYPE.test(p.type)) {
             const w = words(p.name);
             if (has(w, ...INDEX_WORDS)) continue;
             want = typeOfName(p.name, true); by = `name, ${p.type}`;
@@ -121,9 +123,9 @@ export function assetChecks(parts: readonly SanityPart[], structs: Readonly<Reco
         { id: 'file-types', level: 'read', what: 'file type(s) without the built-in type their view or name says', hits: fileTypeHits(fileTypes ?? {}),
             why: 'The ROM explorer and the metrics sort, show and count files by `type`: a Binary type shows tiles, maps or sound as hex. The type changes no byte.',
             fix: 'Set the built-in type (core guide 10, "Types") with `json`: { "file": "fileTypes", "path": ["<name>", "type"], "set": "<type>" }. A guess from the name that is wrong: leave it Binary and say in the note what it is.' },
-        { id: 'asset-parts', level: 'read', what: 'data part(s) in blocks.json that look like graphics, map, palette or sound data', hits: assetPartHits(parts, structs),
+        { id: 'asset-parts', level: 'read', what: 'plain data part(s) in blocks.json whose name says graphics, map, palette or sound data', hits: assetPartHits(parts, structs),
             why: 'User\'s rule: blocks describe code and text. Assets are files with a file type, so a program can show and edit them (core guide 07 and 10).',
-            fix: 'Read the part. Asset data (the graphics, tile map, palette or sound itself): make it a file with `to-file` of `blocks`, of a file type with the built-in type of the data (a format with an edge case gets a codec or a struct file type). A table that code reads (pointers, offsets, struct records, numbers such as palette numbers or ids) stays in the block, typed, so that patches can override it: rename it for what it holds (`icon_palette_numbers`, `enemy_palette_ids`), and it leaves this list. A part note does not take a part off this list.' },
+            fix: 'Read the part. Asset data (the graphics, tile map, palette or sound itself): make it a file with `to-file` of `blocks`, of a file type with the built-in type of the data. A table that code reads (pointers, offsets, struct records, numbers such as palette numbers or ids), and data a struct can express (uncompressed sprite sets, palette bundles), stays in the block, typed with its struct, so that patches can override it: rename it for what it holds (`icon_palette_numbers`, `enemy_palette_ids`), and it leaves this list. A part note does not take a part off this list.' },
     ];
 }
 

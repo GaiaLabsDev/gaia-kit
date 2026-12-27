@@ -56,6 +56,12 @@ test('a table that runs on into code is wrong, unless its records hold code', ()
     assert.deepEqual(hits(sanity(asm, [part('word_000000', 0, 40, 'actor')], { structs: { actor: { types: ['Byte', 'Code'] } } }), 'runs-on'), []);
     assert.equal(reachesCode('&list', { list: { types: ['item'] }, item: { types: ['item', 'Word'] } }), false, 'a type that holds itself ends');
     assert.equal(reachesCode('base', { base: {}, variant: { parent: 'base', types: ['&Code'] } }), true, 'a variant counts');
+
+    // a table of pointers to code holds addresses: code after its entries is no part of it (iog-F2)
+    const table = 'DialogStringCommandTable [\n  &code_000004   ;00\n  &code_000004   ;01\n]\n\ncode_000004 {\n    RTS ; {4}\n}\n';
+    assert.deepEqual(hits(sanity(table, [part('DialogStringCommandTable', 0, 40, '&Code')]), 'runs-on'), [0]);
+    assert.deepEqual(hits(sanity(table, [part('DialogStringCommandTable', 0, 40, '@Code')]), 'runs-on'), [0]);
+    assert.deepEqual(hits(sanity(table, [part('DialogStringCommandTable', 0, 4, '&Code'), part('code_000004', 4, 40, 'Code')]), 'runs-on'), []);
 });
 
 test('types entries that do nothing: no label, or a label only they make', () => {
@@ -86,9 +92,10 @@ test('a range that becomes a file takes its types entries along', () => {
         const edits = new DatabaseEdits(p.project, { types: { 9: 'Binary', 10: 'Binary', 19: 'Word', 20: 'Binary' } } as any);
         assert.equal(edits.dropTypes(10, 20), 2);
         assert.deepEqual(edits.after('types'), { 9: 'Binary', 20: 'Binary' });
-        assert.equal(edits.size - edits.idle, 0, 'the checks of the regroup stay as strict as without them');
+        // they count as a change of types for the checks of the regroup, as a types operation that set them to null would (harvestmoon-F7)
+        assert.equal(edits.size, 2);
         edits.apply({ op: 'types', set: { 20: 'Code' } }, '#1', []);
-        assert.equal(edits.size - edits.idle, 1);
+        assert.equal(edits.size, 3);
     } finally { p.cleanup(); }
 });
 

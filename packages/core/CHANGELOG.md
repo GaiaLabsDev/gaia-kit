@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.1.1 (2026-12-27)
+
+- metrics: +1 of a Word array read with the index of +0 is its high byte
+- metrics: generated-name records that only documented data reaches count
+- core extraction: a pointer member of value 0 prints as its number, not as the RAM name at 0
+- metrics: unrolled runs count as one copy for the comment floor
+- Built-in file type Input for recorded pad input; metrics counts it as mapped
+- docs: User's rule for files and blocks, in User's words (structure or short and table-referenced: asm; compressed: file; why: override targets)
+- docs, audit: uncompressed sprite sets and palette bundles stay asm parts; a file is for its own encoding, address space or a large opaque payload (User, 2026-12-27)
+- core: a member type's target before its pointer, inside Binary read before, gets its label and type
+- port: struct labels from names/, and cuts of a unit of another type out of a struct part
+- guide 14: notes and comments are written by reading each routine, never by a script
+- port: a part not found by bytes whose name the other map has is same or differs, not missing
+- json: append slots at the end of a string map
+- guide 08, CHANGES: what locationOf and a part's size need in practice
+- metrics: a stub counts as documented when the routine it leads to is
+- core: member types get context.locationOf(label), and target.size of a part
+- metrics: a named text that any documented unit refers to counts as documented
+- core: string marker only when a string type covers the label's own file or part
+- metrics: list the unverified units, the largest first, with why
+- blocks: base of a file in to-file and the file op
+- guide 09: read decoded text in the extract before decoding it by hand (rs1-F8)
+- guide 03: list_recipes before run_script, scene tour with a warp recipe (iog-F6)
+- metrics: fields of raw blocks, and an explained bare array counts as mapped
+- metrics: list raw blocks that references land inside, with a likely record size
+- metrics: opaque files and bare arrays of 64 bytes or more count as not mapped; raw blocks
+
 ## 1.1.0 (2026-12-27)
 
 - views: `sprite-frames` reads the sprite files of the Quintet games into the new view `sprites`: figures, their pieces and animations. It only reads

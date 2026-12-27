@@ -20,16 +20,19 @@ import { collectEvidence, type TraceReadResult, CHECK, DISPUTED, NOTHING, REFERE
 import { matchUnits, portSide } from '../port/port.ts';
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
-import type { Finding } from './evidence.ts';
+import type { Finding, Unverified } from './evidence.ts';
 import { measureDocumented, namedThroughParent } from './documented.ts';
 import type { DocumentedCount, DocumentedPlace } from './documented.ts';
 import { checkFiles } from './files.ts';
-import { buildMap, hasStarted, isFiller, readMapInput } from './map.ts';
-import type { MapInput, RomMap } from './map.ts';
+import { buildMap, hasStarted, isFiller, RAW_ARRAY_MIN, readMapInput } from './map.ts';
+import type { MapInput, RawBlock, RomMap } from './map.ts';
 import { currentReviews, readReviews } from './review.ts';
 import { inlineTablesPath, readInlineTables } from './inline-tables.ts';
 import { readTraces, traceFiles, tracesDir } from './trace.ts';
 import { checkFillers } from './filler-check.ts';
+import { innerReferences } from './inner-refs.ts';
+import { noteProblem } from '../audit/note-floor.ts';
+import type { InnerReferences } from './inner-refs.ts';
 import { span } from '../lib/timing.ts';
 import type { FillerCheck } from './filler-check.ts';
 
@@ -37,6 +40,8 @@ export const METRICS_FORMAT = 2;
 /** Bytes of one cell of the map picture (`cells`), and the longest list of data without a reference in a report */
 export const CELL = 512;
 const UNREFERENCED_MAX = 100;
+/** The longest list of raw blocks in a report; `rawBlocks` has the totals */
+const RAW_BLOCKS_MAX = 100;
 
 export interface GroupMetrics {
     bytes: number; mapped: number; verified: number;
@@ -66,8 +71,13 @@ export interface MetricsReport {
     stage: 'setup' | 'started';
     /** Result of the byte-exact test, when the caller ran it */
     test: 'pass' | 'fail' | null;
-    mapped: { bytes: number; of: number; binary: number };
-    /** `bytes` is the sum of the four `by` numbers. The accuracy is bytes / mapped.bytes */
+    /** `opaque` and `arrays` (map.ts) count as not mapped, like `binary`; reports before 2026-12-27 lack them */
+    mapped: { bytes: number; of: number; binary: number; opaque?: number; arrays?: number };
+    /** Entries of raw bytes of RAW_ARRAY_MIN bytes or more (Binary, opaque files, bare arrays): what the gate counts */
+    rawBlocks?: { min: number; count: number; bytes: number;
+        /** Raw blocks (not opaque files) that references land inside, after their start: records, not an array (inner-refs.ts) */
+        inner?: { count: number; bytes: number; refs: number } };
+    /** `bytes` is the sum of the four `by` numbers. The accuracy is bytes / (mapped.bytes + opaque + arrays): `accuracyOf` */
     verified: { bytes: number; byTrace: number; byReference: number; byCheck: number; byReview: number; byTwin?: number; disputed: number };
     /** The region whose verified bytes count here where this one has the same bytes or code (`byTwin`), or why not */
     twin?: { with: string; bytes: number } | { with: string; skipped: string } | null;
@@ -87,6 +97,14 @@ export interface MetricsReport {
         conflicts: { name: string; why: string }[];
         /** The largest ones; `unreferenced` has the totals */
         unreferencedData: Omit<Finding, 'why'>[];
+        /** Units and files with mapped bytes that nothing verifies, the largest first, with why (rs1-R31); `unverified` has the totals */
+        unverified?: Unverified[];
+        /** The largest raw blocks; `rawBlocks` has the totals */
+        rawBlocks?: RawBlock[];
+        /** Raw blocks with references inside, the most referenced first */
+        rawInner?: InnerReferences[];
+        /** Every bare array of RAW_ARRAY_MIN bytes or more that counts as mapped (explainedArrays): `mappedOf` needs all of them */
+        explainedArrays?: string[];
         /** Filler with more than one byte value, which counts as Binary: those without a check that passes */
         mixedFillers: string[];
         /** Every filler with more than one byte value, and whether its `Checked filler:` note passes (filler-check.ts) */
@@ -98,6 +116,8 @@ export interface MetricsReport {
         onlyName?: DocumentedPlace[];
     };
     unreferenced: { places: number; bytes: number };
+    /** All units and files of `lists.unverified`, and their bytes. Reports before 2026-12-27 lack it */
+    unverified?: { places: number; bytes: number };
     traces: string[];
     /** Each trace with read ranges: whether its reads count (it ran no code the map does not know), and the data bytes that only its reads support */
     reads?: TraceReadResult[];
@@ -123,15 +143,15 @@ export function mixedFillers(map: RomMap, rom: Uint8Array): string[] {
  * The map of a region. With the ROM, filler that is no filler counts as Binary, unless its note names traces that show
  * nobody uses it (filler-check.ts); without the ROM (null) every filler is believed.
  */
-export function mapOf(project: Project, rom: Uint8Array | null, size = rom?.length, options: { traces?: string } = {}): RomMap & { mixed: string[]; fillerChecks: FillerCheck[] } {
+export function mapOf(project: Project, rom: Uint8Array | null, size = rom?.length, options: { traces?: string; explainedArrays?: ReadonlySet<string> } = {}): RomMap & { mixed: string[]; fillerChecks: FillerCheck[] } {
     let input: MapInput;
     const length = size ?? romSizeOf(project);
-    if (project.game) input = readMapInput(project.game.folder, project.region, length);
+    if (project.game) input = readMapInput(project.game.folder, project.region, length, [], options.explainedArrays ?? []);
     else {
         const read = (file: string) => readJson(join(project.dbDir, file)), names: number[] = [];
         if (existsSync(project.namesDir)) for (const f of readdirSync(project.namesDir)) if (f.endsWith('.json')) for (const at of Object.keys(readJson(join(project.namesDir, f)))) if (/^\d+$/.test(at)) names.push(Number(at));
         const config = read('config.json');
-        input = { memoryMode: project.memoryMode, size: length, blocks: read('blocks.json'), files: read('files.json'), types: read('types.json'), names, extendedHeader: config.developerId === 51 };
+        input = { memoryMode: project.memoryMode, size: length, blocks: read('blocks.json'), files: read('files.json'), types: read('types.json'), names, extendedHeader: config.developerId === 51, fileTypes: read('fileTypes.json'), explainedArrays: options.explainedArrays };
     }
     const map = buildMap(input), all = rom ? mixedFillers(map, rom) : [];
     let fillerChecks: FillerCheck[] = [];
@@ -161,10 +181,28 @@ function romSizeOf(project: Project): number {
 }
 
 /** `Mapped` of a region of a game folder, without a ROM: what CI compares a report with */
-export function mappedOf(gameFolder: string, region: string, report: Pick<MetricsReport, 'mapped' | 'lists'>): { bytes: number; binary: number; of: number } {
-    const { mapped, binary } = buildMap(readMapInput(gameFolder, region, report.mapped.of, report.lists.mixedFillers));
-    return { bytes: mapped, binary, of: report.mapped.of };
+export function mappedOf(gameFolder: string, region: string, report: { mapped: MetricsReport['mapped']; lists: Pick<MetricsReport['lists'], 'mixedFillers' | 'explainedArrays'> }): { bytes: number; binary: number; of: number; opaque: number; arrays: number } {
+    const { mapped, binary, opaque, arrays } = buildMap(readMapInput(gameFolder, region, report.mapped.of, report.lists.mixedFillers, report.lists.explainedArrays ?? []));
+    return { bytes: mapped, binary, of: report.mapped.of, opaque, arrays };
 }
+
+/**
+ * Bare arrays of RAW_ARRAY_MIN bytes or more that count as mapped: a name of their own (part name, or the name at their
+ * offset), a part note above the floor, and no reference into them after their start (`read`: those that inner-refs.ts found)
+ */
+export function explainedArrays(map: RomMap, read: ReadonlySet<string>, names: Readonly<Record<string, string>>, partNotes: Readonly<Record<string, string>>): Set<string> {
+    const explained = new Set<string>();
+    for (const b of map.rawBlocks) {
+        if (b.kind !== 'array' || read.has(b.name)) continue;
+        const label = Object.hasOwn(names, String(b.at)) ? names[String(b.at)] : b.name, note = Object.hasOwn(partNotes, label) ? partNotes[label] : undefined;
+        if (AUTO_LABEL.test(label) || /^[0-9A-F]{6}$/.test(label) || typeof note !== 'string' || noteProblem(note, label) !== null) continue;
+        explained.add(b.name);
+    }
+    return explained;
+}
+
+/** Bytes the accuracy is a share of: the mapped ones, and those of opaque files and bare arrays, which nothing verifies */
+export const accuracyBase = (r: Pick<MetricsReport, 'mapped'>): number => r.mapped.bytes + (r.mapped.opaque ?? 0) + (r.mapped.arrays ?? 0);
 
 /** Bytes of one value of a type as gaia-core reads it, null when that depends on the data */
 export function typeSizer(structs: Record<string, any>, memberTypes: Record<string, { size: number }>, strings: Record<string, unknown>): (type: string) => number | null {
@@ -227,11 +265,15 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     // the evidence goes by address: without the tags every routine would count as not reached
     const lines = [...tree.files.values()].flatMap(f => f.units).filter(u => u.instructions > 0);
     if (lines.length && !lines.some(u => u.body.some(l => /;\s*\{\d+\}/.test(l)))) throw new Error(`${project.extracted}/ has no address tags: run ${project.commands.extractTagged}`);
-    const map = span('build map', () => mapOf(project, rom, rom.length, options)), loRom = project.memoryMode === 'Lo';
+    const raw = span('build map', () => mapOf(project, rom, rom.length, options)), loRom = project.memoryMode === 'Lo';
 
     const offsets = new Map<string, number>();
-    for (const e of map.entries) if (e.source === 'part') offsets.set(e.name, e.start);
+    for (const e of raw.entries) if (e.source === 'part') offsets.set(e.name, e.start);
     for (const [at, name] of Object.entries<string>((module.names ?? {}) as any)) if (/^\d+$/.test(at)) offsets.set(name, Number(at));
+    // a bare array that is explained counts as mapped: it needs the extract, to see that nothing reads into it
+    const inner = span('inner references', () => innerReferences(tree, raw, offsets)), read = new Set(inner.map(b => b.name));
+    const explained = explainedArrays(raw, read, (module.names ?? {}) as Record<string, string>, loadNotes(project, 'partNotes'));
+    const map = explained.size ? span('build map', () => mapOf(project, rom, rom.length, { ...options, explainedArrays: explained })) : raw;
     const opcodes = opcodeTable(core.snes.addressingModes as any), copdef = (module.copdef ?? {}) as Record<string, any>;
     const halting = new Set(Object.values(copdef).filter(d => d?.halt).map(d => Number(d.id)));
     const strings = Object.values((module.strings ?? {}) as Record<string, any>).filter(s => typeof s?.delimiter === 'string').map(s => ({ delimiter: s.delimiter as string, hexCommands: new Set(Object.keys(s.commands ?? {}).filter(c => /^[0-9A-F]{2}$/.test(c))) }));
@@ -260,7 +302,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     }));
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, textDelimiters: strings.map(s => s.delimiter) };
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, textDelimiters: strings.map(s => s.delimiter), inner, explained };
 }
 
 /**
@@ -298,8 +340,9 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters } = await span('evidence', () => evidenceOf(project, options));
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters, inner, explained } = await span('evidence', () => evidenceOf(project, options));
     const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
+    const unverified = span('unverified units', () => evidence.unverified());
 
     // ---- bytes, by evidence and by group
     const by = [0, 0, 0, 0, 0, 0, 0], groups: Record<string, GroupMetrics> = {};
@@ -362,7 +405,8 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         format: METRICS_FORMAT, game: project.game?.id ?? '', region: project.region, date: options.date ?? new Date().toISOString().slice(0, 10), folder: options.folder ?? null,
         core: options.core ?? { version: null, build: null }, rom: { sha1, size: rom.length },
         stage: hasStarted(map) ? 'started' : 'setup', test: options.test ?? null,
-        mapped: { bytes: map.mapped, of: rom.length, binary: map.binary },
+        mapped: { bytes: map.mapped, of: rom.length, binary: map.binary, opaque: map.opaque, arrays: map.arrays },
+        rawBlocks: { min: RAW_ARRAY_MIN, count: map.rawBlocks.length, bytes: map.rawBlocks.reduce((n, b) => n + b.bytes, 0), inner: { count: inner.length, bytes: inner.reduce((n, b) => n + b.bytes, 0), refs: inner.reduce((n, b) => n + b.refs, 0) } },
         verified: { bytes: by[TRACE] + by[REFERENCE] + by[CHECK] + by[REVIEW] + by[TWIN], byTrace: by[TRACE], byReference: by[REFERENCE], byCheck: by[CHECK], byReview: by[REVIEW], byTwin: by[TWIN], disputed: by[DISPUTED] },
         twin,
         documented: { ...documented.count, named, described, reviewed: { bytes: reviewedBytes.person + reviewedBytes.agent, people: reviewedBytes.person, agents: reviewedBytes.agent } },
@@ -371,11 +415,16 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         lists: {
             disputed: evidence.disputed, unfit: evidence.unfit, conflicts,
             unreferencedData: evidence.unreferenced.slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
+            unverified: unverified.slice(0, UNREFERENCED_MAX),
+            rawBlocks: map.rawBlocks.slice(0, RAW_BLOCKS_MAX),
+            rawInner: inner.slice(0, RAW_BLOCKS_MAX),
+            ...(explained.size ? { explainedArrays: [...explained].sort() } : {}),
             mixedFillers: map.mixed,
             ...(map.fillerChecks.length ? { fillerChecks: map.fillerChecks } : {}),
             undocumented: documented.undocumented, thinNotes: documented.thinNotes, onlyName: documented.onlyName,
         },
         unreferenced: { places: evidence.unreferenced.length, bytes: evidence.unreferenced.reduce((n, f) => n + f.bytes, 0) },
+        unverified: { places: unverified.length, bytes: unverified.reduce((n, f) => n + f.bytes, 0) },
         traces, ...(evidence.reads.length ? { reads: evidence.reads } : {}), cells,
     };
 }
@@ -394,14 +443,15 @@ export function percent(part: number, of: number): string {
 /** The report in one line: what the gate prints */
 export function metricsLine(r: MetricsReport): string {
     if (r.stage === 'setup') return 'Set up, mapping not started';
-    return `Mapped ${percent(r.mapped.bytes, r.mapped.of)}, accuracy ${percent(r.verified.bytes, r.mapped.bytes)}, named ${percent(r.documented.named.labels, r.documented.named.of)}${r.documented.of ? `, documented ${percent(r.documented.bytes ?? 0, r.documented.of)}` : ''}${r.verified.disputed ? `, ${r.verified.disputed} bytes disputed` : ''}`;
+    return `Mapped ${percent(r.mapped.bytes, r.mapped.of)}, accuracy ${percent(r.verified.bytes, accuracyBase(r))}, named ${percent(r.documented.named.labels, r.documented.named.of)}${r.documented.of ? `, documented ${percent(r.documented.bytes ?? 0, r.documented.of)}` : ''}${r.verified.disputed ? `, ${r.verified.disputed} bytes disputed` : ''}`;
 }
 
 export function printMetrics(r: MetricsReport, top = 10): string[] {
     const v = r.verified, d = r.documented, out = [
         `${r.game} ${r.region}: ${metricsLine(r)}`,
-        `  Mapped     ${percent(r.mapped.bytes, r.mapped.of).padStart(7)}  ${r.mapped.bytes} of ${r.mapped.of} bytes have a type that says what they are; ${r.mapped.binary} are Binary`,
-        `  Accuracy   ${percent(v.bytes, r.mapped.bytes).padStart(7)}  of those: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review${v.byTwin ? `, ${v.byTwin} by the twin in ${(r.twin as { with: string }).with}` : ''}; ${v.disputed} disputed`,
+        `  Mapped     ${percent(r.mapped.bytes, r.mapped.of).padStart(7)}  ${r.mapped.bytes} of ${r.mapped.of} bytes have a type that says what they are; ${r.mapped.binary} are Binary${r.mapped.opaque ? `, ${r.mapped.opaque} in files whose type reads as Binary` : ''}${r.mapped.arrays ? `, ${r.mapped.arrays} in bare Byte or Word arrays of ${r.rawBlocks?.min ?? RAW_ARRAY_MIN} bytes or more` : ''}`,
+        ...(r.rawBlocks?.count ? [`  Raw blocks ${String(r.rawBlocks.count).padStart(7)}  entries of ${r.rawBlocks.min} bytes or more that print as hex or as bare numbers, ${r.rawBlocks.bytes} bytes${r.rawBlocks.inner?.count ? `; ${r.rawBlocks.inner.count} of them have ${r.rawBlocks.inner.refs} references inside` : ''}. A finished region has none`] : []),
+        `  Accuracy   ${percent(v.bytes, accuracyBase(r)).padStart(7)}  of those${r.mapped.opaque || r.mapped.arrays ? ' and the opaque files and bare arrays, which count as not verified' : ''}: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review${v.byTwin ? `, ${v.byTwin} by the twin in ${(r.twin as { with: string }).with}` : ''}; ${v.disputed} disputed`,
         `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels`,
         `  Described  ${percent(d.described.routines, d.described.ofRoutines).padStart(7)}  ${d.described.routines} of ${d.described.ofRoutines} routines have a note, and ${d.described.blocks} of ${d.described.ofBlocks} blocks`,
         `  Reviewed   ${percent(d.reviewed.bytes, r.mapped.bytes).padStart(7)}  ${d.reviewed.people} bytes by people, ${d.reviewed.agents} by agents`,
@@ -409,7 +459,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     if (d.of && d.missing && d.rule) {
         const m = d.missing;
         out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`,
-            ...(d.through && Object.values(d.through).some(n => n) ? [`             through a parent: ${d.through.pieces} code pieces, ${d.through.leaves} table leaves, ${d.through.records} records of one table, ${d.through.texts} texts a routine shows`] : []),
+            ...(d.through && Object.values(d.through).some(n => n) ? [`             through a parent: ${d.through.pieces} code pieces, ${d.through.leaves} table leaves, ${d.through.records} records of one table, ${d.through.texts} texts a documented unit shows${d.through.parents ? `, ${d.through.parents} records only documented data reaches` : ''}`] : []),
             `             missing: ${m.name} a name${d.onlyName ? ` (${d.onlyName} of them nothing else)` : ''}, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
     }
     if (r.reads?.length) {
@@ -427,9 +477,12 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
         // a report keeps the largest 100 of a long list: say so, rather than send the reader to --top for more
         if (total > shown.length) out.push(`    ... ${total - shown.length} more (${items.length < total ? `the report keeps the first ${items.length}; --top=N shows up to those` : '--top=N, --json=<path>'})`);
     };
+    list(`Raw blocks, the largest first: type them for what they are (a struct, code, text, a file type that says what it holds)`, (r.lists.rawBlocks ?? []).map(b => ({ name: `${b.name} ${b.type}`, at: b.at, bytes: b.bytes })), r.rawBlocks?.count ?? 0);
+    list(`Raw blocks that references land inside: records, not an array. Fields are +N on its own label, members a reader uses; the code says the record size. Inner labels every N bytes: likely records of N bytes. Cut them there, or type the struct`, (r.lists.rawInner ?? []).map(b => ({ name: `${b.name} ${b.type}`, at: b.at, bytes: b.bytes, why: `${b.refs} reference${b.refs === 1 ? '' : 's'} to ${b.offsets} offset${b.offsets === 1 ? '' : 's'} inside${b.fields?.length ? `; fields ${b.fields.map(f => '+' + f.toString(16).toUpperCase()).join(' ')}: a record longer than the last` : ''}${b.stride ? `; inner labels every ${b.stride} bytes` : ''}` })), r.rawBlocks?.inner?.count ?? 0);
     list('Disputed: the bytes speak against the type', r.lists.disputed);
     list('Reached, but the range does not fit the type', r.lists.unfit);
     list('Names that mean something else in the other region', r.lists.conflicts);
+    if (r.unverified) list(`Unverified, the largest first, ${r.unverified.bytes} bytes: each routine, part or file with mapped bytes that nothing verifies, and why. Settle the start of a chain first: one link verifies what waits behind it`, r.lists.unverified ?? [], r.unverified.places);
     list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes. Mostly the map lacks a link: a pointer that is still a number, or a chain`, r.lists.unreferencedData, r.unreferenced.places);
     const why = new Map((r.lists.fillerChecks ?? []).map(c => [c.name, c]));
     list('Filler with more than one value, counted as Binary: its note lacks "Checked filler: <trace>.json", or a trace speaks against it', r.lists.mixedFillers.map(name => ({ name, why: why.get(name)?.why })));

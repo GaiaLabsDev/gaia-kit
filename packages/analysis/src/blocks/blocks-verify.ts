@@ -358,18 +358,14 @@ function sample(list: string[], n = SHOW): string {
     return list.slice(0, n).join('; ') + (list.length > n ? `; ... (+${list.length - n})` : '');
 }
 
-function closureGaps(tree: AsmTree): Set<string> {
+function closureGaps(tree: AsmTree, files: ReadonlySet<string> = new Set()): Set<string> {
     const gaps = new Set<string>();
     for (const r of tree.refs) {
-        if (r.fileName !== r.toFile && !tree.files.get(r.fileName)!.includes.includes(r.toFile)) gaps.add(`${r.fileName} -> ${r.toFile}`);
+        if (r.fileName !== r.toFile && !files.has(r.toFile) && !tree.files.get(r.fileName)!.includes.includes(r.toFile)) gaps.add(`${r.fileName} -> ${r.toFile}`);
     }
     return gaps;
 }
 
-/**
- * The references without an ?INCLUDE that a change adds, as file pairs: a reference from the same label to the same label
- * that had no ?INCLUDE before is not new, also when a cut puts it in another file (iog-R2).
- */
 /**
  * The 2-byte references (`short`) whose label also gives its bank to the same routine or table (`#$&label` with
  * `#$^label`): a long pointer built from one label, which moves with its bank (brainlord-R3, as audit R-2).
@@ -379,9 +375,15 @@ export function bankPaired<R extends { form: string; fromLabel: string; to: stri
     return new Set(refs.filter(r => r.form === 'short' && bank.has(`${r.fromLabel}\u0000${r.to}`)));
 }
 
-export function newClosureGaps(before: AsmTree, after: AsmTree): Set<string> {
+/**
+ * The references without an ?INCLUDE that a change adds, as file pairs: a reference from the same label to the same label
+ * that had no ?INCLUDE before is not new, also when a cut puts it in another file (iog-R2). A reference to a file of
+ * files.json (`files`) needs none: ?INCLUDE joins blocks, and the rebuild finds a file, also one with a struct that
+ * extracts as asm (a sprite set, iog-R5), by its name.
+ */
+export function newClosureGaps(before: AsmTree, after: AsmTree, files: ReadonlySet<string> = new Set()): Set<string> {
     const key = (r: AsmTree['refs'][number]) => `${r.fromLabel}\u0000${r.to}`;
-    const open = (tree: AsmTree) => tree.refs.filter(r => r.fileName !== r.toFile && !tree.files.get(r.fileName)!.includes.includes(r.toFile));
+    const open = (tree: AsmTree) => tree.refs.filter(r => r.fileName !== r.toFile && !files.has(r.toFile) && !tree.files.get(r.fileName)!.includes.includes(r.toFile));
     const pair = (r: AsmTree['refs'][number]) => `${r.fileName} -> ${r.toFile}`;
     const old = new Set(open(before).map(key));
     // the same target from the same file is known too when the label the reference stands under is renamed (a retyped
@@ -448,6 +450,31 @@ export function joinBack(joined: ReadonlySet<string>, partStart: ReadonlyMap<str
         if (into) rules.push([new RegExp(`\\b${j}(?:\\+([0-9A-F]+))?\\b`, 'g'), into[0], at! - into[1]]);
     }
     return text => rules.reduce((acc, [re, into, d]) => acc.replace(re, (_m, off) => { const o = d + (off ? parseInt(off, 16) : 0); return o ? `${into}+${o.toString(16).toUpperCase()}` : into; }), text);
+}
+
+/**
+ * The labels before that parts which became files account for. `toFiles` holds the part names that `to-file` took;
+ * a later `file` operation of the spec may have renamed the file (`partRenames`, harvestmoon-F7), so the file goes by
+ * its new name. `becameFiles`: such a part's own label, now an asset of that name. `dropped`: a generated label that
+ * nothing refers to, inside one of the new files or a range of `retypedRanges` (the extractor made it up while the part
+ * was raw data; a file has no labels). A label with a name of its own is in neither, and so still counts as lost.
+ */
+export function goneIntoNewFiles(beforeLabels: readonly string[], afterLabels: { has(l: string): boolean }, referenced: ReadonlySet<string>, assets: ReadonlySet<string>, afterFiles: Record<string, Record<string, Record<string, { start: number; end: number }>>>, toFiles: ReadonlySet<string>, partRenames: ReadonlyMap<string, string>, retypedRanges: readonly [number, number][] = []): { newFiles: Set<string>; dropped: string[]; becameFiles: Set<string> } {
+    const fileNameAfter = (n: string) => partRenames.get(n) ?? n;
+    const newFiles = new Set([...toFiles].map(fileNameAfter));
+    const ranges: [number, number][] = [...retypedRanges];
+    for (const g of Object.values(afterFiles)) for (const scene of Object.values(g)) for (const [n, f] of Object.entries(scene)) if (newFiles.has(n)) ranges.push([f.start, f.end]);
+    const unreferencedInside = (l: string) => {
+        if (!ranges.length || !AUTO_LABEL.test(l) || referenced.has(l)) return false;
+        const o = parseInt(l.slice(-6), 16);
+        return ranges.some(([s, e]) => o >= s && o < e);
+    };
+    const gone = beforeLabels.filter(l => !afterLabels.has(l));
+    return {
+        newFiles,
+        dropped: gone.filter(unreferencedInside),
+        becameFiles: new Set(gone.filter(l => toFiles.has(l) && assets.has(fileNameAfter(l)))),
+    };
 }
 
 /**
@@ -522,17 +549,12 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         const retypedRanges: [number, number][] = [];
         for (const g of Object.values(after.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (retyped.has(n)) retypedRanges.push([q.start, q.end]);
         const afterFiles = after.files ?? db.files ?? {};
-        for (const g of Object.values<any>(afterFiles)) for (const scene of Object.values<any>(g)) for (const [n, f] of Object.entries<any>(scene)) if (toFiles.has(n)) retypedRanges.push([f.start, f.end]);
         const referenced = new Set(b.tree.refs.map(r => r.to));
-        const unreferencedInRetyped = (l: string) => {
-            if (!retypedRanges.length || !AUTO_LABEL.test(l) || referenced.has(l)) return false;
-            const o = parseInt(l.slice(-6), 16);
-            return retypedRanges.some(([s, e]) => o >= s && o < e);
-        };
-        const dropped = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && unreferencedInRetyped(l));
+        const { newFiles, dropped, becameFiles } = goneIntoNewFiles([...b.tree.labels.keys()], a.tree.labels, referenced, a.assets, afterFiles, toFiles, partRenames, retypedRanges);
         if (dropped.length) report.info.push(`labels: ${dropped.length} unreferenced generated label(s) inside retyped parts or new files gone: ${sample(dropped)}`);
-        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !(toFiles.has(l) && a.assets.has(l)) && !joined.has(l) && !renamedGen(l, a.tree) && !dropped.includes(l) && !(partRenames.has(l) && a.tree.labels.has(partRenames.get(l)!)));
-        if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...toFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
+        const droppedSet = new Set(dropped);
+        const lost = [...b.tree.labels.keys()].filter(l => !a.tree.labels.has(l) && !becameFiles.has(l) && !joined.has(l) && !renamedGen(l, a.tree) && !droppedSet.has(l) && !(partRenames.has(l) && a.tree.labels.has(partRenames.get(l)!)));
+        if (toFiles.size) report.info.push(`files: ${toFiles.size} part(s) became files, ${[...newFiles].filter(l => a.assets.has(l)).length} found as assets; checked by the byte-exact test`);
         const renamedTo = new Set(partRenames.values());
         const gained = [...a.tree.labels.keys()].filter(l => !b.tree.labels.has(l) && !binarySplits.has(l) && !renamedTo.has(l));
         if (partRenames.size) report.info.push(`labels: ${partRenames.size} renamed part(s) or file(s), their references read with the new name: ${sample([...partRenames].map(([o, n]) => `${o} -> ${n}`))}`);
@@ -721,7 +743,10 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (dangling.size) report.errors.push(`${dangling.size} ?INCLUDE target(s) do not exist: ${sample([...dangling])}`);
         const badQualifier = a.tree.refs.filter(r => r.qualifier !== null && r.qualifier !== r.toFile).map(r => `${r.fileName}: ${r.qualifier}.${r.to}`);
         if (badQualifier.length) report.errors.push(`${badQualifier.length} qualified reference(s) name the wrong block: ${sample(badQualifier)}`);
-        const gapsBefore = closureGaps(b.tree), gapsAfter = closureGaps(a.tree), gapsNew = newClosureGaps(b.tree, a.tree);
+        // the files of files.json after the spec: references to them need no ?INCLUDE (newClosureGaps)
+        const fileNames = new Set<string>();
+        for (const g of Object.values(after.files ?? db.files ?? {})) for (const sc of Object.values(g as Record<string, any>)) for (const n of Object.keys(sc)) fileNames.add(n);
+        const gapsBefore = closureGaps(b.tree, fileNames), gapsAfter = closureGaps(a.tree, fileNames), gapsNew = newClosureGaps(b.tree, a.tree, fileNames);
         if (gapsNew.size) report.errors.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (${gapsBefore.size} before), new: ${sample([...gapsNew])}`);
         else if (gapsAfter.size > 0) report.warnings.push(`?INCLUDE closure: ${gapsAfter.size} file pair(s) reference each other without an ?INCLUDE (${gapsBefore.size} before, none from a new reference): ${sample([...gapsAfter])}`);
         const incBefore = new Set([...b.tree.files.values()].flatMap(f => f.includes.map(i => `${f.name}>${i}`)));

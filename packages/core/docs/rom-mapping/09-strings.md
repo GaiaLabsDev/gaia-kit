@@ -44,6 +44,8 @@ All text types are defined in `stringTypes.json`. None is built in. Each key bec
 
 An unmapped byte is kept as a two-digit value, `[F9]` or `[1F]`, and rebuilds to the same byte. So a type is usable before its map is complete. Never guess a glyph: look at the font graphics.
 
+Fill a slot or add one with `npm run json` ([the commands](../../../analysis/AGENTS.md#json), never a hand edit): it checks the slot and rebuilds the region before and after. A slot's index is its byte (plus `base`), so a new slot only goes at the end of the map, the index equal to its length: a map of 27 slots (`$00`-`$1A`) whose text uses `$1B` and `$1C` takes `"path": ["StaffString", "layers", 0, "map", 27], "set": "\""` and then index 28. Setting the whole map to a longer array whose old slots keep their values does the same. A slot is never inserted, removed or moved: that would change the byte of every slot after it.
+
 A `null` slot is a gap in the map, not a character. When a text uses it, the byte is written as a value too, and the extraction warns once per string type and byte: give the slot its character, or start the layer later with `base` (or add a second layer) so that rows of unused bytes are not in the map at all.
 
 The reverse is dangerous: **a character that is in no map disappears on rebuild without a message.** Check the size of edited text.
@@ -155,6 +157,19 @@ asciistring_024F4E |[10] あーあ˳[N] また はずれちゃったな···˳[
 ## Fixed size
 
 `NameString(A)` is a field of `$A` bytes, padded with the end byte, or 0 without one. The number is **hex in a type name** and **decimal in the `.asm`** (`` `Albert`(10) ``). A table of names is one part of this type.
+
+## Read text that is already typed
+
+**The extract is the first place to read decoded text,** before you decode bytes with a map or a decoder of your own. A typed text part prints each string with its type: layers, dictionaries and commands, with the kanji and words that a decoder of only the character map leaves out. Search the extract for a fragment of the name you look for:
+
+```powershell
+npm run extract rs1 jp
+```
+```powershell
+Get-ChildItem local/rs1/extracted/jp -Recurse -File | Select-String 'ソード' -List
+```
+
+(In Git Bash: `grep -rl 'ソード' local/rs1/extracted/jp`.) The extract is in `local/<game>/extracted/<region>/` (under `GAIA_LOCAL` when that is set). This finds `system/text/item_technique_name_table.asm`, with every item and technique name as the game prints it: `アイアンソード`, and also `弓`, a kanji that the `map` of `NameString` alone does not give: it comes from the dictionary of the type. In RS1 an agent decoded these names by hand without the kanji, and named the bow attack after a club. Decode by hand only bytes that no text type covers yet, and then make that type (below), so that the extract prints them.
 
 ## Procedure
 

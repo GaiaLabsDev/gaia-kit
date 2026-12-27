@@ -36,7 +36,8 @@ const read = (rom, type) => {
 test('the new built-in types are there', () => {
   assert.equal(BinType.Filler, 'Filler');
   assert.equal(BinType.SoundProgram, 'SoundProgram');
-  for (const type of ['Bitmap', 'Tileset', 'Tilemap', 'Spritemap', 'Palette', 'Music', 'Sound', 'SoundProgram', 'Filler', 'Binary']) assert.ok(BUILT_IN_FILE_TYPES.includes(type), type);
+  assert.equal(BinType.Input, 'Input');
+  for (const type of ['Bitmap', 'Tileset', 'Tilemap', 'Spritemap', 'Palette', 'Music', 'Sound', 'SoundProgram', 'Input', 'Filler', 'Binary']) assert.ok(BUILT_IN_FILE_TYPES.includes(type), type);
 });
 
 test('extraction reads the same bytes whatever the type of a file type', () => {
@@ -73,7 +74,7 @@ test('rebuild takes each extracted file to its entry by file type, not by base t
 });
 
 test('a type that is not built in is a warning, once per type', () => {
-  assert.deepEqual(fileTypeWarnings({ A: { type: 'Bitmap' }, B: { type: 'Filler' } }), []);
+  assert.deepEqual(fileTypeWarnings({ A: { type: 'Bitmap' }, B: { type: 'Filler' }, C: { type: 'Input' } }), []);
   const lines = fileTypeWarnings({ A: { type: 'Unknown' }, B: { type: 'Unknown' }, C: { type: 'Gfx' }, D: { type: 'Binary' } });
   assert.equal(lines.length, 2);
   assert.match(lines[0], /^type "Unknown" of A, B is not a built-in file type \(Bitmap, .*Binary\)/);
