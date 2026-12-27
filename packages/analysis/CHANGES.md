@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · feedback
+Feedback has a fifth kind, `concern`: something you think is wrong or risky and cannot settle yourself; the entry says what you saw and what you would do. Write concerns there, not only in chat, and write feedback before you stop and after a take-back, one entry per topic (`note F<n>` adds to one). `npm start <game>` shows a Feedback block: your open entries and the answers of the tools since your last commit. The tools agent may answer `user`: passed on to User, the entry stays open.
+Run: `npm run feedback <game> -- new concern "<title>" "<what you saw, what you would do>"`, then `npm start <game>`. Expect: the entry under "Feedback", and in gaia-kit `npm start` under "For User".
+
 ## 2026-12-26 · rs1-R17 · audit --sanity, blocks
 A reference to the first byte of a part that prints as the part before it plus a distance (`field_tile_atlas_descriptors+2000, X`) comes from a rewrites.json entry at that offset, mostly one from before a `split-part` cut there. `audit --sanity` lists them as `rewrite-at-part`, and `split-part` at such an offset warns with the operation that removes it.
 Run: `npm run audit rs1 -- --sanity`. Expect: `rewrite-at-part` 3 (field_tile_attributes, scene_object_templates, ...). A `blocks` spec `[{ "op": "rewrites", "set": { "837632": null, "111037": null } }]` as a dry run: byte-exact, 10 labels read with the part's own name.
