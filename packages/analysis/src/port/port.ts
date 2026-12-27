@@ -7,9 +7,11 @@
  *    moved to.
  * 2. Code by shape: a Code part with no such match is compared instruction by instruction at the places its neighbours
  *    moved to: the same opcodes, the same constants, only the address operands (absolute and long) may differ.
- * 3. Each part, file, types.json and overrides.json entry and name of the base is then put into one class against the
- *    map the other region has now: same, exact (the spec takes it), conflict (one of the two maps is wrong), similar
- *    (read it yourself) or missing (a difference of the regions).
+ * 3. By name: a part or file still not found whose name the other map already has (a part, or a label of names/) is
+ *    found there when its bytes are the same; else it differs (placed by hand, the bytes of the regions differ).
+ * 4. Each part, file, types.json and overrides.json entry and name of the base is then put into one class against the
+ *    map the other region has now: same, exact (the spec takes it), conflict (one of the two maps is wrong), differs
+ *    (the other map has its name, with other bytes), similar (read it yourself) or missing (a difference of the regions).
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -39,7 +41,7 @@ export type MatchKind = 'bytes' | 'shape';
 /** Where a unit of the base is in the other ROM */
 export interface Match { entry: MapEntry; at: number; kind: MatchKind }
 
-export type PortClass = 'same' | 'exact' | 'conflict' | 'similar' | 'missing';
+export type PortClass = 'same' | 'exact' | 'conflict' | 'differs' | 'similar' | 'missing';
 
 export interface PortItem {
     class: PortClass;
@@ -226,14 +228,37 @@ const likeness = (a: Uint8Array, s: number, e: number, b: Uint8Array, t: number)
 
 /** The whole comparison of two regions: classes, the specs of the exact class, the diff */
 export function port(from: PortSide & { region: string }, to: PortSide & { region: string }, opcodes: Opcodes): PortResult {
-    const units = unitsOf(from.map, from.rom.length), matches = matchUnits(from, to, opcodes, units), matchOf = new Map(matches.map(m => [m.entry, m])), items: PortItem[] = [], spec: Record<string, unknown>[] = [], names: PortResult['names'] = [];
+    const units = unitsOf(from.map, from.rom.length), matches = matchUnits(from, to, opcodes, units), items: PortItem[] = [], spec: Record<string, unknown>[] = [], names: PortResult['names'] = [];
     const target = buildMap({ ...to.map, size: to.rom.length }), parts = target.entries.filter(e => e.source === 'part' || e.source === 'file').sort((p, q) => p.start - q.start);
+    const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+    // by name: a unit not found whose name the other map has, as a part or file, a label of names/ or a block (a block
+    // of one part in the base is often a block of several there). The same bytes there: found; else it differs (iog-F1)
+    const byName = new Map<string, { name: string; start: number; end: number; type: string } | number>(), blocksThere = new Map<string, MapEntry[]>();
+    for (const p of parts) if (!byName.has(p.name)) byName.set(p.name, p);
+    for (const [o, n] of to.names) if (!byName.has(n)) byName.set(n, o);
+    for (const p of parts) if (p.source === 'part') blocksThere.set(p.owner, [...(blocksThere.get(p.owner) ?? []), p]);
+    for (const [block, list] of blocksThere) if (!byName.has(block)) byName.set(block, { name: `block ${block}: ${list.map(p => p.name).slice(0, 3).join(', ')}${list.length > 3 ? ', ...' : ''}`, start: list[0].start, end: Math.max(...list.map(p => p.end)), type: list.length === 1 ? list[0].type : 'parts' });
+    const found = new Set(matches.map(m => m.entry)), named = new Map<MapEntry, { at: number; there: string }>();
+    for (const u of units) {
+        const t = found.has(u) || GENERATED.test(u.name) ? undefined : byName.get(u.name);
+        if (t === undefined) continue;
+        const at = typeof t === 'number' ? t : t.start;
+        if (u.ranges.length <= 1 && (typeof t === 'number' || t.end - t.start === u.end - u.start) && equalAt(from.rom, u.start, to.rom, at, u.end - u.start)) matches.push({ entry: u, at, kind: 'bytes' });
+        else named.set(u, { at, there: typeof t === 'number' ? `the label ${u.name} at ${hex(at)}` : `${t.name} ${hex(t.start)}-${hex(t.end)} (${t.type})` });
+    }
+    const namedUnits = [...named.keys()].sort((p, q) => p.start - q.start);
+    /** The unit of the class differs that holds a base offset */
+    const namedOf = (o: number): MapEntry | null => {
+        let lo = 0, hi = namedUnits.length - 1;
+        while (lo <= hi) { const mid = (lo + hi) >> 1, e = namedUnits[mid]; if (o < e.start) hi = mid - 1; else if (o >= e.end) lo = mid + 1; else return e; }
+        return null;
+    };
+    const matchOf = new Map(matches.map(m => [m.entry, m]));
     const startsAt = new Map<number, MapEntry[]>();
     for (const p of parts) startsAt.set(p.start, [...(startsAt.get(p.start) ?? []), p]);
     /** The parts and files that overlap [s, e) */
     const overlapping = (s: number, e: number): MapEntry[] => { const out: MapEntry[] = []; let lo = 0, hi = parts.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (parts[mid].start < s) lo = mid + 1; else hi = mid; } for (let k = Math.max(0, lo - 64); k < parts.length && parts[k].start < e; k++) if (parts[k].end > s) out.push(parts[k]); return out; };
     const add = (item: PortItem) => items.push(item);
-    const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
 
     // where each base offset went: the delta of the unit that holds it
     const byStart = [...matches].sort((p, q) => p.entry.start - q.entry.start);
@@ -273,6 +298,12 @@ export function port(from: PortSide & { region: string }, to: PortSide & { regio
     const unitItems = new Map<PortItem, MapEntry>();
     units.forEach((u, index) => {
         const what = u.source === 'file' ? 'file' : 'part', m = matchOf.get(u), before = items.length;
+        if (!m && named.has(u)) {
+            const { at, there } = named.get(u)!;
+            add({ class: 'differs', what, base: `${u.name} (${u.type})`, from: u.start, to: at, detail: `the other map has it: ${there}, ${Math.round(likeness(from.rom, u.start, u.end, to.rom, at) * 100)} % of the bytes the same there` });
+            unitItems.set(items.at(-1)!, u);
+            return;
+        }
         if (!m) {
             let like = 0, best: number | null = null;
             for (const d of nearDeltas(units, matchOf, index)) { const l = likeness(from.rom, u.start, u.end, to.rom, u.start + d); if (l > like) { like = l; best = u.start + d; } }
@@ -312,12 +343,18 @@ export function port(from: PortSide & { region: string }, to: PortSide & { regio
 
     // entries at an offset: types.json, overrides.json, names
     const at = (o: number): number | null => { const m = moveOf(o); return m ? o + m.at - m.entry.start : null; };
+    /** An entry whose unit was not found: inside a unit of the class differs, or missing */
+    const notFound = (what: string, base: string, o: number): PortItem => {
+        const u = namedOf(o);
+        return u ? { class: 'differs', what, base, from: o, to: null, detail: `inside ${u.name}, which the other map has at ${hex(named.get(u)!.at)} with other bytes: read where it goes` }
+            : { class: 'missing', what, base, from: o, to: null, detail: 'its part or file was not found' };
+    };
     const settle = (what: 'types' | 'overrides', table: Record<string, unknown>, theirs: Record<string, unknown>) => {
         const set: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(table)) {
             const o = Number(key), t = at(o), text = JSON.stringify(value);
             if (!Number.isInteger(o)) continue;
-            if (t === null) { add({ class: 'missing', what, base: `${hex(o)} ${text}`, from: o, to: null, detail: 'its part or file was not found' }); continue; }
+            if (t === null) { add(notFound(what, `${hex(o)} ${text}`, o)); continue; }
             const mine = theirs[String(t)];
             if (mine === undefined) { set[t] = value; add({ class: 'exact', what, base: `${hex(o)} ${text}`, from: o, to: t, detail: 'not set there' }); }
             else if (JSON.stringify(mine) === text) add({ class: 'same', what, base: hex(o), from: o, to: t, detail: '' });
@@ -333,7 +370,7 @@ export function port(from: PortSide & { region: string }, to: PortSide & { regio
     const renamed = (name: string, o: number, t: number): string => name.endsWith(`_${hex(o)}`) ? `${name.slice(0, -6)}${hex(t)}` : name;
     for (const [o, base] of from.names) {
         const t = at(o), name = t === null ? base : renamed(base, o, t);
-        if (t === null) { add({ class: 'missing', what: 'name', base: name, from: o, to: null, detail: 'its part or file was not found' }); continue; }
+        if (t === null) { add(notFound('name', name, o)); continue; }
         const mine = to.names.get(t);
         if (mine === name) add({ class: 'same', what: 'name', base: name, from: o, to: t, detail: '' });
         else if (mine !== undefined) add({ class: 'conflict', what: 'name', base: name, from: o, to: t, detail: `named ${mine} there` });
@@ -362,7 +399,7 @@ export function port(from: PortSide & { region: string }, to: PortSide & { regio
         else moved.push([m.entry.start, m.at, n]);
     }
     const ranges = (c: PortClass) => [...unitItems].filter(([i]) => i.class === c).map(([, u]) => [u.start, u.end] as [number, number]);
-    const diff: PortDiff = { format: 1, from: { region: from.region, size: from.rom.length }, to: { region: to.region, size: to.rom.length }, moved, changed: ranges('similar'), onlyFrom: ranges('missing') };
+    const diff: PortDiff = { format: 1, from: { region: from.region, size: from.rom.length }, to: { region: to.region, size: to.rom.length }, moved, changed: [...ranges('similar'), ...ranges('differs')].sort((p, q) => p[0] - q[0]), onlyFrom: ranges('missing') };
     return { matches, items, spec, names, diff };
 }
 
@@ -402,6 +439,7 @@ export interface PortOptions { from: Project; to: Project; out?: string; names?:
 const CLASSES: [PortClass, string][] = [
     ['exact', 'Exact: the spec takes these'],
     ['conflict', 'Conflict: found, but the other map says something else; one of the two maps is wrong'],
+    ['differs', 'Differs: the other map has the name, with other bytes there (placed already; the regions differ there)'],
     ['similar', 'Similar: read these yourself'],
     ['missing', 'Missing: not in this ROM, a difference of the regions'],
     ['same', 'Same in both maps'],

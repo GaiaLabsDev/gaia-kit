@@ -261,12 +261,13 @@ Map one region to the end first: the base, the region that the others `extend` i
 npm run port -- --game=<game> --region=jp --out=local/<game>/specs/port-blocks.json --names=local/<game>/specs/port-names.json
 ```
 
-It finds each part and file of the base in the other ROM: by its bytes, and code by its shape (the same instructions and constants, only the address operands differ) where its neighbours moved to. It prints five classes:
+It finds each part and file of the base in the other ROM: by its bytes, and code by its shape (the same instructions and constants, only the address operands differ) where its neighbours moved to. A part or file it does not find so, whose name the other map already has (a part, a file, a label of `names/` or a block), it looks up by that name: the same bytes there count as found, other bytes as `differs`. It prints six classes:
 
 | Class | Means | You |
 |---|---|---|
 | exact | Found for certain, and the other map has raw data or a generated name there | Apply the specs it writes: `npm run blocks -- <spec> --game=<game> --region=jp --dry-run`, then without `--dry-run`; the same for `names` |
 | conflict | Found, but the other map says something else (another type, another cut, another name) | One of the two maps is wrong: read both |
+| differs | Not found by its bytes, but the other map has its name (placed by hand), with other bytes there; names, types and overrides inside it too | Nothing to port: read it when the difference matters, and record it in the page of differences |
 | similar | Most bytes are the same where its neighbours moved | Read it: the same routine with a change, or something else |
 | missing | Neither its bytes nor the same code near its neighbours | A difference of the regions, or code that moved far: record it in the page of differences |
 | same | Both maps say the same | Nothing |

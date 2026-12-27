@@ -102,3 +102,25 @@ test('by twin: a verified byte of the base counts where port found it and the ty
     assert.equal(n, 11, '12 verified there, one already verified here; disputed there and another type here do not count');
     assert.deepEqual([state[0x180], state[0x181], state[0x18C], state[0x280]], [TWIN, REFERENCE, NOTHING, NOTHING]);
 });
+
+test('a part not found by its bytes whose name the other map has is same or differs, not missing (iog-F1)', () => {
+    const base = rom(5), other = rom(6);
+    // dup_table: its 32 bytes occur twice in the other ROM, so the byte search finds no single place; the other map names one
+    other.set(base.subarray(0x100, 0x120), 0x200); other.set(base.subarray(0x100, 0x120), 0x300);
+    const from = side(base, map({ dup_table: [0x100, 0x120, 'Byte'], system_core: [0x400, 0x480, 'Code'], gone: [0x600, 0x640, 'Byte'] }),
+        { names: new Map([[0x410, 'core_loop'], [0x610, 'gone_label']]) });
+    // system_core: other bytes in the other ROM, under a block of that name with a part of another name
+    const m = map({ dup_table: [0x300, 0x320, 'Byte'] });
+    m.blocks.g.system_core = { parts: { ResetVector: { start: 0x400, end: 0x408, type: 'Code' } } };
+    const to = side(other, m, { labels: new Map([[0x300, 'dup_table'], [0x400, 'ResetVector']]) });
+    const r = port({ ...from, region: 'us' }, { ...to, region: 'jp' }, OPCODES);
+    const item = (base: string) => r.items.find(i => i.base.startsWith(base));
+    assert.equal(item('dup_table')?.class, 'same');
+    assert.equal(item('dup_table')?.to, 0x300);
+    assert.equal(item('system_core')?.class, 'differs');
+    assert.match(item('system_core')!.detail, /block system_core: ResetVector 000400-000408/);
+    assert.equal(item('core_loop')?.class, 'differs', 'a name inside a part that differs');
+    assert.equal(item('gone')?.class, 'missing');
+    assert.equal(item('gone_label')?.class, 'missing');
+    assert.deepEqual(r.diff.changed, [[0x400, 0x480]]);
+});
