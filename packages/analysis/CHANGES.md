@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R29 · mnemonics
+An absolute operand below `$2000` under data bank `$7E` (not a jump) now takes the mnemonics.json name of that address, as under bank `$00`: `$7E:0000-$1FFF` is the same low WRAM. Before, it kept its number (the lookup used `$7E100B`, but mnemonics.json keys low RAM by its offset). Every game: the extract shows names where it showed numbers, the bytes do not change (rs1 jp 36 lines, blazer jp 89, blazer us 6, evermore us 73, iog jp 20, iog us 18, robotrek jp 1). Core guide 06, "Data bank".
+Run: `npm run extract rs1 jp`. Expect: `FieldSub_Vehicle` shows `STA $vehicleRidden` (was `STA $10FC`); `npm test rs1` byte-exact as before.
+
 ## 2026-12-27 · blazer-F9 · copdef, guide 06
 The key of a copdef.json entry is the name every `COP` of that id prints in the asm (`COP [SetEntryHere]`), so the meaning of a command shows beside it in each routine body; a key that is the hex id (`"91"`, blazer us, robotrek jp) prints `COP [91]`. Core guide 06, "COP commands", now says so and how to rename an entry. No tool changed.
 Run: `npm run blocks -- <spec> --game=<game> --region=<region> --dry-run` with `[{ "op": "copdef", "set": { "<HandlerName>": <the entry as it is>, "<hex id>": null } }]`. Expect: "identical to the current build", and the routines that use the command listed as read differently: they print `COP [<HandlerName>]`.
