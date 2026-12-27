@@ -2,7 +2,7 @@
 
 An asset that is edited with its own tool belongs in `files.json`, not in a block: graphics, tile sets, tile maps, palettes, sound. Keep as blocks what refers to labels, unless the file type has a `struct`.
 
-**User's rule: blocks are for code and text.** Graphics, tile maps, tile sets, sprite layouts, palettes, sound, music, sound driver uploads and filler are files with a file type whose `type` is the built-in one that fits ([Types](#types)), never data parts of `blocks.json`. An edge case of a format (a pointer inside it, records of different sizes, a size word) is covered by a codec ([11](11-compression.md), [Views](#views)) or a file type with a `struct`, not by keeping the data in a block. `audit --sanity` lists data parts that look like such data (`asset-parts`) and file types that should get a built-in type (`file-types`).
+**User's rule: blocks are for code and text.** Graphics, tile maps, tile sets, sprite layouts, palettes, sound, music, sound driver uploads and filler are files with a file type whose `type` is the built-in one that fits ([Types](#types)), never data parts of `blocks.json`. A table that code reads is not an asset: a table of pointers or offsets, of struct records, or of numbers (palette numbers, ids) stays a typed part of a block, so that patches can override it entry by entry ([07, User's rule: pointer tables and structs are asm](07-data-structs.md)). An edge case of a format (a pointer inside it, records of different sizes, a size word) is covered by a codec ([11](11-compression.md), [Views](#views)) or a file type with a `struct`, not by keeping the data in a block. `audit --sanity` lists data parts that look like such data (`asset-parts`) and file types that should get a built-in type (`file-types`). Move such a part with `to-file`: a part note does not take it off the list. A table listed there only by its name: rename it for what it holds (`icon_palette_numbers`).
 
 Move each asset out of the `Binary` blocks as soon as its format is known. The `to-file` operation of `blocks` does this and keeps the rebuild identical.
 
@@ -178,7 +178,7 @@ A chain also keeps data together that is reached from one origin, even when no l
 
 ## Tables of offsets and sizes
 
-Data that the game finds through a table of offsets is asm: the table is a blocks.json part with a struct, and the offsets and sizes are [module member types](08-references-and-banks.md#module-member-types) that the baserom supplies, written `!label`. The rebuild writes them for wherever the files and the table go. Brain Lord's sound tables are the model (`sound_tables.asm`):
+Data that the game finds through a table of offsets is asm: the table is a blocks.json part with a struct, so that a patch can override its entries, and the offsets and sizes are [module member types](08-references-and-banks.md#module-member-types) that the baserom supplies, written `!label`. The rebuild writes them for wherever the files and the table go. Brain Lord's sound tables are the model (`sound_tables.asm`):
 
 ```
 sound_sample_table [

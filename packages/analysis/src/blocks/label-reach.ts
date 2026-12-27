@@ -10,6 +10,7 @@
  */
 import { addressing } from './blocks-verify.ts';
 import type { MemoryMode } from '../project.ts';
+import type { AsmTree } from '../lib/asm-index.ts';
 
 const hex = (n: number, digits = 0) => n.toString(16).toUpperCase().padStart(digits, '0');
 
@@ -75,4 +76,79 @@ export function labelLocations(partStart: ReadonlyMap<string, number>, names: Re
     for (const [k, v] of Object.entries(names ?? {})) if (/^\d+$/.test(k) && typeof v === 'string' && !at.has(Number(k))) at.set(Number(k), v.replace(/^~/, ''));
     for (const l of treeLabels) { const m = /_([0-9A-F]{6})$/.exec(l); if (m && !at.has(parseInt(m[1], 16))) at.set(parseInt(m[1], 16), l); }
     return at;
+}
+
+/**
+ * Why a labels.json value cannot work, or null (terranigma-F2). Core writes a value it does not know as it is, after
+ * `#$`: `"&252DC4"` became `#$&252DC4`, which names no label. A sigil takes a label name (`&part+N`, `^part`), or, for
+ * `^ * < >`, exactly six hex digits of a file offset; `$` takes a bank of one or two hex digits.
+ */
+export function labelValueProblem(value: string): string | null {
+    const m = /^([&^*<>$])(.*)$/.exec(value);
+    if (!m || /^[A-Za-z_]/.test(m[2])) return null;
+    const [, sigil, rest] = m, digits = rest.replace(/^0x/i, '');
+    const six = /^[0-9A-Fa-f]{1,6}$/.test(digits) ? digits.padStart(6, '0').toUpperCase() : null;
+    if (sigil === '$') {
+        if (/^[0-9A-Fa-f]{1,2}$/.test(rest) || !/^[0-9A-Fa-f]{3,}$/.test(digits)) return null;
+        return `"${value}" is no bank: "$" takes the bank of the address, one or two hex digits ("$C3"). For the bank of a file offset write "^${six ?? 'XXXXXX'}" (1 byte) or "*${six ?? 'XXXXXX'}" (2 bytes) (core guide 08, labels.json)`;
+    }
+    if (sigil !== '&' && /^[0-9A-Fa-f]{6}$/.test(rest)) return null;
+    if (sigil === '&') return `"${value}" names no label: "&" takes a label name ("&part", "&part+N"), and core would write the text as it is (#$${value}). For the address of a file offset write "" (in the bank of this code) or "$XX" (in bank XX), which core names by the nearest label; for its bank "^${six ?? 'XXXXXX'}" (1 byte) or "*${six ?? 'XXXXXX'}" (2 bytes) (core guide 08, labels.json; guide 07 for #$*label)`;
+    return `"${value}": "${sigil}" takes exactly six hex digits of a file offset${six ? ` ("${sigil}${six}")` : ''}, or a label name ("${sigil}part") (core guide 08, labels.json)`;
+}
+
+/** Bytes of the operand a labels.json value writes, or null for text core writes as it is */
+export function labelValueSize(value: string): number | null {
+    if (/^[\^<>][0-9A-Fa-f]{6}$/.test(value)) return 1;
+    if (/^\*[0-9A-Fa-f]{6}$/.test(value) || value === '' || /^\$[0-9A-Fa-f]{1,2}$/.test(value)) return 2;
+    return null;
+}
+
+/** The forms of labels.json for an operand of 1 or 2 bytes (core guide 08) */
+function formsOf(size: number, value: string): string {
+    const off = /^[\^*<>]([0-9A-Fa-f]{6})$/.exec(value)?.[1]?.toUpperCase() ?? 'XXXXXX';
+    if (size === 2) return `"*${off}" for the bank as a word, or "" / "$XX" for an address`;
+    if (size === 1) return `"^${off}" for the bank, or "<${off}" / ">${off}" for the low / high byte of the address`;
+    return 'no labels entry: core names an operand of 3 bytes itself';
+}
+
+/**
+ * One error per changed labels.json entry whose form writes an operand of another size than the instruction has
+ * (terranigma-F2): `^` (1 byte) on `LDA #$00E5` in 16-bit mode shifts every byte after it, and the byte-exact test fails
+ * with thousands of bytes and no word why. The instruction is the tagged line at the key minus 1 in `tree` (an extract
+ * of the state before, which decodes the operand by the M and X flags); its operand size comes from the opcode, or
+ * for an immediate of A, X or Y from the next tagged line. Entries on data (no instruction there) are left alone.
+ */
+export function operandSizeEntries(entries: Iterable<[string, string]>, rom: Uint8Array, opcodes: readonly (number | 'm' | 'x' | 'c')[], tree: AsmTree): string[] {
+    const wanted = new Map<number, [string, string, number]>();
+    for (const [key, value] of entries) {
+        if (!/^[1-9][0-9]*$/.test(key) || typeof value !== 'string') continue;
+        const size = labelValueSize(value);
+        if (size !== null) wanted.set(Number(key) - 1, [key, value, size]);
+    }
+    if (!wanted.size) return [];
+    const TAG = /^\s+([A-Z]{3})\b[^;]*;\s*\{(\d+)\}/;
+    const found = new Map<number, { op: string; label: string; next: number | null }>();
+    for (const file of tree.files.values()) {
+        let open: number | null = null;
+        for (const unit of file.units) for (const line of unit.body) {
+            const m = TAG.exec(line);
+            if (!m) continue;
+            const at = Number(m[2]);
+            if (open !== null) { found.get(open)!.next = at; open = null; }
+            if (wanted.has(at)) { found.set(at, { op: m[1], label: unit.label, next: null }); open = at; }
+        }
+    }
+    const errors: string[] = [];
+    for (const [at, i] of found) {
+        const [key, value, size] = wanted.get(at)!, kind = opcodes[rom[at]];
+        let has: number | null = typeof kind === 'number' ? kind : null;
+        if ((kind === 'm' || kind === 'x') && i.next !== null && i.next - at - 1 >= 1 && i.next - at - 1 <= 2) has = i.next - at - 1;
+        if (has === null || has === size) continue;
+        const bytes = Array.from(rom.subarray(at + 1, at + 1 + has)).reverse().map(b => hex(b, 2)).join('');
+        const imm = kind === 'm' || kind === 'x';
+        const was = imm ? `#$${bytes}, an immediate of ${has * 8} bits: ${kind === 'm' ? 'M' : 'X'} is ${has === 2 ? 0 : 1} there` : `$${bytes}`;
+        errors.push(`labels ${key}: "${value}" writes a ${size}-byte operand, but ${i.op} at ${hex(at, 6)} (in ${i.label}) has ${has} (${was}); every byte after it would shift. Write ${formsOf(has, value)} (core guide 08, labels.json)`);
+    }
+    return errors.sort();
 }

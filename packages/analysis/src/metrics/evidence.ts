@@ -71,6 +71,8 @@ export interface Evidence {
     units: EvidenceUnit[];
     /** Calls to the routines of `inlineTables`, the tables right after them, and the listed labels that are no routine here */
     inline: { calls: number; tables: number; unknown: string[] };
+    /** Unit or file -> the references to it from other units: instructions and table entries, each one counted */
+    references: Map<string, number>;
 }
 
 export interface EvidenceUnit { label: string; file: string; start: number; end: number; code: boolean }
@@ -318,8 +320,8 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     }
 
     // ---- typed data that nothing refers to, not even code that is not reached itself
-    const named = new Set<string>();
-    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) named.add(to); } };
+    const named = new Set<string>(), references = new Map<string, number>();
+    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) { named.add(to); references.set(to, (references.get(to) ?? 0) + 1); } } };
     for (const u of units) note(u.asset ?? u.label, u.refs);
     for (const i of code.values()) note(units[i.unit].asset ?? units[i.unit].label, i.refs);
     for (const [at, table] of inlineTable) if (table >= 0 && units[table].label !== units[code.get(at)!.unit].label) named.add(units[table].label);
@@ -338,5 +340,5 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
     unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
     const inline = { calls: inlineTable.size, tables: new Set([...inlineTable.values()].filter(t => t >= 0)).size, unknown: unknownInline };
-    return { state, disputed, unfit, unreferenced, inline, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })) };
+    return { state, disputed, unfit, unreferenced, inline, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
 }

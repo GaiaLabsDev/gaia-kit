@@ -21,7 +21,8 @@ export const COMMENT_EVERY = 8;
 /** The longest lists of a report */
 export const DOCUMENTED_LIST_MAX = 100;
 
-export interface DocumentedPlace { name: string; at: number; bytes: number; why: string }
+/** `refs`: references to the unit from other units (calls, jumps, reads, table entries), when the caller counted them */
+export interface DocumentedPlace { name: string; at: number; bytes: number; why: string; refs?: number }
 
 export interface DocumentedCount {
     /** Mapped bytes (without the header) in documented units, of all mapped bytes without the header */
@@ -33,16 +34,20 @@ export interface DocumentedCount {
     missing: { name: number; note: number; thinNote: number; comments: number };
     /** Units that miss nothing but the floor of their note: `thinNotes` lists the largest */
     thin: number;
+    /** Units that miss nothing but a name of their own (a note above the floor and their comments): `onlyName` lists them */
+    onlyName?: number;
     /** The rule this report was measured with */
     rule: { noteWords: number; commentEvery: number; commentFrom: number };
 }
 
 export interface DocumentedResult {
     count: DocumentedCount;
-    /** Undocumented units, the largest first */
+    /** Undocumented units, the most referenced first, then the largest */
     undocumented: DocumentedPlace[];
     /** Units that miss nothing but the floor of their note, the largest first */
     thinNotes: DocumentedPlace[];
+    /** Units that miss nothing but a name of their own, the most referenced first, then the largest: a rename pass documents them */
+    onlyName: DocumentedPlace[];
     /** For each byte 1 when it counts as documented */
     byte: Uint8Array;
 }
@@ -55,6 +60,8 @@ export interface DocumentedInput {
     blockNotes: Readonly<Record<string, string>>;
     /** In place of COMMENT_EVERY and COMMENT_FROM: to measure what another rule would give */
     comments?: { every: number; from: number };
+    /** Unit or file name -> references to it (`Evidence.references`): orders the lists of undocumented units. Without it they are the largest first */
+    references?: ReadonlyMap<string, number>;
 }
 
 /** What a routine lacks in comments, or null */
@@ -63,7 +70,7 @@ export function commentProblem(instructions: number, commented: number, every = 
     return `${commented} of ${instructions} instructions have a comment, the floor is ${Math.ceil(instructions / every)}`;
 }
 
-export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM } }: DocumentedInput): DocumentedResult {
+export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references }: DocumentedInput): DocumentedResult {
     const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
     for (const [i, u] of units.entries()) if (u.start >= 0) unitAt.fill(i, u.start, Math.min(u.end, size));
     const asm = new Map<string, { instructions: number; commented: number }>();
@@ -96,12 +103,12 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const templates = templateLeads(list.map(noteOf).filter((n): n is string => typeof n === 'string'));
     const count: DocumentedCount = {
         bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 },
-        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
+        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
     };
-    const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [];
+    const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [], onlyName: DocumentedPlace[] = [];
     for (const [i, p] of list.entries()) {
-        const why: string[] = [], note = noteOf(p);
-        if (AUTO_LABEL.test(p.name)) { why.push('no name of its own'); count.missing.name++; }
+        const why: string[] = [], note = noteOf(p), unnamed = AUTO_LABEL.test(p.name);
+        if (unnamed) { why.push('no name of its own'); count.missing.name++; }
         let thin: string | null = null;
         if (typeof note !== 'string' || !note.trim()) { why.push('no part note'); count.missing.note++; }
         else if ((thin = noteProblem(note, p.name, templates))) { why.push(thin); count.missing.thinNote++; }
@@ -112,12 +119,16 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         const side = p.code ? count.code : count.data;
         side.of += p.bytes; count.of += p.bytes;
         if (!why.length) { good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes; continue; }
-        const place = { name: p.name, at: p.at, bytes: p.bytes, why: why.join('; ') };
+        const place: DocumentedPlace = { name: p.name, at: p.at, bytes: p.bytes, why: why.join('; '), ...(references ? { refs: references.get(p.name) ?? 0 } : {}) };
         undocumented.push(place);
         if (thin && why.length === 1) count.thin++, thinNotes.push({ ...place, why: thin });
+        if (unnamed && why.length === 1) count.onlyName!++, onlyName.push(place);
     }
     const byte = new Uint8Array(size);
     for (let at = 0; at < size; at++) if (placeAt[at] >= 0 && good[placeAt[at]]) byte[at] = 1;
+    // what a reader meets most comes first (brainlord-F4); among units referenced as often, and among those nothing refers to
+    // (most files and tables of a fresh map), the largest, which is the most bytes for one note (blazer-F2)
     const largest = (a: DocumentedPlace, b: DocumentedPlace) => b.bytes - a.bytes || a.at - b.at;
-    return { count, undocumented: undocumented.sort(largest).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), byte };
+    const reached = (a: DocumentedPlace, b: DocumentedPlace) => (b.refs ?? 0) - (a.refs ?? 0) || largest(a, b);
+    return { count, undocumented: undocumented.sort(reached).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), onlyName: onlyName.sort(reached).slice(0, DOCUMENTED_LIST_MAX), byte };
 }

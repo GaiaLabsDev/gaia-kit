@@ -86,9 +86,11 @@ export interface MetricsReport {
         unreferencedData: Omit<Finding, 'why'>[];
         /** Filler with more than one byte value, which counts as Binary */
         mixedFillers: string[];
-        /** Format 2: undocumented units, the largest first, and those that miss nothing but the floor of their note */
+        /** Format 2: undocumented units, the most referenced first and then the largest, and those that miss nothing but the floor of their note (the largest first) */
         undocumented?: DocumentedPlace[];
         thinNotes?: DocumentedPlace[];
+        /** Units that miss nothing but a name of their own */
+        onlyName?: DocumentedPlace[];
     };
     unreferenced: { places: number; bytes: number };
     traces: string[];
@@ -281,7 +283,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0, documented: 0 };
     const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
     const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
-    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes });
+    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references });
     const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
     // a types entry inside a part belongs to the review of the part
     const partOf = map.entries.map(e => e.source === 'types' ? map.entries.find(p => p.source === 'part' && p.start <= e.start && e.start < p.end)?.name ?? '' : e.name);
@@ -345,7 +347,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             disputed: evidence.disputed, unfit: evidence.unfit, conflicts,
             unreferencedData: evidence.unreferenced.slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
             mixedFillers: map.mixed,
-            undocumented: documented.undocumented, thinNotes: documented.thinNotes,
+            undocumented: documented.undocumented, thinNotes: documented.thinNotes, onlyName: documented.onlyName,
         },
         unreferenced: { places: evidence.unreferenced.length, bytes: evidence.unreferenced.reduce((n, f) => n + f.bytes, 0) },
         traces, cells,
@@ -381,17 +383,17 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     if (d.of && d.missing && d.rule) {
         const m = d.missing;
         out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`,
-            `             missing: ${m.name} a name, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
+            `             missing: ${m.name} a name${d.onlyName ? ` (${d.onlyName} of them nothing else)` : ''}, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
     }
     if (r.twin && 'skipped' in r.twin) out.push(`  By twin: not counted, ${r.twin.skipped}`);
     if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there`);
-    const list = (title: string, items: { name: string; at?: number; bytes?: number; why?: string }[], total = items.length) => {
+    const list = (title: string, items: { name: string; at?: number; bytes?: number; why?: string; refs?: number }[], total = items.length) => {
         if (!total) return;
         out.push(`  ${title}: ${total}`);
         const shown = items.slice(0, top);
-        for (const f of shown) out.push(`    ${f.name}${f.at === undefined ? '' : ` (${f.at.toString(16).toUpperCase().padStart(6, '0')}, ${f.bytes} bytes)`}${f.why ? `: ${f.why}` : ''}`);
+        for (const f of shown) out.push(`    ${f.name}${f.at === undefined ? '' : ` (${f.at.toString(16).toUpperCase().padStart(6, '0')}, ${f.bytes} bytes${f.refs === undefined ? '' : `, ${f.refs} ref${f.refs === 1 ? '' : 's'}`})`}${f.why ? `: ${f.why}` : ''}`);
         // a report keeps the largest 100 of a long list: say so, rather than send the reader to --top for more
-        if (total > shown.length) out.push(`    ... ${total - shown.length} more (${items.length < total ? `the report keeps the largest ${items.length}; --top=N shows up to those` : '--top=N, --json=<path>'})`);
+        if (total > shown.length) out.push(`    ... ${total - shown.length} more (${items.length < total ? `the report keeps the first ${items.length}; --top=N shows up to those` : '--top=N, --json=<path>'})`);
     };
     list('Disputed: the bytes speak against the type', r.lists.disputed);
     list('Reached, but the range does not fit the type', r.lists.unfit);
@@ -399,8 +401,11 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes. Mostly the map lacks a link: a pointer that is still a number, or a chain`, r.lists.unreferencedData, r.unreferenced.places);
     list('Filler with more than one value, counted as Binary', r.lists.mixedFillers.map(name => ({ name })));
     if (d.ofUnits) {
-        list('Undocumented, the largest first', r.lists.undocumented ?? [], d.ofUnits - (d.units ?? 0));
+        // a report from before the references has no refs: its list is the largest first
+        const ranked = (r.lists.undocumented ?? []).some(p => p.refs !== undefined) ? 'the most referenced first, then the largest' : 'the largest first';
+        list(`Undocumented, ${ranked}`, r.lists.undocumented ?? [], d.ofUnits - (d.units ?? 0));
         list('Thin notes: only the note is below the floor', r.lists.thinNotes ?? [], d.thin);
+        list('Only the name is missing, the most referenced first: a note above the floor and the comments are there, a rename documents them', r.lists.onlyName ?? [], d.onlyName ?? 0);
     }
     return out;
 }

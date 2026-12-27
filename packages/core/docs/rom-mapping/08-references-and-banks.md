@@ -46,7 +46,7 @@ Tells core how to read **one** operand. The key is the decimal file offset of th
 | `">0A8000"` | 1 byte | High byte (bits 8-15) of that address |
 | Any other text, such as `"#$0000"` | | Written as it is |
 
-`^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address.
+`^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address. The form also sets the size of the operand: `^`, `<` and `>` write 1 byte, `*`, `""` and `$XX` 2. An immediate of A, X or Y has 2 bytes where M or X is 0, so the bank of a label in a 16-bit `LDA #$00E5` is `"*252DC4"`, not `"^252DC4"` (that one shifts every byte after it). The `blocks` dry run refuses an entry of the wrong size and names the instruction, its operand and the form to write. It also refuses a sigil before a number that is no label name (`"&252DC4"`, which core would write as `#`^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address.252DC4`): `&` takes a label name (`"&part+N"`); for a file offset write `""` or `"$XX"` for the address, `^` or `*` for its bank.
 
 A `PEA` with an entry reads its word as the address itself, as a 16-bit immediate: `""` gives `PEA $&map_layer_palette_init`. Without an entry core reads a `PEA` of a ROM address as a return address that an `RTS` or `RTL` goes on at (`PEA $&label-1`), and notes code there. So give an entry to every `PEA` that pushes the address of data, such as the source of a copy.
 
