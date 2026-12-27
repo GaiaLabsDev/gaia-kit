@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · file-types
+The `type` of a file type in `fileTypes.json` now has a fixed set of values, each with a meaning (core guide 10, "Types"): `Bitmap`, `Tileset`, `Tilemap`, `Spritemap`, `Palette`, `Music`, `Sound`, the new `SoundProgram` (SPC driver uploads) and `Filler`, and `Binary` for what is not known yet. The ROM explorer sorts and shows files by it. Loading a region with another value (`Unknown` included) prints one warning line; extraction and rebuild ignore the type, so setting it changes no byte. The rebuild now takes an extracted file to its entry by its file type, not by that type's `type`. New in guides 07 and 10, User's rule: blocks describe code and text only; graphics, maps, palettes, sprite layouts and sound are files with a file type, and a codec covers a format's edge cases.
+Run: `npm test <game>`. Expect: still PASS, and `Warning: fileTypes.json of <region>: type "Unknown" of ... is not a built-in file type` in blazer, iog, robotrek and rs1 until their `Unknown` types are `Binary` or `Filler` (`json`: `{ "file": "fileTypes", "path": ["Filler", "type"], "set": "Filler" }`).
+
 ## 2026-12-26 · rs1-R17 · audit --sanity, blocks
 A reference to the first byte of a part that prints as the part before it plus a distance (`field_tile_atlas_descriptors+2000, X`) comes from a rewrites.json entry at that offset, mostly one from before a `split-part` cut there. `audit --sanity` lists them as `rewrite-at-part`, and `split-part` at such an offset warns with the operation that removes it.
 Run: `npm run audit rs1 -- --sanity`. Expect: `rewrite-at-part` 3 (field_tile_attributes, scene_object_templates, ...). A `blocks` spec `[{ "op": "rewrites", "set": { "837632": null, "111037": null } }]` as a dry run: byte-exact, 10 labels read with the part's own name.
