@@ -153,6 +153,7 @@ import type { BlocksFile, Snapshot } from './blocks-verify.ts';
 import { renamedReviews } from '../metrics/review.ts';
 import { renamedInlineTables } from '../metrics/inline-tables.ts';
 import { relPath } from '../project.ts';
+import { newAssetPartWarnings, partsOfBlocks } from '../audit/assets.ts';
 import type { Project } from '../project.ts';
 
 import { bankOfStart, check, eolOf, groupOf, isSorted, loadNoteBanks, minStart, partOwner, validateStructure, walk, withEol, writeBlocks } from './blocks-work.ts';
@@ -412,6 +413,11 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     const moduleAfter = w.json.module(db);
     if (droppedNames.size) (moduleAfter as any).names = Object.fromEntries(Object.entries((db as any).names ?? {}).filter(([k]) => !droppedNames.has(k)));
     const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: moduleAfter };
+    // a part that the spec names, retypes or adds so that it goes on the asset-parts list of audit --sanity (rs1-F5)
+    {
+        const structsBefore = ((db as any).structs ?? {}) as Record<string, unknown>;
+        warnings.push(...newAssetPartWarnings(partsOfBlocks(current), partsOfBlocks(w.blocks), structsBefore, ((moduleAfter as any).structs ?? structsBefore) as Record<string, unknown>));
+    }
     const runVerify = () => verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
     let verify = await runVerify();
     // a joined data part that a reference reaches: the new extract labels its first byte (a typed pointer), so a names/

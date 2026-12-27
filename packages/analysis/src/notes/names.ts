@@ -67,6 +67,7 @@ import { addAliases } from '../lib/aliases.ts';
 import { renamedReviews } from '../metrics/review.ts';
 import { renamedInlineTables } from '../metrics/inline-tables.ts';
 import { relPath } from '../project.ts';
+import { newAssetPartWarnings, partsOfBlocks } from '../audit/assets.ts';
 import type { Project } from '../project.ts';
 
 export interface NamesOptions {
@@ -429,6 +430,16 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         if (!extractedLabels.has(derivedOld) || byOld.has(derivedOld)) continue;
         if (extractedLabels.has(derivedNew)) { fail(`derived label '${derivedNew}' (from '${derivedOld}') is already in use`); continue; }
         byOld.set(derivedOld, derivedNew);
+    }
+
+    // a part of blocks.json whose new name puts it on the asset-parts list of audit --sanity: said now, not at the commit (rs1-F5)
+    if (byOld.size > 0 && existsSync(blocksPath)) {
+        try {
+            const before = partsOfBlocks(JSON.parse(readFileSync(blocksPath, 'utf-8')));
+            const structsPath = join(project.dbDir, 'structs.json');
+            const structs = (project.structs ?? (existsSync(structsPath) ? loadJsonFile(structsPath) : {})) as Record<string, unknown>;
+            result.warnings.push(...newAssetPartWarnings(before, before.map(q => ({ ...q, name: byOld.get(q.name) ?? q.name })), structs, structs));
+        } catch { /* blocks.json that does not parse is reported by the commands that read it */ }
     }
 
     // ---------------------------------------------------------------- plan: names files

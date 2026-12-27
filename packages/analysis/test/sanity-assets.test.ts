@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { mapSanity } from '../src/audit/sanity.ts';
-import { assetChecks, assetPartHits, fileTypeHits, typeOfName, typeOfView, words } from '../src/audit/assets.ts';
+import { assetChecks, assetPartHits, fileTypeHits, newAssetPartWarnings, partsOfBlocks, typeOfName, typeOfView, words } from '../src/audit/assets.ts';
 import type { SanityPart } from '../src/audit/sanity.ts';
 
 const part = (name: string, start: number, end: number, type: string): SanityPart => ({ name, block: 'chunk', start, end, type });
@@ -115,4 +115,21 @@ test('asset-parts: a table of palette numbers is listed by its name, stays in th
     assert.match(check.fix, /stays in the block, typed, so that patches can override it/);
     assert.match(check.fix, /A part note does not take a part off this list/);
     assert.doesNotMatch(check.fix, /leave it/i);
+});
+
+test('a dry run warns of a part that a new name, type or struct puts on the asset-parts list (rs1-F5)', () => {
+    const blocks = { data: { fade: { parts: { fade_steps: { start: 100, end: 140, type: 'Byte' }, icon_palettes: { start: 140, end: 180, type: 'Byte' } } }, solo: { start: 200, end: 240, type: 'Word' } } };
+    const before = partsOfBlocks(blocks);
+    assert.deepEqual(before.map(q => [q.name, q.block, q.type]), [['fade_steps', 'fade', 'Byte'], ['icon_palettes', 'fade', 'Byte'], ['solo', 'solo', 'Word']]);
+    const renamed = (m: Record<string, string>) => before.map(q => ({ ...q, name: m[q.name] ?? q.name }));
+    // a name that says palette: warned, with the rule of audit --sanity
+    const w = newAssetPartWarnings(before, renamed({ fade_steps: 'opening_fade_colors' }), {}, {});
+    assert.equal(w.length, 1);
+    assert.match(w[0], /^opening_fade_colors goes on the asset-parts list of audit --sanity \(40 bytes, Palette data by its name, Byte\)/);
+    // already listed before (icon_palettes): no warning; a name for what it holds: none either
+    assert.deepEqual(newAssetPartWarnings(before, renamed({ icon_palettes: 'icon_palette_sets' }), {}, {}), []);
+    assert.deepEqual(newAssetPartWarnings(before, renamed({ fade_steps: 'opening_fade_color_ids' }), {}, {}), []);
+    // a struct whose name says asset
+    const retyped = before.map(q => q.name === 'solo' ? { ...q, type: 'SongCommand[4]' } : q);
+    assert.match(newAssetPartWarnings(before, retyped, {}, { SongCommand: {} }).join('\n'), /^solo goes on .*Music data by its struct SongCommand/);
 });

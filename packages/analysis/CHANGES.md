@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-F5 · names, blocks, audit asset-parts
+The dry run of `names` and of `blocks` now warns when a new name, type or struct puts a data part on the `asset-parts` list of `audit --sanity`, by the same rule: `! opening_fade_colors goes on the asset-parts list of audit --sanity (40 bytes, Palette data by its name, Byte). ...`. A part that was on the list before is not named again. Nothing else changes; the warning does not refuse the spec.
+Run: a `names` dry run that gives a `Byte` part of 16 bytes or more a name with colors, palette, song or sprite in it. Expect: that `!` line; with a name for what the table holds (`..._ids`, `..._numbers`) no line.
+
 ## 2026-12-27 · blazer-F8 · merge
 `merge --add-only` writes a spec that can only add: a stored block note, part note or comment may stay or grow at its end (`{ "add": ... }`); an entry that would replace or remove one is refused (`comment {59011} would replace the stored text '...' (--add-only: ...)`), and nothing is written. Without the option merge works as before.
 Run: `npm run merge -- <comments spec> --add-only --dry-run`. Expect: no `~` or `-` in the counts; an entry that changes a stored comment is listed under Errors and the exit code is 1.
