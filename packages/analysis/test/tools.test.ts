@@ -11,6 +11,7 @@ import { joinedNameStarts } from '../src/blocks/blocks-edit.ts';
 import { loadAsmTree, parseAsmFile } from '../src/lib/asm-index.ts';
 import { addStringDelimiters, bankFromDirective, TOP_LABEL } from '../src/lib/notes-common.ts';
 import { applyNames, checkNames } from '../src/notes/names.ts';
+import { collectLabels } from '../src/notes/merge.ts';
 import { resolveProject } from '../src/project.ts';
 import { makeProject, quiet, readNotes, readText, writeJson, writeText } from './helpers.ts';
 import type { TestProject } from './helpers.ts';
@@ -98,6 +99,15 @@ describe('names', () => {
         assert.deepEqual(readNotes(root, 'partNotes', 0), { AlphaEntry: 'AlphaEntry is the entry.' });
         assert.match(readText(root, 'src/names.ts'), /import bank00 from '\.\.\/db-us\/names\/bank00\.json'/);
         assert.equal(quiet(() => checkNames(project)).value, true);
+    }));
+
+    test('a part of one value is a label for names and merge: `<label> &<value>` (robotrek-R7)', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        writeText(root, 'extracted/engine/base.asm', '?BANK 00\n\naddr_008100 &addr_008100\n\nbank_008102 ^AlphaMain\n');
+        const { value } = quiet(() => applyNames(project, writeJson(root, 'spec.json', [{ address: 0x8100, old: 'addr_008100', new: 'item_range_base' }]), { dryRun: true }));
+        assert.deepEqual(value.errors, []);
+        const labels = collectLabels(readText(root, 'extracted/engine/base.asm').split('\n'));
+        assert.deepEqual([...labels.keys()], ['addr_008100', 'bank_008102']);
     }));
 
     test('folders outside the project follow a rename unless localOnly is set', withProject(({ root, project }) => {

@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · robotrek-R7 · names, merge
+A part of one value whose line starts `<label> &`, `<label> ^` or `<label> *` (an `Offset` part: `addr_01C16C &addr_01C16C`) is now a label for `names`, `merge`, `audit`, `census`, `metrics` and `port`, as one that starts `<label> #` or `<label> [` was. Before, `names` said "old label ... is not defined" and `merge` "label ... not found". Parts of one value printed with `#` (`byte_01C7BF #01`) were read before and are unchanged.
+Run: `npm run names -- <spec> --game=robotrek --region=us --dry-run` with `{ "address": 115052, "old": "addr_01C16C", "new": "<name>" }`, and `npm run merge -- local/robotrek/specs/n8-notes-us.json --game=robotrek --region=us --dry-run`. Expect: `add bank01.json 115052 addr_01C16C -> <name>` and `parts +1`, no error.
+
 ## 2026-12-27 · metrics
 A fourth number, **Documented**: the share of mapped bytes whose routine, part or file has a name of its own, a part note above the floor (15 words or more, 5 words beyond its label, no TODO or `??`, not one of more than 10 notes that begin alike) and, in a routine of more than 16 instructions, a comment on one instruction of each 8. Block notes count nothing. It starts low in every game and says nothing about whether the notes are right (guide 04, "Documented"). The report is format 2 and lists the undocumented units, the largest first, and the thin notes; `audit` counts the notes below the floor. A drop only warns.
 Run: `npm run metrics <game> <region>`. Expect: `documented N %` in the first line, a `Documented` line with what the units miss, and the lists "Undocumented, the largest first" and "Thin notes".
