@@ -63,6 +63,15 @@ function buildTrackEvents(track: MidiTrackData): TimedEvent[] {
     });
   }
 
+  for (const marker of track.markers ?? []) {
+    const text = new TextEncoder().encode(marker.text);
+    events.push({
+      tick: marker.tick,
+      priority: 0,
+      data: concat(new Uint8Array([0xff, 0x06]), writeVarLen(text.length), text),
+    });
+  }
+
   const midiChannel = track.channel === -1 ? 0 : track.channel;
 
   // Set pitch bend sensitivity to ±2 semitones (GM standard) via RPN 0,0.
