@@ -550,24 +550,10 @@ describe('Documented', () => {
         assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0 });
         // Named does not change: none of them is a leaf of an explained table
         assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], []);
-    });
-
-    test('terranigma-F6: a data unit that only one explained data part refers to counts through it, with no chains', () => {
-        const asm = ['Table [\n  &word_000020   ;00\n  &word_000030   ;02\n]', 'Other [\n  &word_000030   ;00\n]', 'Plain [\n  &word_000040   ;00\n]',
-            'word_000020 [\n  &word_000080   ;00\n]', 'word_000030 [\n  #$0001   ;00\n]', 'word_000040 [\n  #$0001   ;00\n]', 'word_000050 [\n  #$0001   ;00\n]',
-            'Main {\n    LDA $&word_000060 ; {96}\n    LDA $&Table ; {99}\n}', 'word_000060 [\n  #$0001   ;00\n]', 'word_000080 [\n  #$0001   ;00\n]',
-            'Rows [\n  &text_000090   ;00\n]', 'text_000090 `Row text`'].join('\n\n') + '\n';
-        const e = evidence(asm, {
-            Table: [0, 8, '&Word'], Other: [8, 16, '&Word'], Plain: [16, 32, '&Word'], word_000020: [32, 40, 'Word'], word_000030: [40, 64, 'Word'], word_000040: [64, 72, 'Word'],
-            word_000050: [72, 80, 'Word'], Main: [96, 104, 'Code'], word_000060: [108, 112, 'Word'], word_000080: [128, 136, 'Word'], Rows: [136, 144, '&Text'], text_000090: [144, 152, 'Text'],
-        });
-        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Table: note, Other: note, Main: note, Rows: note }, blockNotes: {} });
-        // word_000020: only Table refers to it; text_000090: only Rows. word_000030: two tables. word_000040: a table without a note.
-        // word_000050: nothing refers to it. word_000060: Table and code. word_000080: only word_000020, which counts through a parent itself
-        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'word_000030', 'word_000040', 'word_000050', 'word_000060', 'word_000080']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0 });
-        // Named does not change: none of them is a leaf of an explained table
-        assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], []);
+        // a record with a note of its own that fails the test stays undocumented, so that its note shows up to be repaired
+        const own = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Table: note, Other: note, Main: note, Rows: note, word_000020: 'Not known yet.' }, blockNotes: {} });
+        assert.ok(own.undocumented.some(p => p.name === 'word_000020'));
+        assert.equal(own.count.through!.records, 1);
     });
 
     test('blazer-F10: a text that a fully documented routine shows counts through it; its own words never', () => {

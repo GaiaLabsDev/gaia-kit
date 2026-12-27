@@ -207,7 +207,8 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         const { why, thin } = missed[i], unnamed = missed[i].name;
         const side = p.code ? count.code : count.data;
         side.of += p.bytes; count.of += p.bytes;
-        const rule = !why.length ? null : throughParent(i) ? 'pieces' : p.asmKey === null ? undefined : leaves.has(p.asmKey) ? 'leaves'
+        // a leaf, record or text with a note of its own that fails the test stays undocumented: its note is to repair, not to hide
+        const rule = !why.length ? null : throughParent(i) ? 'pieces' : p.asmKey === null || !missed[i].note ? undefined : leaves.has(p.asmKey) ? 'leaves'
             : p.code || p.file ? undefined : throughTable(i) ? 'records' : shownByRoutine(i) ? 'texts' : undefined;
         if (rule !== undefined) {
             good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes;

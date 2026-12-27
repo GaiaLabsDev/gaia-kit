@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · metrics, Documented
+A leaf, record or text that has a part note of its own which fails the test (a placeholder such as "not known", too few words) no longer counts as documented through its table or its routine: it stays in the undocumented and thin-note lists, so that the note gets repaired. Before, the table's note hid it. Units with no note of their own count through their table as before.
+Run: `npm run metrics <game> <region>`. Expect: such units under the thin notes (evermore us: `armor_data`, `goat_taunt_lines`); repair or remove their note and they count again.
+
 ## 2026-12-27 · blazer-F9 · copdef, guide 06
 The key of a copdef.json entry is the name every `COP` of that id prints in the asm (`COP [SetEntryHere]`), so the meaning of a command shows beside it in each routine body; a key that is the hex id (`"91"`, blazer us, robotrek jp) prints `COP [91]`. Core guide 06, "COP commands", now says so and how to rename an entry. No tool changed.
 Run: `npm run blocks -- <spec> --game=<game> --region=<region> --dry-run` with `[{ "op": "copdef", "set": { "<HandlerName>": <the entry as it is>, "<hex id>": null } }]`. Expect: "identical to the current build", and the routines that use the command listed as read differently: they print `COP [<HandlerName>]`.
