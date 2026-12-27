@@ -2,7 +2,10 @@
  * What supports the types of a map: the `Verified` metric. The byte-exact test passes whatever a byte is called, so it
  * says nothing about that. Here a typed byte counts as verified when something independent leads to it:
  *
- *   trace      an emulator ran it (`traces`), and the map says Code
+ *   trace      an emulator ran it (`traces`), and the map says Code. Or a trace read it as data, and the map says data:
+ *              only the bytes that trace read count, only in a data unit or file whose range fits its type (as for a
+ *              reference), and only from a trace that ran no code the map does not know: every byte it ran is an
+ *              instruction of the extract. Such a read is not followed: what the data points at is not reached by it
  *   reference  code that is itself reached from the CPU vectors or from traced code leads to it: control flow for code,
  *              an operand or a pointer table for data, text and files; and the range fits its type
  *   check      the bytes prove it themselves: the header, and filler that is one value throughout
@@ -20,6 +23,7 @@ import { refsOfLine } from '../lib/asm-index.ts';
 import type { AsmTree, AsmUnit, LabelInfo, RefForm } from '../lib/asm-index.ts';
 import type { MapEntry, RomMap } from './map.ts';
 import { callTarget } from '../census/follow.ts';
+import type { TraceReads } from './trace.ts';
 
 export const NOTHING = 0, TRACE = 1, REFERENCE = 2, CHECK = 3, REVIEW = 4, DISPUTED = 5, TWIN = 6;
 
@@ -57,7 +61,12 @@ export interface EvidenceInput {
     reviewed: ReadonlySet<string>;
     /** Labels of routines that take the table after their call (notes/<region>/inlineTables.json) */
     inlineTables?: readonly string[];
+    /** Traces with read ranges, each with its own executed ranges */
+    reads?: readonly TraceReads[];
 }
+
+/** What the reads of one trace count: nothing when it ran code the map does not know */
+export interface TraceReadResult { trace: string; counted: boolean; bytes: number; why: string }
 
 export interface Evidence {
     /** For each byte what supports its type; only typed bytes have a value */
@@ -73,6 +82,8 @@ export interface Evidence {
     inline: { calls: number; tables: number; unknown: string[] };
     /** Unit or file -> the references to it from other units: instructions and table entries, each one counted */
     references: Map<string, number>;
+    /** For each trace with read ranges, whether its reads count and the bytes that only they support */
+    reads: TraceReadResult[];
 }
 
 export interface EvidenceUnit { label: string; file: string; start: number; end: number; code: boolean }
@@ -254,14 +265,18 @@ export function collectEvidence(input: EvidenceInput): Evidence {
         const index = unitOf.get(label) ?? unitOf.get(info.top);
         if (index !== undefined && !seenData.has(index)) { seenData.add(index); pendingData.push(index); }
     };
-    const readData = (index: number) => {
-        const u = units[index];
-        if (u.start < 0 || badUnits.has(index)) return;
+    /** Why a data unit's range does not fit its type, or null when it does */
+    const unfitWhy = (u: Unit): string | null => {
         const entry = map.entries[(map.owner[u.start] || 1) - 1], own = map.owner[u.start] > 0 && entry.start === u.start && entry.source !== 'file';
         const each = own ? input.typeSize(entry.type) : null;
         // a string that runs on into the next string on purpose ends in [>]; into anything else it has lost its end
         const strange = u.strange === OPEN_END && units.some(v => v.text && v.start === u.end && v !== u) ? null : u.strange;
-        const why = strange ?? (each !== null && (u.end - u.start) % each !== 0 ? `${u.end - u.start} bytes are no whole number of ${entry.type} (${each})` : null);
+        return strange ?? (each !== null && (u.end - u.start) % each !== 0 ? `${u.end - u.start} bytes are no whole number of ${entry.type} (${each})` : null);
+    };
+    const readData = (index: number) => {
+        const u = units[index];
+        if (u.start < 0 || badUnits.has(index)) return;
+        const why = unfitWhy(u);
         if (why) { if (map.typed[u.start]) unfit.push({ name: u.label, at: u.start, bytes: u.end - u.start, why }); return; }
         // a Binary range that a typed pointer leads to is printed as what the pointer says, so its own pointers count,
         // although the range is not mapped. Bytes printed as hex name nothing
@@ -312,6 +327,40 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     }
     settle();
 
+    // ---- data that a trace read: its read bytes, in a unit or file that fits its type, from a trace that ran only known code
+    const reads: TraceReadResult[] = [], wasRead = new Uint8Array(size);
+    for (const t of input.reads ?? []) {
+        let unknown = 0, first = -1;
+        for (const [from, to] of t.executed) for (let at = from; at < Math.min(to, size); at++) if (!isCode[at] || !map.typed[at]) { unknown++; if (first < 0) first = at; }
+        if (unknown) { reads.push({ trace: t.name, counted: false, bytes: 0, why: `it ran ${unknown} bytes that the map does not have as code, the first at offset ${first}` }); continue; }
+        reads.push({ trace: t.name, counted: true, bytes: 0, why: 'every byte it ran is code of the map' });
+        for (const [from, to] of t.read) wasRead.fill(1, from, Math.min(to, size));
+    }
+    const owners = new Map<number, number>();   // for each byte marked here, the trace that counted it first
+    if (reads.some(r => r.counted)) {
+        const unfitNames = new Set(unfit.map(f => f.name));
+        const readAt = (at: number) => wasRead[at] === 1 && !isCode[at];
+        const anyRead = (from: number, to: number) => { for (let at = from; at < to; at++) if (readAt(at)) return true; return false; };
+        for (const [index, u] of units.entries()) {
+            if (u.start < 0 || u.code || u.asset || badUnits.has(index) || !anyRead(u.start, u.end)) continue;
+            const why = unfitWhy(u);
+            if (why) { if (map.typed[u.start] && !unfitNames.has(u.label)) { unfitNames.add(u.label); unfit.push({ name: u.label, at: u.start, bytes: u.end - u.start, why: `${why} (read by a trace)` }); } continue; }
+            for (let at = u.start; at < u.end; at++) if (readAt(at) && mark(at, at + 1, TRACE)) owners.set(at, 1);
+        }
+        for (const f of assets.values()) {
+            if (badFiles.has(f.name) || !f.ranges.some(([s, e]) => anyRead(s, e))) continue;
+            const loose = input.files.loose.get(f.name);
+            if (loose) { if (!unfitNames.has(f.name)) { unfitNames.add(f.name); unfit.push({ name: f.name, at: f.start, bytes: f.ranges.reduce((n, [s, e]) => n + e - s, 0), why: loose }); } continue; }
+            for (const [s, e] of f.ranges) for (let at = s; at < e; at++) if (readAt(at) && mark(at, at + 1, TRACE)) owners.set(at, 1);
+        }
+        // the bytes each counted trace read that only reads support
+        const counted = (input.reads ?? []).filter((_, i) => reads[i].counted);
+        for (const [i, t] of counted.entries()) {
+            const result = reads.find(r => r.trace === t.name)!;
+            for (const [from, to] of t.read) for (let at = from; at < Math.min(to, size); at++) if (owners.get(at) === 1) { owners.set(at, 2 + i); result.bytes++; }
+        }
+    }
+
     // ---- what proves itself, and what a reader settled
     for (const e of map.entries) {
         if (e.source === 'header' || /^Filler(?![\w-])/.test(e.type)) for (const [s, t] of e.ranges) mark(s, t, CHECK, at => map.entries[map.owner[at] - 1] === e);
@@ -340,5 +389,5 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
     unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
     const inline = { calls: inlineTable.size, tables: new Set([...inlineTable.values()].filter(t => t >= 0)).size, unknown: unknownInline };
-    return { state, disputed, unfit, unreferenced, inline, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
+    return { state, disputed, unfit, unreferenced, inline, reads, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
 }

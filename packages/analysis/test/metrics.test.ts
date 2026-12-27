@@ -208,6 +208,25 @@ describe('Accuracy', () => {
         assert.deepEqual(e.disputed.map(f => f.name), ['words', 'Odd']);
     });
 
+    test('data a trace read counts by a trace: only the bytes read, only where the range fits, only from a trace that ran known code (rs1-R28)', () => {
+        const asm = 'Main {\n    RTS ; {0}\n}\n\nwords [\n  #$0001   ;00\n  #$0002   ;01\n]\n\nodd [\n  #$0003   ;00\n]\n\nlater [\n  #$0004   ;00\n]\n';
+        const blocks: Record<string, [number, number, string]> = { Main: [0, 1, 'Code'], words: [32, 36, 'Word'], odd: [40, 43, 'Word'], later: [48, 50, 'Word'] };
+        const files = { g: { '': { tiles: { start: 100, end: 110, type: 'S' }, long: { start: 120, end: 130, type: 'B' } } } };
+        const known = { name: 'us-known.json', executed: [[0, 1]] as [number, number][], read: [[32, 34], [40, 43], [100, 104], [120, 122]] as [number, number][] };
+        const e = evidence(asm, blocks, { 0: [0x60] }, { files: { broken: new Map(), loose: new Map([['long', 'ends early']]) }, reads: [known] }, { files });
+        assert.deepEqual(e.at(32, 33, 34, 35), [TRACE, TRACE, NOTHING, NOTHING], 'the bytes read, not the whole unit');
+        assert.deepEqual(e.at(40, 100, 103, 104, 120), [NOTHING, TRACE, TRACE, NOTHING, NOTHING], 'a range that does not fit, and a loose file, count nothing');
+        assert.deepEqual(e.unfit.map(f => [f.name, f.why]), [['odd', '3 bytes are no whole number of Word (2) (read by a trace)'], ['long', 'ends early']]);
+        assert.deepEqual(e.reads, [{ trace: 'us-known.json', counted: true, bytes: 6, why: 'every byte it ran is code of the map' }]);
+        assert.deepEqual(e.unreferenced.map(f => [f.name, f.bytes]), [['long', 10], ['tiles', 6], ['odd', 3], ['words', 2], ['later', 2]], 'what was not read, or does not fit, is still listed');
+
+        // a trace that ran bytes the map does not have as code may have read with that code: none of its reads count
+        const stray = { name: 'us-stray.json', executed: [[0, 1], [60, 62]] as [number, number][], read: [[48, 50]] as [number, number][] };
+        const left = evidence(asm, blocks, { 0: [0x60] }, { reads: [stray] });
+        assert.deepEqual(left.at(48), [NOTHING]);
+        assert.deepEqual(left.reads, [{ trace: 'us-stray.json', counted: false, bytes: 0, why: 'it ran 2 bytes that the map does not have as code, the first at offset 60' }]);
+    });
+
     test('the typed table right after a call to a routine of inlineTables.json is referred to and reached; the call does not go on (robotrek-R8)', () => {
         const asm = 'Main {\n    JSR $&Jump ; {0}\n}\n\ntable [\n  &A   ;00\n  &B   ;01\n]\n\nJump {\n    RTS ; {16}\n}\n\nA {\n    JSR $&Jump ; {48}\n    RTS ; {51}\n}\n\nB {\n    RTS ; {56}\n}\n';
         const blocks: Record<string, [number, number, string]> = { Main: [0, 3, 'Code'], table: [3, 7, '&Code'], Jump: [16, 17, 'Code'], A: [48, 52, 'Code'], B: [56, 57, 'Code'] };

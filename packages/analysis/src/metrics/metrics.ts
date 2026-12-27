@@ -16,7 +16,7 @@ import type { CopLists } from '../census/census.ts';
 import { AUTO_LABEL, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import { opcodeTable } from '../lib/overruns.ts';
-import { collectEvidence, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE, TWIN } from './evidence.ts';
+import { collectEvidence, type TraceReadResult, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE, TWIN } from './evidence.ts';
 import { matchUnits, portSide } from '../port/port.ts';
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
@@ -98,6 +98,8 @@ export interface MetricsReport {
     };
     unreferenced: { places: number; bytes: number };
     traces: string[];
+    /** Each trace with read ranges: whether its reads count (it ran no code the map does not know), and the data bytes that only its reads support */
+    reads?: TraceReadResult[];
     /** One line for each 64 KiB, one letter for each 512 bytes: `v` verified, `t` typed, `d` disputed, `.` not mapped */
     cells: string[];
 }
@@ -241,7 +243,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     const traces = readTraces(project, sha1, options.traces === undefined ? undefined : resolve(options.traces));
     const reviews = currentReviews(readReviews(project), map.entries);
     const evidence = collectEvidence({
-        tree, rom, map, loRom, offsets, impossible, brk: brkRuns, strings, chains, files: checkFiles(core, module, rom), executed: traces.executed,
+        tree, rom, map, loRom, offsets, impossible, brk: brkRuns, strings, chains, files: checkFiles(core, module, rom), executed: traces.executed, reads: traces.reads,
         entryPoints: (module.config.entryPoints ?? []).map(e => e.location),
         size(at) {
             const n = opcodes[rom[at]];
@@ -373,7 +375,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             undocumented: documented.undocumented, thinNotes: documented.thinNotes, onlyName: documented.onlyName,
         },
         unreferenced: { places: evidence.unreferenced.length, bytes: evidence.unreferenced.reduce((n, f) => n + f.bytes, 0) },
-        traces, cells,
+        traces, ...(evidence.reads.length ? { reads: evidence.reads } : {}), cells,
     };
 }
 
@@ -407,6 +409,11 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
         const m = d.missing;
         out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`,
             `             missing: ${m.name} a name${d.onlyName ? ` (${d.onlyName} of them nothing else)` : ''}, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
+    }
+    if (r.reads?.length) {
+        const counted = r.reads.filter(t => t.counted), left = r.reads.filter(t => !t.counted);
+        out.push(`  Reads      ${counted.reduce((n, t) => n + t.bytes, 0)} bytes of data that nothing else reaches count "by a trace", because it read them; from ${counted.length} of ${r.reads.length} traces with reads${counted.length ? `: ${counted.map(t => `${t.trace} ${t.bytes}`).join(', ')}` : ''}`);
+        for (const t of left) out.push(`    left out: ${t.trace}: ${t.why}`);
     }
     if (r.twin && 'skipped' in r.twin) out.push(`  By twin: not counted, ${r.twin.skipped}`);
     if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there`);
