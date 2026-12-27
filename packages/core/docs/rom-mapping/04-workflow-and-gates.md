@@ -97,7 +97,7 @@ To raise it, take `npm run metrics <game> <region>`:
 
 - **Thin notes** first: units that miss nothing but the floor of their note. Read the unit again and say what the reader cannot see (14, "Notes").
 - **Only the name is missing:** units with a note above the floor and their comments, but a generated name (`code_0A1234`). A rename pass with `names` documents them: the name comes from what the note says (14, "Names"). The `missing:` line says how many of the units without a name miss nothing else.
-- **Undocumented, the largest first:** each with what it misses. A large file or table with no note is a few minutes of work for many bytes; a routine needs its name, its note and its comments together.
+- **Undocumented, the most referenced first, then the largest:** each with its references (calls, jumps, reads and table entries from other units) and what it misses. A unit that much of the code calls or reads is the one a reader meets most. Among units referenced as often, and among those nothing refers to yet (often the files and tables of a fresh map), the largest comes first: a large file or table with no note is a few minutes of work for many bytes. A routine needs its name, its note and its comments together. The share of Documented is still counted in bytes, not weighted by references.
 
 `metrics:check` warns when Documented goes down, and does not fail.
 

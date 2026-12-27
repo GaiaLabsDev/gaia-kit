@@ -62,6 +62,8 @@ export interface Evidence {
     unreferenced: Finding[];
     /** The units of the asm, label to label, with their range; -1 where a label has no offset. Files of files.json are not among them */
     units: EvidenceUnit[];
+    /** Unit or file -> the references to it from other units: instructions and table entries, each one counted */
+    references: Map<string, number>;
 }
 
 export interface EvidenceUnit { label: string; file: string; start: number; end: number; code: boolean }
@@ -279,8 +281,8 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     }
 
     // ---- typed data that nothing refers to, not even code that is not reached itself
-    const named = new Set<string>();
-    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) named.add(to); } };
+    const named = new Set<string>(), references = new Map<string, number>();
+    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) { named.add(to); references.set(to, (references.get(to) ?? 0) + 1); } } };
     for (const u of units) note(u.asset ?? u.label, u.refs);
     for (const i of code.values()) note(units[i.unit].asset ?? units[i.unit].label, i.refs);
     for (const [first, rest] of input.chains) if (named.has(first)) for (const name of rest) named.add(name);
@@ -289,5 +291,5 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     for (const f of assets.values()) if (!named.has(f.name)) { const bytes = f.ranges.reduce((n, [s, e]) => n + open(s, e), 0); if (bytes) unreferenced.push({ name: f.name, at: f.start, bytes, why: 'nothing refers to it' }); }
     for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
     unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
-    return { state, disputed, unfit, unreferenced, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })) };
+    return { state, disputed, unfit, unreferenced, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
 }

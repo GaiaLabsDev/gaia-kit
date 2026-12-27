@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · brainlord-F4 · metrics
+The undocumented units are ranked by how often other units refer to them (calls, jumps, reads, table entries; each reference counted once), the most referenced first; among units referenced as often, and among those nothing refers to (often the files and tables of a fresh map), the largest first as before. Each line shows its references (`3 refs`), and the JSON report has `refs` per place. The units that miss only a name follow the same order; thin notes stay the largest first. The Documented share is computed as before, in bytes.
+Run: `npm run metrics <game> <region>`. Expect: "Undocumented, the most referenced first, then the largest: N", and lines like `code_02A1F3 (02A1F3, 140 bytes, 37 refs): no name of its own; no part note`.
+
 ## 2026-12-27 · brainlord-F3 · metrics
 Documented lists the units that miss only a name: a note above the floor and their comments are there, but the name is generated (`code_0A1234`). A rename pass with `names` documents them. The `missing:` line says how many of the units without a name miss nothing else; the JSON report has `documented.onlyName` and `lists.onlyName`. How Documented is computed is unchanged.
 Run: `npm run metrics <game> <region>`. Expect: `missing: N a name (M of them nothing else), ...` and a list "Only the name is missing: ...: M" with the units and their offsets.

@@ -224,7 +224,7 @@ describe('a whole region', () => {
         const lines = (report: typeof r, top?: number) => { const all = printMetrics(report, top), at = all.findIndex(l => l.startsWith('  Typed data that nothing refers to')), end = all.findIndex((l, i) => i > at && /^  \S/.test(l)); return all.slice(at + 1, end < 0 ? undefined : end); };
         assert.deepEqual(lines(r, 1), ['    rest (000028, 32664 bytes)', '    ... 1 more (--top=N, --json=<path>)']);
         // a count beyond what the report keeps: the line names the limit, not --top
-        assert.deepEqual(lines({ ...r, unreferenced: { ...r.unreferenced, places: 150 } }, 1).at(-1), '    ... 149 more (the report keeps the largest 2; --top=N shows up to those)');
+        assert.deepEqual(lines({ ...r, unreferenced: { ...r.unreferenced, places: 150 } }, 1).at(-1), '    ... 149 more (the report keeps the first 2; --top=N shows up to those)');
     }));
 
     test('one Code part: all mapped, next to nothing verified', () => withGame({ g: { all: { start: 0, end: 0x7FC0, type: 'Code' } } }, async ({ folder, load, extract }) => {
@@ -344,6 +344,11 @@ describe('Documented', () => {
         assert.deepEqual(d.thinNotes.map(p => p.name), ['Thin']);
         // brainlord-F3: code_000020 has its note and its comments, a rename documents it
         assert.deepEqual([d.count.onlyName, d.onlyName.map(p => p.name)], [1, ['code_000020']]);
+        // brainlord-F4: with the references, the most referenced first, then the largest; Documented itself does not change
+        const references = new Map([['Bare', 7], ['Thin', 2], ['code_000020', 2]]);
+        const r = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: { chunk: note }, comments: { every: 8, from: 8 }, references });
+        assert.deepEqual(r.undocumented.map(p => [p.name, p.refs]), [['Bare', 7], ['code_000020', 2], ['Thin', 2], ['Sparse', 0]]);
+        assert.deepEqual([r.count.bytes, r.count.units], [d.count.bytes, d.count.units]);
         assert.deepEqual([d.byte[0], d.byte[16], d.byte[64]], [1, 0, 1]);
         // a block of one part: its block note is the note of the part
         const one = evidence('Only [\n  #$0001   ;00\n]\n', { Only: [0, 16, 'Word'] });
@@ -354,8 +359,14 @@ describe('Documented', () => {
         const r = await measureRegion(await load());
         assert.equal(r.format, 2);
         assert.deepEqual([r.documented.bytes, r.documented.of, r.documented.ofUnits], [0, 0x7FC0, 5]);
-        assert.deepEqual(r.lists.undocumented!.map(p => p.name), ['rest', 'code_000011', 'code_000006', 'Main', 'code_000010'], 'the largest first');
-        assert.match(r.lists.undocumented![1].why, /^no name of its own; no part note$/);
+        // brainlord-F4: the most referenced first; among those referenced as often (here none), the largest (blazer-F2)
+        assert.deepEqual(r.lists.undocumented!.map(p => [p.name, p.refs]), [['code_000010', 1], ['rest', 0], ['code_000011', 0], ['code_000006', 0], ['Main', 0]]);
+        assert.match(r.lists.undocumented![0].why, /^no name of its own; no part note$/);
+        assert.ok(printMetrics(r).includes('  Undocumented, the most referenced first, then the largest: 5'));
+        assert.ok(printMetrics(r).some(l => /^    code_000010 \(000010, \d+ bytes, 1 ref\): /.test(l)));
+        // a report from before the references keeps its old title
+        const old1 = { ...r, lists: { ...r.lists, undocumented: r.lists.undocumented!.map(({ refs: _r, ...p }) => p) } };
+        assert.ok(printMetrics(old1).includes('  Undocumented, the largest first: 5'));
         assert.match(metricsLine(r), /named [\d.]+ %, documented 0\.0 %/);
         assert.deepEqual([r.documented.onlyName, r.lists.onlyName], [0, []], 'no unit has a note');
         const named = { ...r, documented: { ...r.documented, onlyName: 1 }, lists: { ...r.lists, onlyName: [{ name: 'code_000011', at: 0x11, bytes: 5, why: 'no name of its own' }] } };
