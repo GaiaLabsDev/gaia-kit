@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · evermore-R15 · extraction, rewrites
+A pointer past the start of a label (a rewrite into a file, or the nearest label before it) prints its distance in hex (`@binary_028000+2FB`) unless a string type covers that label's own file or part. Before, a string type that ended just before the file (a `PackedText` entry in the bank before) turned it into the string marker `+M`, the rebuild wrote the file's start, and the byte-exact test failed. No asm of a committed region changes.
+Run: the `blocks` dry run of a `to-file` plus `rewrites` into a file that follows text. Expect: `byte-exact test: passes`.
+
 ## 2026-12-27 · brainlord-F8 · commit
 In gaia-games (scripts/gate.mjs, in the games repository, not in this package): when the gate cannot make an extract of this map even after it extracted the region afresh, its note and the refusal of `npm run commit` now add the last error line of that extraction (a missing module: the tools were likely being built while the gate ran), or say that it exited without an error, and end with what to run: `npm run extract <game> <region>`, read its error, and when it works `npm run commit` again.
 Run: nothing, unless a commit is refused with `its extract ... is older than this gate`. Expect: then `; the extraction afresh failed too: <its error>. Run npm run extract <game> <region> and read its error; when it works, run the gate or npm run commit again`.
