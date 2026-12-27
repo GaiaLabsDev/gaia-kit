@@ -147,6 +147,32 @@ describe('blocks: file and add-block', () => {
         } finally { console.log = log; p.cleanup(); }
     });
 
+    test('to-file moves the block note of the block it empties to the file, or drops it when the file has one (brainlord-F11)', async () => {
+        const toFile = async (partNotes: Record<string, string>) => {
+            const p = makeProject();
+            const blocks = JSON.parse(readFileSync(join(p.root, 'db-us/blocks.json'), 'utf-8'));
+            blocks.engine.raw_013880 = { parts: { blob_013880: { start: 80000, end: 80100, type: 'Binary' } } };
+            writeJson(p.root, 'db-us/blocks.json', blocks);
+            writeJson(p.root, 'notes/blockNotes/bank01.json', { raw_013880: 'Raw bytes, no reader known.' });
+            writeJson(p.root, 'notes/partNotes/bank01.json', partNotes);
+            const project = { ...p.project, fileTypes: { Bitmap: {} }, loadDb: async () => ({ types: {}, overrides: {}, copdef: {} }) as any };
+            const errors: string[] = [], warnings: string[] = [], log = console.log; console.log = () => {};
+            try {
+                const r = await planBlocks(project, [{ op: 'to-file', part: 'blob_013880', type: 'Bitmap', group: 'gfx' }, { op: 'file', name: 'blob_013880', rename: 'diary_tiles' }], errors, warnings);
+                assert.deepEqual(errors, []);
+                return r!.w;
+            } finally { console.log = log; p.cleanup(); }
+        };
+        const moved = await toFile({});
+        assert.equal(moved.notes.has('raw_013880'), false);
+        assert.equal(moved.notes.get('diary_tiles'), 'Raw bytes, no reader known.');
+        assert.match(moved.log.join('\n'), /note {5}the block note of raw_013880, now empty and removed, becomes the block note of the file blob_013880/);
+        const dropped = await toFile({ blob_013880: 'Tiles of the diary.' });
+        assert.equal(dropped.notes.has('raw_013880'), false);
+        assert.equal(dropped.notes.get('diary_tiles'), 'Tiles of the diary.');
+        assert.match(dropped.log.join('\n'), /!note {4}the block note of raw_013880, now empty and removed, is dropped: the file blob_013880 has a note already\. Fold in what it still says: "Raw bytes, no reader known\."/);
+    });
+
     test('the file op sets and removes the base of a file, and refuses a struct of one file (iog-R5)', async () => {
         const r = await plan([{ op: 'file', name: 'a', base: 0xDA00 }, { op: 'file', name: 'b', group: 'gfx', scene: '', start: 2000, end: 2100, type: 'Bitmap', base: 0x8000 }], files);
         try {

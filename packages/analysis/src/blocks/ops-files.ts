@@ -45,14 +45,14 @@ export function opToFile(w: Work, spec: Raw, where: string, errors: string[], fi
     const p = takePart(w, part, where, errors);
     if (!p) return;
     // `with`: the part right after it in the next bank (a file the ROM lays across a bank boundary)
-    let end = p.end, crossPage = false;
+    let end = p.end, crossPage = false, q: ReturnType<typeof takePart> = null;
     if (spec.with !== undefined) {
         if (typeof spec.with !== 'string') { errors.push(`${where}: 'with' must be a part name`); return; }
         const owner2 = partOwner(w).get(spec.with);
         if (owner2 === undefined) { errors.push(`${where}: part '${spec.with}' does not exist`); return; }
         const q2 = w.blocks[groupOf(w, owner2)!][owner2].parts[spec.with];
         if (q2.start !== p.end) { errors.push(`${where}: '${spec.with}' (${q2.start}) does not start where '${part}' ends (${p.end})`); return; }
-        const q = takePart(w, spec.with, where, errors);
+        q = takePart(w, spec.with, where, errors);
         if (!q) return;
         end = q.end; crossPage = (p.start >> 15) !== ((end - 1) >> 15);
         w.joined.add(spec.with);
@@ -64,6 +64,14 @@ export function opToFile(w: Work, spec: Raw, where: string, errors: string[], fi
     const partNote = w.partNotes.get(part);
     if (partNote !== undefined && w.notes.has(part)) w.log.push(`  !note    ${part} has a part note and a block note: the part note stays, and merge --check lists it; fold it into the block note`);
     else if (partNote !== undefined) { w.notes.set(part, partNote); w.movedPartNotes.add(part); w.log.push(`  note     the part note of ${part} becomes the block note of the file`); }
+    // the block note of a block this emptied: a note of a block that no longer exists fails merge --check (brainlord-F11)
+    for (const owner of [p.emptied, q?.emptied]) {
+        if (owner == null || owner === part || !w.notes.has(owner)) continue;
+        const text = w.notes.get(owner)!;
+        w.notes.delete(owner);
+        if (!w.notes.has(part)) { w.notes.set(part, text); w.log.push(`  note     the block note of ${owner}, now empty and removed, becomes the block note of the file ${part}`); }
+        else w.log.push(`  !note    the block note of ${owner}, now empty and removed, is dropped: the file ${part} has a note already. Fold in what it still says: "${text}"`);
+    }
     w.log.push(`  to-file  ${part} (${p.start}..${end}) -> files.json ${group}/${scene || '-'} ${type}${overrideText(overrides)}${crossPage ? ' crossPage' : ''}`);
     const dropped = w.database.dropTypes(p.start, end);
     if (dropped) w.log.push(`  types    ${dropped} entr${dropped === 1 ? 'y' : 'ies'} inside ${part} removed: a file has no labels`);
