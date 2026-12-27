@@ -63,11 +63,12 @@ test('file-types: Binary or a type that is not built in, with the type to use', 
     ]);
 });
 
-test('asset-parts: structs and names of asset data; tables that only point at it stay', () => {
-    const structs = { PaletteAnimStep: {}, 'sprite-set': {}, song_entry: {}, AnimStep: {}, 'map-colour': {}, SpriteTileRef: {}, palette_list: {} };
+test('asset-parts: names of asset data in plain parts; parts typed with a struct stay asm (iog-F7); tables that only point at it stay', () => {
+    const structs = { PaletteAnimStep: {}, 'sprite-set': {}, 'palette-bundle': {}, song_entry: {}, AnimStep: {}, 'map-colour': {}, SpriteTileRef: {}, palette_list: {} };
     const parts = [
-        part('PaletteAnimLists', 0x100, 0x3900, '&PaletteAnimStep'),
-        part('spriteset_will', 0x4000, 0x8000, '&sprite-set'),
+        part('PaletteAnimLists', 0x100, 0x3900, '&PaletteAnimStep'),       // a struct: stays asm
+        part('spriteset_will', 0x4000, 0x8000, '&sprite-set'),            // a struct: stays asm (User, iog-F7)
+        part('palette_bundles', 0x8000, 0x8800, 'palette-bundle'),        // a struct: stays asm
         part('MenuBgPalette', 0x9000, 0x9100, 'Word'),
         part('SpcDriverBlock', 0xA000, 0xA700, 'Binary(10)'),
         part('spc_sound_engine', 0xB000, 0xBB00, 'Binary'),
@@ -84,8 +85,6 @@ test('asset-parts: structs and names of asset data; tables that only point at it
         part('PaletteFade', 0xE400, 0xE500, 'Code'),                      // code
     ];
     assert.deepEqual(assetPartHits(parts, structs).map(h => `${h.label}: ${h.text}`), [
-        'PaletteAnimLists: 14336 bytes, Palette data by its struct PaletteAnimStep',
-        'spriteset_will: 16384 bytes, Spritemap data by its struct sprite-set',
         'MenuBgPalette: 256 bytes, Palette data by its name, Word',
         'SpcDriverBlock: 1792 bytes, SoundProgram data by its name, Binary(10)',
         'spc_sound_engine: 2816 bytes, SoundProgram data by its name, Binary',
@@ -112,7 +111,7 @@ test('asset-parts: a table of palette numbers is listed by its name, stays in th
     assert.deepEqual(assetPartHits([part('icon_palette_numbers_08A000', 0x100, 0x180, 'Byte')], {}), []);
     const check = assetChecks([], {}, undefined).find(c => c.id === 'asset-parts')!;
     assert.match(check.fix, /`to-file`/);
-    assert.match(check.fix, /stays in the block, typed, so that patches can override it/);
+    assert.match(check.fix, /stays in the block, typed with its struct, so that patches can override it/);
     assert.match(check.fix, /A part note does not take a part off this list/);
     assert.doesNotMatch(check.fix, /leave it/i);
 });
@@ -129,7 +128,7 @@ test('a dry run warns of a part that a new name, type or struct puts on the asse
     // already listed before (icon_palettes): no warning; a name for what it holds: none either
     assert.deepEqual(newAssetPartWarnings(before, renamed({ icon_palettes: 'icon_palette_sets' }), {}, {}), []);
     assert.deepEqual(newAssetPartWarnings(before, renamed({ fade_steps: 'opening_fade_color_ids' }), {}, {}), []);
-    // a struct whose name says asset
+    // a struct whose name says asset: no warning, a part typed with a struct stays asm (iog-F7)
     const retyped = before.map(q => q.name === 'solo' ? { ...q, type: 'SongCommand[4]' } : q);
-    assert.match(newAssetPartWarnings(before, retyped, {}, { SongCommand: {} }).join('\n'), /^solo goes on .*Music data by its struct SongCommand/);
+    assert.deepEqual(newAssetPartWarnings(before, retyped, {}, { SongCommand: {} }), []);
 });
