@@ -9,6 +9,7 @@ Rules for AI agents. **Run `npm start` first.** It says where your task belongs,
 | **Map a game:** names, notes, blocks, types, text, a new ROM | **Not here.** Go to gaia-games, next to this folder, read its `AGENTS.md` and run `npm start <game>`. Do not read the source here to find out how to map, and do not call it from a script of your own: the commands and the [guide](packages/core/docs/rom-mapping/README.md) are the interface |
 | **Change or repair a tool,** or its guide | Here: [Change the tools](#change-the-tools) |
 | **Take a request** of a mapping agent | Here: [Requests](#requests), then [Change the tools](#change-the-tools) |
+| **Prepare a release** of a package or a game: its text, its README, the version to propose | Here: [Prepare a release](#prepare-a-release) |
 | **Set up the Mesen MCP server** (GaiaMesen), for you or a mapping agent | [03, The Mesen MCP server](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#the-mesen-mcp-server): one server per game, started in gaia-games |
 | **Find out how something works** | [The mapping guide](packages/core/docs/rom-mapping/README.md), [the commands](packages/analysis/AGENTS.md), [patches](packages/core/docs/patch-development.md). Then the source |
 
@@ -160,6 +161,26 @@ Change-analysis: `port` no longer lists a part as missing when the other map has
 - Do not edit `CHANGELOG.md`: every branch would change the same place.
 
 `npm run release:notes` shows the notes since the last release, and the commits without one. `CHANGES.md` is something else: it tells mapping agents what to run again, also before a release. Many changes need both.
+
+## Prepare a release
+
+For the packages here and the games of gaia-games. Mapping agents do not do this: they only write change notes. `npm start` here lists what is due: a region that passes the byte-exact test for the first time, 5 change notes, a note older than 14 days, or a text that is ready. You prepare the release when User asks for it. **User** decides that there is one, runs `npm run release`, merges, and approves it on npmjs.com.
+
+1. **Branch** in a worktree of the repository that holds it: `tools/release-<name>` from `dev`. In gaia-games this is the one task for which you change `games/<game>/CHANGELOG.md` and `README.md`.
+2. **Collect.** `npm run release:notes <name>` shows the notes, and how many commits have none. Read those too: `git log --reverse --no-merges --format=%s <commit of the last release>..dev -- <folder>`, where that commit is `git log -1 --format=%H dev -- releases/<name>.json`. For a game also read `metrics/<game>/<region>.json`, `regions/<region>/aliases.json` (`unreleased`), and what changed in `minCore`, `patches/` and `docs/`.
+3. **Write the text** under `## Unreleased` in the `CHANGELOG.md`, above any `- Metrics` lines, which stay as they are. It is used in place of the notes, and the website shows it as news.
+   - 3 to 8 lines, the most important first, for someone who has never seen this repository. Say what they can do or read now, not what was worked on.
+   - Join what belongs together: forty commits with comments are one line.
+   - No percentages, step numbers, request ids, branch names or "User". A count is fine when it says something ("all 57 sound samples").
+   - `**Changed:**` begins a line about what they have to do: renamed labels (how many, and that `aliases.json` lists them), another `minCore`, an export that works differently.
+   - Leave out what the release adds itself: which region does not pass the byte-exact test yet.
+   - Check every claim against the map or the code, not against the commit subject. "All" and "in full" need a number that says so.
+4. **Read the README** of the package or game, which npm shows. Its state must be true for this version; for a game compare the line `**State:**` with the metrics.
+5. **Propose the version:** patch for repairs; minor for anything new, and for renamed labels; major when people have to change their code or patches and nothing helps them do it. Below 1.0.0, minor stands for major too.
+6. **Check:** `npm run release:notes <name>` shows your text. In gaia-games also `npm run check`. Reports of a game whose README or changelog changed are outdated until they are measured again: the release does that by itself.
+7. **Commit** on the branch, and hand over to User: the text, the version, what you could not check, and the commands in their order. A package before the games that need it, in the order core, view, analysis. A game needs the published `@gaialabs/core`. Then as the README says: "Release" [here](README.md#release), "Release a game" in gaia-games.
+
+From `npm run release` until the merge to `main`, nothing may change in that folder: the report holds its Git ID, and any change makes it invalid. Tell User to let the mapping agent of that game pause for that time.
 
 ## When you are stuck
 
