@@ -96,6 +96,14 @@ describe('Accuracy', () => {
         assert.deepEqual(e.unreferenced, [], 'both have a reference, so neither is lost');
     });
 
+    test('a reference through another bank mirror (label.b80) refers to the label (brainlord-R5)', () => {
+        const asm = 'Main {\n    LDA $@ids.b80, X ; {0}\n    LDA $@more.bC0 ; {3}\n    RTS ; {6}\n}\n\nids [\n  #$0001   ;00\n]\n\nmore [\n  #$0002   ;00\n]\n';
+        const e = evidence(asm, { Main: [0, 7, 'Code'], ids: [32, 34, 'Word'], more: [40, 42, 'Word'] }, { 0: [0xBD], 3: [0xA9], 6: [0x60] });
+        assert.deepEqual(e.at(32, 40), [REFERENCE, REFERENCE]);
+        assert.deepEqual(e.unreferenced, []);
+        assert.deepEqual(e.tree.refs.filter(r => r.fromLabel === 'Main').map(r => [r.to, r.form, r.qualifier]), [['ids', 'long', null], ['more', 'long', null]]);
+    });
+
     test('a range that does not fit its type, and text with an unknown byte, stay unverified', () => {
         const asm = 'Main {\n    LDA $&words, X ; {0}\n    LDA $&good, X ; {3}\n    LDA $&bad, X ; {6}\n    RTS ; {9}\n}\n\nwords [\n  #$0001   ;00\n]\n\ngood `Hi[0A]you`\n\nbad `Hi[8F]`\n\nnobody `x`\n';
         const e = evidence(asm, { Main: [0, 10, 'Code'], words: [32, 35, 'Word'], good: [40, 44, 'Text'], bad: [50, 53, 'Text'], nobody: [60, 62, 'Text'] }, { 0: [0xBD], 3: [0xBD], 6: [0xBD], 9: [0x60] });

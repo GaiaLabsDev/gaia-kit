@@ -106,7 +106,7 @@ The same ROM byte is visible in several banks. The rebuild computes the bank fro
 | HiROM, lower 32 KB of a bank | Always `$C0+` |
 | HiROM, upper 32 KB | `$80+` with FastROM, `$00+` with SlowROM |
 
-Where the ROM used another mirror, the extraction adds a suffix with the high two bits: `$@routine.bC0`, `.b80`, `.b40`, `.b00`. The suffix keeps the rebuild exact while the reference still follows its label.
+Where the ROM used another mirror, the extraction adds a suffix with the high two bits: `$@routine.bC0`, `.b80`, `.b40`, `.b00`. The suffix keeps the rebuild exact while the reference still follows its label. The analysis commands (`metrics`, `audit`, `blocks`) read `label.b80` as a reference to `label`, like one without the suffix.
 
 If most references carry the same suffix, set it as the default: `"bankMirror": "C0"`. Only the exceptions keep one. In Brain Lord 8,168 suffixes went and 53 stayed.
 
