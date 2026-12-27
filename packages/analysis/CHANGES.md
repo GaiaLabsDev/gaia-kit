@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · robotrek-F5 · names
+A `names` spec that is refused now says so on its summary line: `Names: REFUSED, nothing written (N error(s), listed at the end). 3 entries planned: +3 add, ...`. Before, the line read `Names: 3 entries: +3 added` and only the end said "Nothing written", so a filter on the Names: line took the plan for done.
+Run: a `names` dry run of a spec with a name already used elsewhere. Expect: the first line `Names: REFUSED, nothing written (1 error(s), ...)`, the error at the end, and exit code 1.
+
 ## 2026-12-27 · rebuild, strings
 A text that holds `;`, `--` or `//` builds back also when a comment follows it on the line (the index comment `;0A` of a list). Before, the rebuild kept the comment and stopped with "Unknown instruction ';0A'". No game had such a text yet.
 Run: `npm test <game>`. Expect: PASS as before.

@@ -176,6 +176,10 @@ describe('names', () => {
         const toBlock = writeJson(root, 'spec.json', [{ address: 33000, old: 'AlphaMain', new: 'alpha_block' }]);
         const toOther = writeJson(root, 'spec2.json', [{ address: 33000, old: 'AlphaMain', new: 'beta_block' }]);
         assert.match(quiet(() => applyNames(project, toOther, { dryRun: true })).value.errors.join('\n'), /'beta_block' is already a label/);
+        // a refused spec says so on its summary line, not 'added' (robotrek-F5)
+        const refusedOut = quiet(() => applyNames(project, toOther, { dryRun: true })).out;
+        assert.match(refusedOut, /^Names: REFUSED, nothing written \(1 error\(s\), listed at the end\)\. 1 entries planned: /m);
+        assert.doesNotMatch(refusedOut, /added/);
         const { value } = quiet(() => applyNames(project, toBlock));
         assert.deepEqual(value.errors, []);
         assert.deepEqual(Object.keys(JSON.parse(readText(root, 'db-us/blocks.json')).engine.alpha_block.parts), ['alpha_block']);
