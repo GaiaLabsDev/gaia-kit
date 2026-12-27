@@ -194,9 +194,9 @@ TextId: {
 },
 ```
 
-The value then reads `!text_pointer_table+1A4` or `!<label of that entry>`, and moves with the table.
+The value then reads `!<label of that entry>`, and moves with the table. A target needs a label: a target inside a part that the extraction has already read when it meets the value (the entries of a text table in an earlier bank) has none, and the rebuild fails with `Unknown label '!chunk_118000.11DE46'`; give such targets their labels first. Tested on evermore us (R12): a struct of one `FromMapScriptTable` member at word +8 of the script area (`types` entry, then `"Binary"` at the byte after it, so the rest of the part stays as it was) reads `!global_script_table`, and the region stays byte-exact.
 
-**A size word before a list part** (evermore-R13): read returns `{ target: position + 2 }`, the part that follows; write returns `target.size`, which is the size of that part as built, so an item added to the list changes the word. Throw when `target.size` is undefined: the label is then not that of a file, block or part.
+**A size word before a list part** (evermore-R13): read returns `{ target: position + 2 }`, the part that follows; write returns `target.size`, which is the size of that part as built, so an item added to the list changes the word. Throw when `target.size` is undefined: the label is then not that of a file, block or part. A list that only has a `types.json` entry inside a larger part is not a part: cut it out with two `split-part` operations of `blocks`, in the same spec as the `types` entry of the size word (evermore us, `word_208195` before `maptrigger_208197`: byte-exact after the cut, refused without it).
 
 ```js
 SizeOfNext: {
