@@ -47,6 +47,7 @@ Mapping agents run the build in the main checkout (`packages/*/dist`). Leave tha
 
    Copy `.env.local` there, and add `GAIA_LOCAL=<a scratch folder>` to it, so that your extracts do not overwrite those of the mapping agents.
    After a change to what `metrics` writes, or any change in `packages/analysis/src/metrics/`, also run `npm run test:check` in that worktree: its metrics guard (`test/metrics-schema.test.mjs`) measures a made-up game and blazer us with your build and validates the reports against `schema/v1`. When it names a field, extend `schema/v1/metrics*.schema.json` in gaia-games and merge that together with your change, or every game's `npm run commit` is refused.
+   After a change to core, analysis or the scripts of gaia-games, also look at how long the tools take: in that worktree run `npm run gate` three times for one small region (`harvestmoon us`) and one large one (`iog us`), then `npm run timings <game>` for each, and the same in a worktree of `dev` linked to the main build. A step that got clearly slower (a second or more, or a quarter more) goes into the hand-over (step 6) with both numbers.
    **Before a gaia-games worktree is removed, remove its links**: `npm uninstall --no-save --no-package-lock @gaialabs/core @gaialabs/analysis` in it, and look that `node_modules/@gaialabs` is empty. On Windows, `git worktree remove --force` follows the links and deletes the packages they lead to, in your gaia-kit worktree or in the main checkout (seen on 2026-12-25).
 5. **Commit** on your branch, one topic per commit. That is always allowed there. For a request, end the message with a `Request: <game>-R<n>` line; `npm test` checks that such a commit changes `CHANGES.md` when it changes `packages/*/src`.
 6. **Hand over:** tell User the branch, what changes for mapping agents (the `CHANGES.md` entry), and the test results. For a request, tag it `{built <branch> <commit>}` first (`npm run request <game> -- kit R<n> built ...`, [Requests](#requests)). User merges to `dev`, builds the main checkout, and removes the worktree. Then `npm start` lists the request as merged: tag it `{released <commit in dev>}`. The asker ticks `[x]` after its retest, not you. After a release User also measures the games with it ([README](README.md#release), step 5).
@@ -95,6 +96,8 @@ npm run feedback <game> -- kit F<n> <answer> "<what you did or will do>"
 | `done` | Changed in dev; name the commit or guide page | Closed |
 | `noted` | True, no change now; say why | Closed |
 | `no-change` | Not a problem of the tools; say what to do instead | Closed |
+
+An entry about slow tools: run `npm run timings <game>` in your linked worktree on the gate of that region, and answer with the steps that take the time, not with a guess.
 
 Answer a concern like any other entry: what you can settle, settle; what needs User, `user` with the question. Name every entry under "For User" in your final answer to User. A `pitfall` that two games report is a guide page to repair at the place the agent was reading, or a check. Never answer by changing the entry's text.
 
