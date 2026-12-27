@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · blazer-F3, rs1-F3 · names, guide 11
+`names` (without `--dry-run`) now says that the extract is stale after it wrote: the extract still has the old labels until `npm run extract`, so a script that reads it sees the state before the step. Core guide 11 says to read the op stream of the original data (alignment of copies, reach, shortest copy) before writing a packer.
+Run: a `names` step without `--dry-run`. Expect: "The extract is now stale: extracted/... still has the old labels" above the Next line; run the extract before any script reads it.
+
 ## 2026-12-27 · terranigma-F3 · metrics
 Filler with more than one byte value (00/FF noise with other values) can now count as mapped, after a check that `metrics` repeats: its part note (or the block note of a file) contains `Checked filler:` and the file names of traces in `metrics/<game>/traces`, each named trace is of this region and ROM and has `read` ranges, and no trace of the region ran or read any of its bytes. Without such a note nothing changes: it stays Binary. `trace` now also keeps the ranges read as data (`read`); traces made before have none, so make them again from their logs (`npm run trace -- <log.cdl> --game=<game> --region=<region> --what="..." --name=<same name>`). Rule: core guide 04, "Mapped, accuracy, named"; AGENTS.md of analysis, `metrics`.
 Run: `npm run metrics <game> <region>`. Expect: the list "Filler with more than one value, counted as Binary" with a reason per filler (`no note with "Checked filler: <trace>.json ..."`). After a new trace and a note such as `Checked filler: eu-warp-play.json shows no run and no read of it.` written with `merge`: that filler under "... counted as mapped", and Mapped up by its bytes; a trace that read it names the offset instead.

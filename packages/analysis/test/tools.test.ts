@@ -122,6 +122,11 @@ describe('names', () => {
         assert.equal(readText(root, 'src/names.ts'), NAMES_TS, 'nothing written');
     }));
 
+    test('after it wrote, names says that the extract is stale (blazer-F3)', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        assert.match(quiet(() => applyNames(project, writeJson(root, 'spec.json', [{ address: 33005, old: 'AlphaLoop', new: 'AlphaRepeat' }]))).out, /The extract is now stale: .* still has the old labels/);
+    }));
+
     test('"new": null drops a name: refused while it is used, unless the spec gives it to another address', withProject(({ root, project }) => {
         writeText(root, 'src/names.ts', NAMES_TS);
         const run = (...entries: object[]) => quiet(() => applyNames(project, writeJson(root, 'spec.json', entries))).value;
