@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · names
+`names` refuses an entry whose `old` label sits at another address than the spec gives, and names that address (before: a warning, and the name was written at the wrong address). Where a label sits: the tag of its first instruction, its part in blocks.json, its names entry, or the offset its auto name ends in. It also refuses `"old": null` at an address where the extraction already prints a label. New: `"new": null` drops the names entry at `address` (`old` is its name); refused while the name is still used, unless another entry of the same spec gives the name to another address, which moves a misplaced name.
+Run: a dry run with `{ "address": <offset of string_04EAC1 + 8>, "old": "string_04EAC1", "new": "x" }` (robotrek us). Expect: `X entry #1: 'string_04EAC1' is at 322241 (the file offset its name ends in), not at 322249`, nothing written. Move a misplaced name: `[{ "address": <wrong>, "old": "<name>", "new": null }, { "address": <right>, "old": "<label there>", "new": "<name>" }]`.
+
 ## 2026-12-27 · robotrek-R7 · names, merge
 A part of one value whose line starts `<label> &`, `<label> ^` or `<label> *` (an `Offset` part: `addr_01C16C &addr_01C16C`) is now a label for `names`, `merge`, `audit`, `census`, `metrics` and `port`, as one that starts `<label> #` or `<label> [` was. Before, `names` said "old label ... is not defined" and `merge` "label ... not found". Parts of one value printed with `#` (`byte_01C7BF #01`) were read before and are unchanged.
 Run: `npm run names -- <spec> --game=robotrek --region=us --dry-run` with `{ "address": 115052, "old": "addr_01C16C", "new": "<name>" }`, and `npm run merge -- local/robotrek/specs/n8-notes-us.json --game=robotrek --region=us --dry-run`. Expect: `add bank01.json 115052 addr_01C16C -> <name>` and `parts +1`, no error.

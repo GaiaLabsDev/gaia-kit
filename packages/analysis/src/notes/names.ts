@@ -30,7 +30,11 @@
  *   old      the label the extracted .asm prints at that address now (the current names value, or an auto label
  *            such as `loc_00C2C7`). null = brand-new name, nothing to rewrite. The source is the .asm files,
  *            never blocks.json / files.json.
- *   new      the new label (identifier, unused everywhere).
+ *   new      the new label (identifier, unused everywhere), or null to drop the names entry at the address (`old` is
+ *            that name). A dropped name that is still used is refused, unless another entry gives it to another address.
+ *   An entry whose `old` sits at another address than the spec gives is refused, with the address it has: the tag of
+ *   its first instruction, its part in blocks.json, its names entry or the file offset its auto name ends in, first
+ *   known wins. So is a brand-new name (old: null) at an address where the extraction already prints a label.
  *
  * What it does (all or nothing: any error aborts with nothing written):
  *   - names value at the address        -> replaced (rename)
@@ -57,7 +61,8 @@
 import { readFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
 import { writeFileAtomic } from '../lib/write-file.ts';
 import { dirname, join, resolve, relative, sep } from 'node:path';
-import { loadJsonFile, serializeJson, bankFileName, TOP_LABEL, SUB_LABEL } from '../lib/notes-common.ts';
+import { loadJsonFile, serializeJson, bankFileName, TOP_LABEL, SUB_LABEL, TAG } from '../lib/notes-common.ts';
+import { AUTO_LABEL } from '../lib/asm-index.ts';
 import { addAliases } from '../lib/aliases.ts';
 import { renamedReviews } from '../metrics/review.ts';
 import { relPath } from '../project.ts';
@@ -76,10 +81,10 @@ export interface NamesResult {
     filesChanged: string[];
 }
 
-interface SpecEntry { address?: number | string; ram?: number | string; old: string | null; new: string; row?: string; note?: string }
+interface SpecEntry { address?: number | string; ram?: number | string; old: string | null; new: string | null; row?: string; note?: string }
 interface RamOp { kind: OpKind; address: number; old: string | null; name: string; index: number }
 type OpKind = 'add' | 'rename' | 'unchanged';
-interface Op { kind: OpKind; address: number; bank: number; old: string | null; name: string; index: number; shadowed?: string }
+interface Op { kind: OpKind | 'remove'; address: number; bank: number; old: string | null; name: string; index: number; shadowed?: string }
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** A RAM name that is an offset of another RAM name, as core reads it: `storyFlags+2` (hex offset). */
@@ -227,18 +232,28 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
     walk(extractedDir, p => p.endsWith('.asm'), asmFiles, () => false);
     if (asmFiles.length === 0) fail(`${project.extracted}/ is empty: run '${project.commands.extract}' first (old labels are validated against it)`);
     const extractedLabels = new Set<string>(), definedLabels = new Set<string>();
+    // where a label is, as far as the tools can tell: the tag of the instruction right below it (code), the start of
+    // its part in blocks.json, its names entry, or the file offset its auto name ends in (`loc_00C2C7`)
+    const taggedAt = new Map<string, number>();
     for (const f of asmFiles) {
+        let pending: string | null = null;
         for (const line of readFileSync(f, 'utf-8').split(/\r?\n/)) {
+            if (pending !== null && line.trim() !== '') {
+                const tag = line.match(TAG);
+                if (tag && !TOP_LABEL.test(line) && !SUB_LABEL.test(line) && !taggedAt.has(pending)) taggedAt.set(pending, parseInt(tag[1], 10));
+                pending = null;
+            }
             const inc = line.match(/^\?INCLUDE\s+'([^']+)'/);
             if (inc) { extractedLabels.add(inc[1]); continue; }
             if (/^[?!;]/.test(line)) continue;
             const m = line.match(TOP_LABEL) || line.match(SUB_LABEL);
-            if (m) { extractedLabels.add(m[1]); definedLabels.add(m[1]); }
+            if (m) { extractedLabels.add(m[1]); definedLabels.add(m[1]); pending = m[1]; }
         }
     }
     // a block of one part may take its part's name (gaia-core reads `"X": { "parts": { "X": ... } }` as it reads a one-part
     // block written without `parts`): block name -> the name of its only part
     const soleParts = new Map<string, string>();
+    const partStart = new Map<string, number>();                      // part label -> start (blocks.json)
     const blocksPath = join(project.dbDir, 'blocks.json');
     if (existsSync(blocksPath)) {
         try {
@@ -246,9 +261,26 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
             for (const members of Object.values(raw ?? {})) for (const [block, b] of Object.entries(members ?? {})) {
                 const parts = b && typeof b === 'object' && b.parts && typeof b.parts === 'object' && !Array.isArray(b.parts) ? Object.keys(b.parts) : [];
                 if (parts.length === 1) soleParts.set(block, parts[0]);
+                for (const k of parts) if (typeof b.parts[k]?.start === 'number') partStart.set(k, b.parts[k].start);
+                if (!b?.parts && typeof b?.start === 'number') partStart.set(block, b.start);
             }
         } catch { /* blocks.json that does not parse is reported by the commands that read it */ }
     }
+    /** Where the extraction has `label`, and how that is known; null when the tools cannot tell. */
+    const whereIs = (label: string): { at: number; from: string } | null => {
+        if (taggedAt.has(label)) return { at: taggedAt.get(label)!, from: 'the tag of its first instruction' };
+        if (partStart.has(label)) return { at: partStart.get(label)!, from: `its part in ${project.db}/blocks.json` };
+        if (nameOwner.has(label)) return { at: nameOwner.get(label)!, from: `${project.db}/names` };
+        if (AUTO_LABEL.test(label)) return { at: parseInt(label.slice(-6), 16), from: 'the file offset its name ends in' };
+        return null;
+    };
+    const labelAt = new Map<number, string>();                        // address -> a label the extraction prints there
+    for (const label of definedLabels) { const w = whereIs(label); if (w && !labelAt.has(w.at)) labelAt.set(w.at, label); }
+    /** An error when `old` is known to sit at another address than the spec gives. */
+    const misplaced = (old: string, address: number): string | null => {
+        const w = whereIs(old);
+        return w && w.at !== address ? `'${old}' is at ${w.at} (${w.from}), not at ${address}: give ${w.at}, or the label that is at ${address}${labelAt.has(address) ? ` ('${labelAt.get(address)}')` : ' (none known)'}` : null;
+    };
     /** `name` is the block that `old` (its only part) belongs to, and no label: the part may take the block's name. */
     const takesBlockName = (name: string, old: string | null) => old !== null && soleParts.get(name) === old && !definedLabels.has(name);
 
@@ -281,7 +313,19 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         const address = parseAddress(e.address);
         if (address === null) { fail(`${where}: 'address' must be a non-negative integer (the \`; {n}\` line-tracking number)`); return; }
         if (address >= 0x1000000) { fail(`${where}: address ${address} is outside the 24-bit ROM space`); return; }
-        if (typeof e.new !== 'string' || !IDENT.test(e.new)) { fail(`${where}: 'new' must be an identifier (letters, digits, _)`); return; }
+        if (e.new === null) {
+            // drop the names entry at the address: `old` must be the name it holds
+            if (typeof e.old !== 'string' || !IDENT.test(e.old)) { fail(`${where}: 'new': null drops the name at the address, so 'old' must be that name`); return; }
+            if (seenAddr.has(address)) { fail(`${where}: address ${address} appears twice`); return; }
+            seenAddr.add(address);
+            if (seenOld.has(e.old)) { fail(`${where}: old name '${e.old}' appears twice`); return; }
+            seenOld.add(e.old);
+            const cur = nameAt.get(address);
+            if (cur !== e.old) { fail(`${where}: address ${address} is named ${cur === undefined ? 'nothing' : `'${cur}'`} in ${project.db}/names, not '${e.old}'${nameOwner.has(e.old) ? ` ('${e.old}' is at ${nameOwner.get(e.old)})` : ''}`); return; }
+            ops.push({ kind: 'remove', address, bank: Math.floor(address / 65536), old: e.old, name: e.old, index: i });
+            return;
+        }
+        if (typeof e.new !== 'string' || !IDENT.test(e.new)) { fail(`${where}: 'new' must be an identifier (letters, digits, _), or null to drop the name`); return; }
         if (e.old !== null && e.old !== undefined && (typeof e.old !== 'string' || !IDENT.test(e.old))) { fail(`${where}: 'old' must be an identifier or null`); return; }
         const old = e.old ?? null;
         if (old === e.new) { fail(`${where}: old and new are both '${old}'`); return; }
@@ -302,6 +346,8 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
                 // A part label of blocks.json that sits on the same address wins over the names entry in the
                 // extraction: the asm prints `old`, while references may use `cur`. Rename both to the new name.
                 if (old !== null && extractedLabels.has(old)) {
+                    const bad = misplaced(old, address);
+                    if (bad) { fail(`${where}: ${bad}`); return; }
                     ops.push({ kind: 'rename', address, bank, old, name: e.new, index: i, shadowed: cur });
                     return;
                 }
@@ -310,12 +356,15 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
             ops.push({ kind: 'rename', address, bank, old, name: e.new, index: i });
             return;
         }
-        if (old === null) { ops.push({ kind: 'add', address, bank, old, name: e.new, index: i }); return; }
-        if (!extractedLabels.has(old)) { fail(`${where}: old label '${old}' is not defined in ${project.extracted}/ (stale extraction, or a typo; address ${address})`); return; }
-        const suffix = old.match(/_([0-9A-Fa-f]{6})$/);
-        if (suffix && parseInt(suffix[1], 16) !== address) {
-            result.warnings.push(`${where}: '${old}' encodes address ${parseInt(suffix[1], 16)} but the spec says ${address}`);
+        if (old === null) {
+            const there = labelAt.get(address);
+            if (there !== undefined) { fail(`${where}: the extraction prints '${there}' at ${address}: give "old": "${there}", so that its uses follow`); return; }
+            ops.push({ kind: 'add', address, bank, old, name: e.new, index: i });
+            return;
         }
+        if (!extractedLabels.has(old)) { fail(`${where}: old label '${old}' is not defined in ${project.extracted}/ (stale extraction, or a typo; address ${address})`); return; }
+        const bad = misplaced(old, address);
+        if (bad) { fail(`${where}: ${bad}`); return; }
         ops.push({ kind: 'add', address, bank, old, name: e.new, index: i });
     });
 
@@ -323,7 +372,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
     const freed = new Set<string>(ops.map(o => o.old).filter((v): v is string => v !== null));
     for (const o of ops) if (o.kind === 'rename') freed.add(o.old!);
     for (const o of ops) {
-        if (o.kind === 'unchanged') continue;
+        if (o.kind === 'unchanged' || o.kind === 'remove') continue;
         const holder = nameOwner.get(o.name);
         if (holder !== undefined && !freed.has(o.name)) fail(`'${o.name}' is already the name at address ${holder}`);
         else if (extractedLabels.has(o.name) && !freed.has(o.name) && !takesBlockName(o.name, o.old)) fail(`'${o.name}' is already a label in ${project.extracted}/`);
@@ -364,7 +413,10 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         if (off && finalRam[String(off.at)] !== off.base) fail(`RAM ${hexRam(parseInt(k, 10))} '${v}' needs '${off.base}' at ${hexRam(off.at)}, which ${finalRam[String(off.at)] === undefined ? 'has no name' : `is '${finalRam[String(off.at)]}'`}`);
     }
 
-    const refOps = ops.filter(o => o.kind !== 'unchanged' && o.old !== null);
+    const refOps = ops.filter(o => (o.kind === 'add' || o.kind === 'rename') && o.old !== null);
+    // a dropped name that another entry of the spec gives to another address (a move) keeps its uses
+    const given = new Set(ops.filter(o => o.kind === 'add' || o.kind === 'rename').map(o => o.name));
+    const dropped = ops.filter(o => o.kind === 'remove' && !given.has(o.name));
     const byOld = new Map(refOps.map(o => [o.old!, o.name]));
     for (const o of refOps) if (o.shadowed && !byOld.has(o.shadowed)) byOld.set(o.shadowed, o.name);
     for (const o of ramOps) if (o.kind === 'rename') { const a = ramForms(o.old!), b = ramForms(o.name); a.forEach((f, k) => byOld.set(f, b[k])); }
@@ -386,6 +438,9 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         if (o.kind === 'add' || o.kind === 'rename') {
             if (!nameBanks.has(o.bank)) { nameBanks.set(o.bank, {}); newBanks.push(o.bank); }
             nameBanks.get(o.bank)![String(o.address)] = o.name;
+            changedNames.add(o.bank);
+        } else if (o.kind === 'remove') {
+            delete nameBanks.get(o.bank)![String(o.address)];
             changedNames.add(o.bank);
         }
     }
@@ -502,21 +557,42 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         }
     }
 
+    // a dropped name must not be used anywhere a rename would reach: nothing could rewrite those uses
+    if (dropped.length > 0 && result.errors.length === 0) {
+        const re = new RegExp(`(?<![A-Za-z0-9_])(${dropped.map(o => escapeRe(o.name)).join('|')})(?![A-Za-z0-9_])`);
+        const users = new Map<string, string[]>();
+        const use = (name: string, file: string) => { if (!users.has(name)) users.set(name, []); if (!users.get(name)!.includes(file)) users.get(name)!.push(file); };
+        const found: string[] = [];
+        for (const d of project.textDirs) walk(d, p => TEXT_EXT.test(p), found, p => resolve(p) === resolve(namesDir));
+        if (!options.localOnly) for (const d of project.relatedDirs) walk(d, p => TEXT_EXT.test(p), found, () => false);
+        for (const kind of ['blockNotes', 'partNotes', 'comments']) walk(join(project.notesDir, kind), p => p.endsWith('.json'), found, () => false);
+        for (const f of new Set(found)) {
+            if (project.aliasesPath !== null && resolve(f) === resolve(project.aliasesPath)) continue;
+            if (resolve(dirname(f)) === resolve(namesDir)) continue;
+            const text = readFileSync(f, 'utf-8');
+            if (!re.test(text)) continue;
+            for (const o of dropped) if (new RegExp(`(?<![A-Za-z0-9_])${escapeRe(o.name)}(?![A-Za-z0-9_])`).test(text)) use(o.name, relPath(project, f));
+        }
+        for (const [name, files] of users) fail(`'${name}' is dropped but still used in ${files.length} file(s): ${files.slice(0, 5).join(', ')}${files.length > 5 ? ', ...' : ''}. Give the name to its right address in the same spec ({ "address": <right>, "old": <label there>, "new": "${name}" }), or rename it first`);
+    }
+
     const reviews = byOld.size > 0 && result.errors.length === 0 ? renamedReviews(project, byOld) : null;
     if (reviews) { writes.set(reviews.path, reviews.text); perFile.push([relPath(project, reviews.path), reviews.count]); }
 
     // ---------------------------------------------------------------- report / write
-    const counts = { add: 0, rename: 0, unchanged: 0 };
+    const counts = { add: 0, rename: 0, unchanged: 0, remove: 0 };
     for (const o of ops) counts[o.kind]++;
     for (const o of ramOps) counts[o.kind]++;
-    console.log(`Names: ${entries.length} entries: +${counts.add} added, ~${counts.rename} renamed, =${counts.unchanged} unchanged`);
+    console.log(`Names: ${entries.length} entries: +${counts.add} added, ~${counts.rename} renamed, -${counts.remove} dropped, =${counts.unchanged} unchanged`);
     for (const o of ramOps) {
         if (o.kind === 'unchanged') continue;
         console.log(`  ${o.kind.padEnd(6)} RAM ${hexRam(o.address).padStart(9)}  ${o.old ?? '(new)'} -> ${o.name}`);
     }
     for (const o of ops) {
         if (o.kind === 'unchanged') continue;
-        console.log(`  ${o.kind.padEnd(6)} ${bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old ?? '(new)'} -> ${o.name}`);
+        console.log(o.kind === 'remove'
+            ? `  drop   ${bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old}`
+            : `  ${o.kind.padEnd(6)} ${bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old ?? '(new)'} -> ${o.name}`);
     }
     for (const [f, n] of perFile.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} ref  ${f}`);
     for (const [f, n] of docsKept.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} kept ${f} (the main region has this label too, and the docs mean that one: change by hand what means this region)`);
