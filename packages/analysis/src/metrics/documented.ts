@@ -7,7 +7,8 @@
  *   - for a routine of more than COMMENT_FROM instructions: a line comment for each COMMENT_EVERY instructions.
  *
  * A short code piece may count through its parent instead (blazer-F5, `PIECE_MAX`): see `measureDocumented`. A leaf of an
- * explained data table (`namedThroughParent`, blazer-F4) counts through the table.
+ * explained data table (`namedThroughParent`, blazer-F4) counts through the table. A data unit that only one explained table
+ * refers to counts through that table (terranigma-F6): see `measureDocumented`. None of these rules makes a unit a parent for another.
  *
  * Block notes of blocks.json and notes on sub-labels count nothing. The metric measures that the explaining was done,
  * never that it is right: that is what Accuracy and reviews are for.
@@ -43,6 +44,9 @@ export interface DocumentedCount {
     thin: number;
     /** Units that miss nothing but a name of their own (a note above the floor and their comments): `onlyName` lists them */
     onlyName?: number;
+    /** Units that fail their own test and count through a parent, by rule: a code piece (blazer-F5), a leaf of an explained
+     *  table (blazer-F4), a record that only one explained table refers to (terranigma-F6); texts: blazer-F10, not yet */
+    through?: { pieces: number; leaves: number; records: number; texts: number };
     /** The rule this report was measured with */
     rule: { noteWords: number; commentEvery: number; commentFrom: number };
 }
@@ -89,6 +93,15 @@ export function commentProblem(instructions: number, commented: number, every = 
  *   - only the parent reaches it: every reference to its label or its sub-labels (calls, jumps, branches, table entries)
  *     comes from a unit of that span. One reference from anywhere else, and it needs its own name and note. Falling
  *     through into it from the unit before needs no reference.
+ *
+ * A data unit that fails its own test still counts (terranigma-F6, a record) when every reference to its label or its
+ * sub-labels comes from data units that start in one and the same part of blocks.json, that part is no `Code` part, and
+ * it is explained (its own label has a name of its own and a note above the floor). A unit nothing refers to, or one
+ * reference from code or from another part, and it needs its own name and note. Struct types have no notes
+ * (structs.json), so a struct type cannot explain its records: only the table form applies.
+ *
+ * Strict: a parent passes on its own. A unit that counts through a parent is never the parent of another. Named does not
+ * change with this rule: only leaves of explained tables count as named through a parent.
  */
 export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references }: DocumentedInput): DocumentedResult {
     const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
@@ -136,7 +149,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const explained = (part: string) => !AUTO_LABEL.test(part) && noteCounts(own(partNotes, part) ?? own(blockNotes, wholeBlock(part)), part);
     const count: DocumentedCount = {
         bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 },
-        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
+        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, through: { pieces: 0, leaves: 0, records: 0, texts: 0 }, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
     };
     // first each unit on its own, then the pieces whose parent passes on its own
     const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [], onlyName: DocumentedPlace[] = [];
@@ -167,11 +180,27 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     };
     // blazer-F4: a leaf of an explained data table, by the same rule as Named
     const leaves = namedThroughParent(map, units, tree, explained);
+    // terranigma-F6: every reference from data units of one explained data part
+    const fromOf = (i: number) => [...callers.get(list[i].asmKey!) ?? []].map(from => placeOf.get(from));
+    const throughTable = (i: number) => {
+        const from = fromOf(i);
+        if (!from.length || from.some(at => at === undefined || list[at].code || partAt[list[at].at] < 0)) return false;
+        const parts = new Set(from.map(at => partAt[list[at!].at]));
+        if (parts.size !== 1) return false;
+        const part = map.entries[[...parts][0]];
+        return part.type !== 'Code' && explained(part.name);
+    };
     for (const [i, p] of list.entries()) {
         const { why, thin } = missed[i], unnamed = missed[i].name;
         const side = p.code ? count.code : count.data;
         side.of += p.bytes; count.of += p.bytes;
-        if (!why.length || throughParent(i) || (p.asmKey !== null && leaves.has(p.asmKey))) { good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes; continue; }
+        const rule = !why.length ? null : throughParent(i) ? 'pieces' : p.asmKey === null ? undefined : leaves.has(p.asmKey) ? 'leaves'
+            : p.code || p.file ? undefined : throughTable(i) ? 'records' : undefined;
+        if (rule !== undefined) {
+            good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes;
+            if (rule) count.through![rule]++;
+            continue;
+        }
         if (missed[i].name) count.missing.name++;
         if (missed[i].note) count.missing.note++;
         if (thin) count.missing.thinNote++;
