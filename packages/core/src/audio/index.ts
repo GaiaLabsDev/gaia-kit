@@ -20,6 +20,7 @@ export {
   expandTempo,
   type TempoChange,
 } from './midi/tempo';
-export { buildSoundFontFromSfxDir, exportSampleWavs } from './sf2/writer';
+export { expandSlides, type ValueChange } from './midi/slides';
+export { buildSoundFont, buildSoundFontFromSfxDir, exportSampleWavs, instrumentSamples, type DecodedSample } from './sf2/writer';
 export { decodeBrr, pcmToWav, resampleLinear, extendLoopedPreview } from './brr/decode';
 export * from './constants';

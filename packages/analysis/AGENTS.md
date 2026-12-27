@@ -51,6 +51,7 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | Keep what an emulator ran as evidence for the map | `trace` |
 | Carry the map of the base region over to another region | `port` |
 | Look at graphics, a palette or a tile map, or try a view | `render` |
+| Hear samples and songs, or hand them to another program | `audio` |
 
 `--region=<name>` selects another region of the project (pass it to the `--check` commands too), `--project=<dir>` another project folder.
 
@@ -215,6 +216,26 @@ render --range=<start>-<end>        ROM file offsets in hex (074000-074800); sne
 ```
 
 It prints one line per picture: `ending_bg3_tiles: snes-planar, 512 tiles, 2bpp -> ...png`. Open the PNG with your file reader. "bytes left over" means the size is not a whole number of tiles: the end or the codec is wrong. A palette shows 16 colors per row, a tile map a colored square per tile number. A format of the game's own codec (metatiles, a room map) is refused: draw it with `Board` of `@gaialabs/view` in a script of `local/<game>/scripts/`, and `encodePng` from the same package writes the PNG.
+
+## audio
+
+Writes sound files and nothing else, from the files whose file type has the `type` `Sound` or `Music`.
+
+```
+audio                               everything
+audio <file>...                     only these samples and songs
+--out=<folder>                      else local/<game>/reports/audio/<region>/
+```
+
+| Written | From | For |
+|---|---|---|
+| `samples/<file>.wav` | Each `Sound` file that is one BRR sample, with or without a size word in front | Every game. 32,000 Hz, not resampled, with a loop mark where the loop start is known (Illusion of Gaia) |
+| `midi/<file>.mid` | Each `Music` file with notes: the intro and one pass of the loop, with the markers `loopStart` and `loopEnd` | Illusion of Gaia |
+| `iog-instruments.sf2` | All 60 samples, with their pitch, loop and envelope | Illusion of Gaia. The MIDI files need it: other instruments sound wrong |
+
+It prints a line for each kind, and names what it left out. "not single BRR samples" are sound effects or sets of samples; when you know that a file is one sample, its start or end is wrong. The other way round, a short effect can look like a sample by chance (three of brainlord do). Vibrato is only an amount in the MIDI file, and pitch envelopes and pitch slides are not in it.
+
+The files are made from the ROM: keep them in `local/`, never commit them.
 
 ## names
 

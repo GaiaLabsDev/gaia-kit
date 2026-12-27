@@ -199,7 +199,8 @@ export function disassembleTrack(
         events.push({ kind: 'pan', value: data[offset + 1]! & 0x1f });
         offset += 2;
         break;
-      case 0xe2: // pan slide (time, target)
+      case 0xe2:
+        events.push({ kind: 'panSlide', time: data[offset + 1]!, value: data[offset + 2]! });
         offset += 3;
         break;
       case 0xe3:
@@ -219,7 +220,8 @@ export function disassembleTrack(
         events.push({ kind: 'mainVolume', value: data[offset + 1]! });
         offset += 2;
         break;
-      case 0xe6: // song volume slide (time, target)
+      case 0xe6:
+        events.push({ kind: 'mainVolumeSlide', time: data[offset + 1]!, value: data[offset + 2]! });
         offset += 3;
         break;
       case 0xe7:
@@ -248,7 +250,8 @@ export function disassembleTrack(
         events.push({ kind: 'volume', value: data[offset + 1]! });
         offset += 2;
         break;
-      case 0xee: // channel volume slide (time, target)
+      case 0xee:
+        events.push({ kind: 'volumeSlide', time: data[offset + 1]!, value: data[offset + 2]! });
         offset += 3;
         break;
       case 0xef: // call subroutine (addr lo, addr hi, count) — unused by every song
@@ -381,6 +384,7 @@ function disassemblePatternSequence(
     // runs the commands in front of its $00: a pattern may have nothing else (bgm_waterfall).
     for (let ch = 0; ch < 8; ch++) {
       const out = channelEvents[ch]!;
+      out.push({ kind: 'pattern' });
       if (!ptrs[ch]) {
         if (cut > 0) out.push({ kind: 'rest', duration: cut });
         continue;

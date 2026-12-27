@@ -22,6 +22,7 @@ import {
   tempoByteToMicrosecondsPerQuarter,
   type TempoChange,
 } from './tempo';
+import { expandSlides, type ValueChange } from './slides';
 
 /**
  * Lead-in silence (in MIDI ticks) prepended before musical content.
@@ -38,11 +39,10 @@ interface ChannelState {
   pitchBend: number;
 }
 
-/** A value that changes at a MIDI tick (before the lead-in is added). */
-interface TimedValue {
-  tick: number;
-  value: number;
-}
+/** Volume and pan of a channel, and the song volume, when a song starts ($0707). */
+const DEFAULT_CHANNEL_VOLUME = 0;
+const DEFAULT_SONG_VOLUME = 0;
+const DEFAULT_PAN = 10;
 
 /** A change to the song-wide echo state ($F5 / $F6). */
 interface EchoChange {
@@ -57,8 +57,8 @@ interface EchoChange {
 interface GlobalTimeline {
   /** `$E7` and `$E8`, at sequence ticks (not MIDI ticks). */
   tempos: TempoChange[];
-  /** `$E5` song volume changes, raw parameter byte. */
-  songVolume: TimedValue[];
+  /** `$E5` and `$E6`, as the engine keeps the song volume (`$59`), at sequence ticks. */
+  songVolume: ValueChange[];
   echo: EchoChange[];
 }
 
@@ -67,18 +67,10 @@ interface ChannelOutput {
   controls: MidiControlEvent[];
   programs: MidiProgramEvent[];
   pitchBends: MidiPitchBendEvent[];
-  /** `$ED` channel volume changes, raw parameter byte. */
-  channelVolume: TimedValue[];
-}
-
-/**
- * Song volume factor from the `$E5` parameter.
- *
- * The engine stores `param − $1E` as the high byte of the song-volume word, so
- * the usable range is `(param − 30) / 255`.
- */
-function songVolumeFactor(param: number): number {
-  return ((param - 0x1e) & 0xff) / 255;
+  /** `$ED` and `$EE`, at sequence ticks. */
+  channelVolume: ValueChange[];
+  /** `$E1` and `$E2`, at sequence ticks. */
+  pan: ValueChange[];
 }
 
 /**
@@ -115,6 +107,12 @@ function processEvents(
     const midiTick = nspcTicksToMidiTicks(tick);
 
     switch (ev.kind) {
+      case 'pattern':
+        // $07A9: the counters of both slides are set to 0; the values stay.
+        out.channelVolume.push({ tick, value: 0, time: 0 });
+        out.pan.push({ tick, value: 0, time: 0 });
+        break;
+
       case 'tempo':
         globals.tempos.push({ tick, value: ev.value });
         break;
@@ -124,20 +122,28 @@ function processEvents(
         break;
 
       case 'mainVolume':
-        globals.songVolume.push({ tick: midiTick, value: ev.value });
+        // The engine stores `param − $1E`.
+        globals.songVolume.push({ tick, value: (ev.value - 0x1e) & 0xff });
+        break;
+
+      case 'mainVolumeSlide':
+        globals.songVolume.push({ tick, value: ev.value, time: ev.time });
         break;
 
       case 'volume':
-        out.channelVolume.push({ tick: midiTick, value: ev.value });
+        out.channelVolume.push({ tick, value: ev.value });
+        break;
+
+      case 'volumeSlide':
+        out.channelVolume.push({ tick, value: ev.value, time: ev.time });
         break;
 
       case 'pan':
-        out.controls.push({
-          tick: midiTick,
-          channel: channelIndex,
-          controller: 10,
-          value: nspcPanToMidi(ev.value),
-        });
+        out.pan.push({ tick, value: ev.value });
+        break;
+
+      case 'panSlide':
+        out.pan.push({ tick, value: ev.value, time: ev.time });
         break;
 
       case 'tuning':
@@ -214,16 +220,6 @@ function processEvents(
   return tick;
 }
 
-/** Latest value at or before `tick` (list is in time order), or `fallback`. */
-function valueAt(changes: TimedValue[], tick: number, fallback: number): number {
-  let value = fallback;
-  for (const c of changes) {
-    if (c.tick > tick) break;
-    value = c.value;
-  }
-  return value;
-}
-
 function sortedByTick<T extends { tick: number }>(items: T[]): T[] {
   return items
     .map((item, index) => ({ item, index }))
@@ -231,25 +227,40 @@ function sortedByTick<T extends { tick: number }>(items: T[]): T[] {
     .map((x) => x.item);
 }
 
-/** Emit CC7 whenever the channel volume or the song volume changes. */
+/** Emit CC7 whenever the channel volume or the song volume changes, within slides too. */
 function buildVolumeControls(
   channel: number,
-  channelVolume: TimedValue[],
-  songVolume: TimedValue[],
+  channelVolume: ValueChange[],
+  songVolume: { tick: number; value: number }[],
+  endTick: number,
 ): MidiControlEvent[] {
-  const chVol = sortedByTick(channelVolume);
-  const songVol = sortedByTick(songVolume);
-  const ticks = [...new Set([...chVol, ...songVol].map((c) => c.tick))].sort((a, b) => a - b);
+  const chVol = expandSlides(channelVolume, endTick, DEFAULT_CHANNEL_VOLUME);
+  const ticks = [...new Set([...chVol, ...songVolume].map((c) => c.tick))].sort((a, b) => a - b);
   const controls: MidiControlEvent[] = [];
+  let atCh = 0;
+  let atSong = 0;
   let last = -1;
   for (const tick of ticks) {
-    const ch = valueAt(chVol, tick, 255);
-    const songParam = valueAt(songVol, tick, -1);
-    const song = songParam < 0 ? 1 : songVolumeFactor(songParam);
-    const value = combinedVolumeToCc7(ch, song);
+    while (chVol[atCh + 1] && chVol[atCh + 1]!.tick <= tick) atCh++;
+    while (songVolume[atSong + 1] && songVolume[atSong + 1]!.tick <= tick) atSong++;
+    // The engine multiplies the whole parts only.
+    const value = combinedVolumeToCc7(Math.floor(chVol[atCh]!.value), Math.floor(songVolume[atSong]!.value) / 255);
     if (value === last) continue;
     last = value;
-    controls.push({ tick, channel, controller: 7, value });
+    controls.push({ tick: nspcTicksToMidiTicks(tick), channel, controller: 7, value });
+  }
+  return controls;
+}
+
+/** Emit CC10 whenever the pan changes. */
+function buildPanControls(channel: number, pan: ValueChange[], endTick: number): MidiControlEvent[] {
+  const controls: MidiControlEvent[] = [];
+  let last = -1;
+  for (const { tick, value: raw } of expandSlides(pan, endTick, DEFAULT_PAN)) {
+    const value = nspcPanToMidi(raw);
+    if (value === last) continue;
+    last = value;
+    controls.push({ tick: nspcTicksToMidiTicks(tick), channel, controller: 10, value });
   }
   return controls;
 }
@@ -285,9 +296,10 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
 
   for (let ch = 0; ch < 8; ch++) {
     const track = decoded.song.channels[ch]!;
-    const hasIntro = track.introEvents.some((e) => e.kind !== 'end');
-    const hasLoop = track.loopEvents.some((e) => e.kind !== 'end');
+    const hasIntro = track.introEvents.length > 0;
+    const hasLoop = track.loopEvents.length > 0;
     if (!hasIntro && !hasLoop) continue;
+
 
     const out: ChannelOutput = {
       notes: [],
@@ -295,6 +307,7 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
       programs: [],
       pitchBends: [],
       channelVolume: [],
+      pan: [],
     };
 
     const defaultSampleId = decoded.sampleIds[0] ?? 0x0f;
@@ -324,11 +337,12 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
     outputs.set(ch, { out, state });
   }
 
-  const songVolumeChanges = globals.songVolume;
+  const songVolume = expandSlides(sortedByTick(globals.songVolume), songTicks, DEFAULT_SONG_VOLUME);
   for (const [ch, { out, state }] of outputs) {
     const controls = [
       ...out.controls,
-      ...buildVolumeControls(ch, out.channelVolume, songVolumeChanges),
+      ...buildVolumeControls(ch, out.channelVolume, songVolume, songTicks),
+      ...buildPanControls(ch, out.pan, songTicks),
       ...buildEchoControls(ch, globals.echo),
     ];
 

@@ -19,6 +19,7 @@ import { runMetrics } from './metrics/metrics.ts';
 import { runReview } from './metrics/review.ts';
 import { runTrace } from './metrics/trace.ts';
 import { runPort } from './port/port.ts';
+import { runAudio } from './audio/audio.ts';
 import { runRender } from './render/render.ts';
 
 type Values = Record<string, string | boolean | undefined>;
@@ -136,6 +137,12 @@ const COMMANDS: Record<string, Command> = {
             const base = await loadGameProject(project.game.folder, { region: from });
             return runPort({ from: base, to: project, out: str(v.out), names: str(v.names), diff: str(v.diff), top });
         },
+    },
+    audio: {
+        usage: 'audio [<file>...] [--out=<folder>]',
+        summary: 'write samples as WAV, and the songs of Illusion of Gaia as MIDI with a SoundFont (writes only those files)',
+        options: { out: text },
+        run(project, args, v) { return runAudio(project, args, { out: str(v.out) }); },
     },
     render: {
         usage: 'render <file>... | render --range=<start>-<end> [--codec=<codec>] [--bpp=N] [--width=<tiles>] [--palette=<file> [--row=N]] [--scale=N] [--out=<folder or .png>]',
