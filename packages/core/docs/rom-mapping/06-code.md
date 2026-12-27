@@ -200,6 +200,7 @@ Only for games that use `COP` as a script call (the Quintet games). `copdef.json
 }
 ```
 
+- The key is the name the asm prints: `COP [SetEntryHere]`. A key that is the id in hex (`"91"`, as blazer us and robotrek jp have them) prints only the id, `COP [91]`, and a reader must look its meaning up. Give such a command the name of its handler once its handler is read: `{ "op": "copdef", "set": { "SetEntryHere": { "id": 145, "parts": [] }, "91": null } }` with `blocks` (keep `parts` and the rest of the entry as they are). Every `COP` of that id then prints the name, and the build is the same.
 - `parts`: the operands. Basic types and pointers only, no structs. Bank hints work (`&Code$2`).
 - `halt`: code does not go on after the command.
 - `conditions`: other operands depending on a byte: `{ "offset", "value", "logic", "parts" }`.

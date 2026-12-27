@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · blazer-F9 · copdef, guide 06
+The key of a copdef.json entry is the name every `COP` of that id prints in the asm (`COP [SetEntryHere]`), so the meaning of a command shows beside it in each routine body; a key that is the hex id (`"91"`, blazer us, robotrek jp) prints `COP [91]`. Core guide 06, "COP commands", now says so and how to rename an entry. No tool changed.
+Run: `npm run blocks -- <spec> --game=<game> --region=<region> --dry-run` with `[{ "op": "copdef", "set": { "<HandlerName>": <the entry as it is>, "<hex id>": null } }]`. Expect: "identical to the current build", and the routines that use the command listed as read differently: they print `COP [<HandlerName>]`.
+
 ## 2026-12-27 · harvestmoon-F5 · census
 A path that executed code leads to and that runs into known code in another M/X state is now taken over where that code reads the same in both states (each instruction the same size up to where it sets M/X or ends, an `RTS` alone too); the join keeps the state the log saw with an M/X entry. Before, it was left out as "meets known code in another M/X state", and called code between runs stayed Binary. `--log=<file.md>` now also lists every path still left out, with the M/X it is reached with, why, and the instructions that lead there; it works without `--resolve` too. harvestmoon us, us-play-warp1.cdl on the map of 2026-12-27: 66 paths left out before (43 different ones, 42 of them joining code that reads the same), 1 now (6 more Code parts; the dry run byte-exact, no new M/X warning).
 Run: `npm run census -- <log.cdl> --out=<spec.json> --log=<file.md> --game=<game> --region=<region>`, then `blocks <spec.json> --dry-run`. Expect: fewer "path(s) left out" in the summary, the rest under "Paths left out" in the log file with their callers; the dry run passes.
