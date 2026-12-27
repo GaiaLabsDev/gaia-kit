@@ -9,6 +9,8 @@
  * Two more say no more than that, and count the same (the standard of "mapped", 2026-12-27): a file whose file type
  * reads as `Binary` (`PackedResource`, `Packed`: the codec is known, what it unpacks to is not), and a part or entry of
  * types.json that is a bare `Byte` or `Word` array of `RAW_ARRAY_MIN` bytes or more: hex with a count, not a struct.
+ * Such an array counts all the same when it is explained (`explainedArrays`, metrics.ts): a name of its own, a note above
+ * the floor, and no reference into it after its start, which would show records.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -44,6 +46,8 @@ export interface MapInput {
     mixedFillers?: ReadonlySet<string>;
     /** fileTypes.json: the type each file type reads as. A file whose type reads as `Binary` or `Unknown` is opaque */
     fileTypes?: Record<string, { type?: string }>;
+    /** Bare arrays of RAW_ARRAY_MIN bytes or more that count as mapped, by entry name: only the extract shows them, so a report keeps the list */
+    explainedArrays?: ReadonlySet<string>;
 }
 
 export interface RomMap {
@@ -125,7 +129,7 @@ export function buildMap(input: MapInput): RomMap {
     const opaqueFile = (e: MapEntry) => e.source === 'file' && isRawType(String(input.fileTypes?.[e.type]?.type ?? ''));
     // 0 says what it is, 1 Binary, 2 an opaque file, 3 a bare array
     const kind = entries.map((e, i) => isRawType(e.type) || (isFiller(e.type) && input.mixedFillers?.has(e.name)) ? 1
-        : opaqueFile(e) ? 2 : e.source !== 'file' && isBareArray(e.type) && own[i] >= RAW_ARRAY_MIN ? 3 : 0);
+        : opaqueFile(e) ? 2 : e.source !== 'file' && isBareArray(e.type) && own[i] >= RAW_ARRAY_MIN && !input.explainedArrays?.has(e.name) ? 3 : 0);
     const counts = [0, 0, 0, 0];
     for (let i = 0; i < size; i++) if (owner[i]) { const k = kind[owner[i] - 1]; counts[k]++; if (!k) known[i] = 1; }
     const rawBlocks: RawBlock[] = [];
@@ -138,7 +142,7 @@ export function buildMap(input: MapInput): RomMap {
 export const hasStarted = (map: Pick<RomMap, 'mapped' | 'header'>): boolean => map.mapped > map.header;
 
 /** What `buildMap` needs, read from a game folder (`games/<id>`). No ROM, and no code of the game runs. */
-export function readMapInput(gameDir: string, region: string, size: number, mixedFillers: Iterable<string> = []): MapInput {
+export function readMapInput(gameDir: string, region: string, size: number, mixedFillers: Iterable<string> = [], explainedArrays: Iterable<string> = []): MapInput {
     const read = (file: string): any => existsSync(join(gameDir, file)) ? JSON.parse(readFileSync(join(gameDir, file), 'utf-8').replace(/^\uFEFF/, '')) : {};
     const regions = read('game.json').regions as Record<string, { extends?: string; own?: string[] }>;
     if (!Object.hasOwn(regions ?? {}, region)) throw new Error(`${gameDir} has no region '${region}'`);
@@ -158,6 +162,6 @@ export function readMapInput(gameDir: string, region: string, size: number, mixe
     }
     return {
         memoryMode, size, blocks: read(`${dir}/blocks.json`), files: read(`${dir}/files.json`), types: read(`${dir}/types.json`), names, fileTypes: fileTypes(region),
-        extendedHeader: developerId === 51, mixedFillers: new Set(mixedFillers),
+        extendedHeader: developerId === 51, mixedFillers: new Set(mixedFillers), explainedArrays: new Set(explainedArrays),
     };
 }

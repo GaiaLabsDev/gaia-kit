@@ -1,8 +1,15 @@
 /**
  * References that land inside a raw block (map.ts): a label of the asm, or `label+N`, whose offset is after the start of a
  * `Binary` entry or a bare `Byte` or `Word` array and before its end. The code or data that refers there reads the block as
- * records, so it is no array of numbers: cut it at those offsets, or give it the struct its reader uses. When the distances
- * between the offsets are mostly one size, that size is the likely length of a record (`stride`).
+ * records or as several things, so it is no array of numbers.
+ *
+ * Two kinds tell different things:
+ * - **Fields**: `+N` written on the block's own label (`word_table+2`, `LDA table+3,X`). The code reads a member at N of
+ *   a record; the record is longer than N, and how much longer the code says (an `INX` x4, an `ADC #$0004`), not the
+ *   offsets. `+2` alone on a Word array is a record of two words or more.
+ * - **Inner labels**: a label after the start (`label+N` of it counts as a reference, not as a place). The block holds several things there:
+ *   cut it, or it is a list of records. When the distances between them are mostly one size, that size is the likely
+ *   length of a record (`stride`).
  */
 import type { AsmTree } from '../lib/asm-index.ts';
 import type { RawBlock, RomMap } from './map.ts';
@@ -11,7 +18,9 @@ export interface InnerReferences extends RawBlock {
     /** References that land inside, and the distinct offsets they land at, from the start of the block */
     refs: number;
     offsets: number;
-    /** The distance between neighboring offsets (the start counts as one) that most of them have, or null */
+    /** `+N` on the block's own label: the member offsets a reader uses, ascending, at most FIELDS_MAX */
+    fields: number[];
+    /** The distance between neighboring offsets of inner labels (the start counts as one) that most have, or null */
     stride: number | null;
 }
 
@@ -19,6 +28,7 @@ export interface InnerReferences extends RawBlock {
 const TOKEN = /(?<![A-Za-z0-9_.])[&@^*%]?([A-Za-z_][A-Za-z0-9_]*)(?:\.([A-Za-z_][A-Za-z0-9_]*))?(?:\+\$?([0-9A-Fa-f]+))?/g;
 /** Share of the distances that must be the same for a stride, and the fewest distances that make one */
 const STRIDE_SHARE = 0.6, STRIDE_MIN = 3;
+const FIELDS_MAX = 16;
 
 export function strideOf(offsets: readonly number[]): number | null {
     const sorted = [0, ...offsets].sort((a, b) => a - b), counts = new Map<number, number>();
@@ -30,7 +40,7 @@ export function strideOf(offsets: readonly number[]): number | null {
 /** `offsets`: label to file offset for labels whose name does not tell it; a generated name (`binary_0A1B2C`) tells it */
 export function innerReferences(tree: AsmTree, map: RomMap, offsets: ReadonlyMap<string, number>): InnerReferences[] {
     // by the owner of each byte: a raw part can hold typed entries of types.json, whose bytes are not its own
-    const blocks = map.rawBlocks.filter(b => b.kind !== 'opaque').map(b => ({ ...b, refs: 0, at_: new Set<number>() }));
+    const blocks = map.rawBlocks.filter(b => b.kind !== 'opaque').map(b => ({ ...b, refs: 0, all: new Set<number>(), field: new Set<number>(), label: new Set<number>() }));
     if (!blocks.length) return [];
     const byEntry = new Map(blocks.map(b => [`${b.name}@${b.at}`, b]));
     const inside = (at: number) => { const o = at >= 0 && at < map.owner.length ? map.owner[at] : 0, e = o ? map.entries[o - 1] : null; return e ? byEntry.get(`${e.name}@${e.start}`) ?? null : null; };
@@ -47,12 +57,14 @@ export function innerReferences(tree: AsmTree, map: RomMap, offsets: ReadonlyMap
                 if (!tree.labels.has(label) && !offsets.has(label)) continue;
                 const base = offsetOf(label);
                 if (base === undefined) continue;
-                const at = base + (m[3] ? parseInt(m[3], 16) : 0), b = inside(at);
+                const n = m[3] ? parseInt(m[3], 16) : 0, at = base + n, b = inside(at);
                 if (!b || at === b.at) continue;
-                b.refs++; b.at_.add(at - b.at);
+                b.refs++; b.all.add(at - b.at);
+                // +N on a label inside is a member of the record there: it says nothing of where records start
+                if (base === b.at) b.field.add(at - b.at); else if (!n) b.label.add(at - b.at);
             }
         });
     }
-    return blocks.filter(b => b.refs).map(({ at_, ...b }) => ({ ...b, offsets: at_.size, stride: strideOf([...at_]) }))
+    return blocks.filter(b => b.refs).map(({ all, field, label, ...b }) => ({ ...b, offsets: all.size, fields: [...field].sort((x, y) => x - y).slice(0, FIELDS_MAX), stride: strideOf([...label]) }))
         .sort((a, b) => b.refs - a.refs || b.bytes - a.bytes);
 }

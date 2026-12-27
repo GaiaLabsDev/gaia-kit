@@ -629,6 +629,22 @@ describe('raw blocks with references inside', () => {
         const units = [unit('main', ['  LDA stats+C,X', '  LDA stats+18', '  LDA stats+$24', '  LDA &stats', '  LDA stats+30 ; stats+99 in a comment', '  LDA hex']), { ...unit('words', []), body: ['words `the stats+4 of a text`'] }];
         const tree = { root: '', files: new Map([['f', { name: 'f', rel: 'f.asm', group: 'g', scene: '', includes: [], units, lines: 0, hasBlockNoteText: false, bank: 0, oddLines: [] }]]), labels: new Map([['stats', { file: 'f', top: 'stats', sub: false, kind: 'data' }], ['hex', { file: 'f', top: 'hex', sub: false, kind: 'data' }]]), refs: [], duplicates: new Map() } as any;
         const found = innerReferences(tree, map, new Map([['stats', 0x100], ['hex', 0x200]]));
-        assert.deepEqual(found.map(b => [b.name, b.refs, b.offsets, b.stride]), [['stats', 4, 4, 0xC]]);
+        assert.deepEqual(found.map(b => [b.name, b.refs, b.offsets, b.fields, b.stride]), [['stats', 4, 4, [0xC, 0x18, 0x24, 0x30], null]]);
+        // labels inside, evenly spaced, give a stride; +N on another label inside counts as that label's place
+        const tree2 = { ...tree, labels: new Map([...tree.labels, ['r1', { file: 'f', top: 'r1', sub: false, kind: 'data' }], ['r2', { file: 'f', top: 'r2', sub: false, kind: 'data' }], ['r3', { file: 'f', top: 'r3', sub: false, kind: 'data' }]]),
+            files: new Map([['f', { ...tree.files.get('f'), units: [unit('main', ['  dw &r1, &r2, &r3', '  LDA r1+2'])] }]]) };
+        const [b] = innerReferences(tree2, map, new Map([['stats', 0x100], ['r1', 0x110], ['r2', 0x120], ['r3', 0x130]]));
+        assert.deepEqual([b.name, b.fields, b.stride, b.offsets], ['stats', [], 0x10, 4]);
+    });
+
+    test('a bare array counts as mapped with a name of its own, a note above the floor and nothing read inside it', async () => {
+        const { explainedArrays, mappedOf: _m } = await import('../src/metrics/metrics.ts');
+        const map = buildMap(input({ blocks: { g: { sine_table: { start: 0x100, end: 0x200, type: 'Word' }, word_000200: { start: 0x200, end: 0x300, type: 'Word' }, stats: { start: 0x300, end: 0x400, type: 'Word' }, thin: { start: 0x400, end: 0x500, type: 'Word' } } } }));
+        const note = 'Sine of each angle from zero to a quarter turn, as signed eight dot eight values that the camera sway reads';
+        const notes = { sine_table: note, word_000200: note, stats: note, thin: 'A table.' };
+        assert.deepEqual([...explainedArrays(map, new Set(['stats']), {}, notes)], ['sine_table']);
+        const again = buildMap(input({ blocks: { g: { sine_table: { start: 0x100, end: 0x200, type: 'Word' } } }, explainedArrays: new Set(['sine_table']) }));
+        assert.equal(again.arrays, 0);
+        assert.equal(again.rawBlocks.length, 0);
     });
 });
