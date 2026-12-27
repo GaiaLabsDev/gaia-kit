@@ -251,7 +251,8 @@ describe('a whole region', () => {
 
     test('names takes the record of a part along', () => withGame({ g: { a: { parts: { a: { start: 0, end: 0x20, type: 'Code' }, byte_008020: { start: 0x20, end: 0x7FC0, type: 'Byte' } } } } }, async ({ root, folder, load, extract }) => {
         const list = async () => quiet(await load().then(p => () => runReview(p, [], { list: true }))).out;
-        quiet(await load().then(p => () => runReview(p, ['byte_008020'], { by: 'agent-1', verified: 'Read in a hex viewer: it is the noise table.' })));
+        const said = quiet(await load().then(p => () => runReview(p, ['byte_008020'], { by: 'agent-1', verified: 'Read in a hex viewer: it is the noise table.' })));
+        assert.match(said.out, /verified: "Read in a hex viewer: it is the noise table\." \(stored as you see it here/, 'the reason is echoed as stored');
         const spec = writeJson(root, 'local/spec.json', [{ address: 0x20, old: 'byte_008020', new: 'noise_table' }]), project = await load();
         const { value } = quiet(() => applyNames(project, spec));
         assert.deepEqual(value.errors, []);

@@ -150,12 +150,12 @@ Records in `notes/<region>/reviews.json` that somebody read a part of blocks.jso
 
 ```
 review <name>... --by=<handle or role> [--checked=type,name,note]     default: all three
-review <name>... --by=... --verified="<what shows that the type is right>"
+review <name>... --by=... --verified='<what shows that the type is right>'
 review <name>... --remove
 review --list                                                         every record, and which are void
 ```
 
-A record counts until the start, end or type of the part changes, or an entry of `types.json` inside it. A file in its range is not covered: review it by its own name. `names` and `blocks` take a record along when they rename its part or file. `--verified` makes the bytes count as verified although nothing leads to them, so it needs a reason that another reader can check. It never overrules a dispute. Add `--person` only when a person did the reading: the two are counted apart. `--by` takes a handle or a role, never a person's name. Review what you read, not what you typed: a record for every part you touched is worth nothing.
+A record counts until the start, end or type of the part changes, or an entry of `types.json` inside it. A file in its range is not covered: review it by its own name. `names` and `blocks` take a record along when they rename its part or file. `--verified` makes the bytes count as verified although nothing leads to them (write it in single quotes: in double quotes PowerShell and bash replace `$CF` and the like with nothing; the command prints the reason as stored, read it), so it needs a reason that another reader can check. It never overrules a dispute. Add `--person` only when a person did the reading: the two are counted apart. `--by` takes a handle or a role, never a person's name. Review what you read, not what you typed: a record for every part you touched is worth nothing.
 
 ## trace
 
