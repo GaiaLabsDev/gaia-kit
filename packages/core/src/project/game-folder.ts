@@ -17,7 +17,6 @@ import type { ICompressionProvider } from '../types/compression';
 import type { ViewCodec } from '../views/types';
 import type { ByteExactOptions } from './byte-exact';
 import { fileTypeWarnings } from '../types/resources';
-import { stringMapWarnings } from '../database/strings';
 import { CORE_VERSION } from '../version';
 import addressingModes from '../../snes/addressingModes.json' with { type: 'json' };
 import vectors from '../../snes/vectors.json' with { type: 'json' };
@@ -223,16 +222,6 @@ function warnFileTypes(folder: string, region: string, fileTypes: Record<string,
     for (const line of fileTypeWarnings(fileTypes)) console.warn(`Warning: fileTypes.json of ${region}: ${line}`);
 }
 
-/** Folder and region whose string maps were checked, warned once like the file types */
-const stringMapsWarned = new Set<string>();
-
-function warnStringMaps(folder: string, region: string, strings: Parameters<typeof stringMapWarnings>[0]): void {
-    const key = `${folder}|${region}`;
-    if (stringMapsWarned.has(key)) return;
-    stringMapsWarned.add(key);
-    for (const line of stringMapWarnings(strings)) console.warn(`Warning: stringTypes.json of ${region}: ${line}`);
-}
-
 export function readGameManifest(folder: string): GameManifest {
     const path = join(folder, 'game.json');
     if (!existsSync(path)) throw new Error(`${resolve(folder)} is not a game folder: it has no game.json`);
@@ -283,7 +272,6 @@ export async function loadGameFolder(folder: string, region: string, options: Ga
     const patchesDir = join(folder, 'patches', region);
     const game = gameModuleFromFiles(files, region, memberTypes);
     warnFileTypes(folder, region, game.module.fileTypes);
-    warnStringMaps(folder, region, game.module.strings as Parameters<typeof stringMapWarnings>[0]);
     if (compression) game.module.compression = compression;
     if (codecs) game.module.codecs = codecs;
     return { ...game, folder, patchesDir: existsSync(patchesDir) ? patchesDir : undefined };

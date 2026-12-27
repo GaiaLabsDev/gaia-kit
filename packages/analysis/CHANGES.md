@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · evermore-F3 · strings
+A text that uses a map character the asm would read as syntax (the type's delimiter, `[`, `{`, `~`, `^`) now holds that byte as a value, `[7B]` (`[07B]` where a command is named `7B`), and builds back to it. Before, the rebuild built other bytes, and an unclosed `{` stopped the extraction with `RangeError: Invalid string length`. The warnings of the entry below about such characters are gone (`stringTypes.json of <region>: <type>: its delimiter ~ is a character of its map`, `... is '{' in its map`): nothing is left that does not build back. A dictionary entry that holds the delimiter is written as its value. Extracts of a game whose texts use none of these characters do not change. Core guide 09, "Characters a text cannot hold".
+Run: `npm test <game>`. Expect: no warning about these characters; a text that used one shows `[XX]` in its place in the asm, and the region stays byte-exact.
+
 ## 2026-12-27 · blazer-F3, rs1-F3 · names, guide 11
 `names` (without `--dry-run`) now says that the extract is stale after it wrote: the extract still has the old labels until `npm run extract`, so a script that reads it sees the state before the step. Core guide 11 says to read the op stream of the original data (alignment of copies, reach, shortest copy) before writing a packer.
 Run: a `names` step without `--dry-run`. Expect: "The extract is now stale: extracted/... still has the old labels" above the Next line; run the extract before any script reads it.
