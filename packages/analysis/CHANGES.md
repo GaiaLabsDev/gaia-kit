@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R19 · blocks
+A `file` rename after other `file` operations in the same spec (a `remove`, a new `end`) keeps them: files.json is written with all of them, not with the rename alone. A rename of a file whose first byte has its old name in names/ is refused, and the error gives the `names` entry that renames both.
+Run: a spec [file X remove, file Y end, file Y rename Z] with --dry-run, then without. Expect: files.json without X, Z with the new end; a file named in names/ gets "names its first byte ... rename it with names instead".
+
 ## 2026-12-27 · metrics
 A fourth number, **Documented**: the share of mapped bytes whose routine, part or file has a name of its own, a part note above the floor (15 words or more, 5 words beyond its label, no TODO or `??`, not one of more than 10 notes that begin alike) and, in a routine of more than 16 instructions, a comment on one instruction of each 8. Block notes count nothing. It starts low in every game and says nothing about whether the notes are right (guide 04, "Documented"). The report is format 2 and lists the undocumented units, the largest first, and the thin notes; `audit` counts the notes below the floor. A drop only warns.
 Run: `npm run metrics <game> <region>`. Expect: `documented N %` in the first line, a `Documented` line with what the units miss, and the lists "Undocumented, the largest first" and "Thin notes".
