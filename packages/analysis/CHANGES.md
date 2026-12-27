@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · brainlord-F3 · metrics
+Documented lists the units that miss only a name: a note above the floor and their comments are there, but the name is generated (`code_0A1234`). A rename pass with `names` documents them. The `missing:` line says how many of the units without a name miss nothing else; the JSON report has `documented.onlyName` and `lists.onlyName`. How Documented is computed is unchanged.
+Run: `npm run metrics <game> <region>`. Expect: `missing: N a name (M of them nothing else), ...` and a list "Only the name is missing: ...: M" with the units and their offsets.
+
 ## 2026-12-27 · brainlord-F2 · audit --sanity
 The fix of `asset-parts` no longer says to leave a table that only names asset data (a table of palette numbers) in blocks with a note. User's rule: blocks describe code and text only; every other table is a file of a built-in type, a table of numbers or records too (`Binary`, or a file type with a `struct`). A part note does not take a part off the list; `to-file` does. Which parts are listed is unchanged. Core guides 07 and 10 say the same.
 Run: `npm run audit -- --game=<game> --sanity --region=<region>`. Expect: the `asset-parts` fix "make it a file with `to-file` ... `Binary`, or a file type with a `struct`, for a table of numbers"; after a `to-file` of such a part (brainlord us `icon_palettes_08xxxx`), the count falls by one.

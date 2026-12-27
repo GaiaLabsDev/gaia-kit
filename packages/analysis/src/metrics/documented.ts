@@ -33,6 +33,8 @@ export interface DocumentedCount {
     missing: { name: number; note: number; thinNote: number; comments: number };
     /** Units that miss nothing but the floor of their note: `thinNotes` lists the largest */
     thin: number;
+    /** Units that miss nothing but a name of their own (a note above the floor and their comments): `onlyName` lists them */
+    onlyName?: number;
     /** The rule this report was measured with */
     rule: { noteWords: number; commentEvery: number; commentFrom: number };
 }
@@ -43,6 +45,8 @@ export interface DocumentedResult {
     undocumented: DocumentedPlace[];
     /** Units that miss nothing but the floor of their note, the largest first */
     thinNotes: DocumentedPlace[];
+    /** Units that miss nothing but a name of their own: a rename pass documents them */
+    onlyName: DocumentedPlace[];
     /** For each byte 1 when it counts as documented */
     byte: Uint8Array;
 }
@@ -96,12 +100,12 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const templates = templateLeads(list.map(noteOf).filter((n): n is string => typeof n === 'string'));
     const count: DocumentedCount = {
         bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 },
-        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
+        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
     };
-    const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [];
+    const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [], onlyName: DocumentedPlace[] = [];
     for (const [i, p] of list.entries()) {
-        const why: string[] = [], note = noteOf(p);
-        if (AUTO_LABEL.test(p.name)) { why.push('no name of its own'); count.missing.name++; }
+        const why: string[] = [], note = noteOf(p), unnamed = AUTO_LABEL.test(p.name);
+        if (unnamed) { why.push('no name of its own'); count.missing.name++; }
         let thin: string | null = null;
         if (typeof note !== 'string' || !note.trim()) { why.push('no part note'); count.missing.note++; }
         else if ((thin = noteProblem(note, p.name, templates))) { why.push(thin); count.missing.thinNote++; }
@@ -115,9 +119,10 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         const place = { name: p.name, at: p.at, bytes: p.bytes, why: why.join('; ') };
         undocumented.push(place);
         if (thin && why.length === 1) count.thin++, thinNotes.push({ ...place, why: thin });
+        if (unnamed && why.length === 1) count.onlyName!++, onlyName.push(place);
     }
     const byte = new Uint8Array(size);
     for (let at = 0; at < size; at++) if (placeAt[at] >= 0 && good[placeAt[at]]) byte[at] = 1;
     const largest = (a: DocumentedPlace, b: DocumentedPlace) => b.bytes - a.bytes || a.at - b.at;
-    return { count, undocumented: undocumented.sort(largest).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), byte };
+    return { count, undocumented: undocumented.sort(largest).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), onlyName: onlyName.sort(largest).slice(0, DOCUMENTED_LIST_MAX), byte };
 }

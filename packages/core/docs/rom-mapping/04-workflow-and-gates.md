@@ -96,6 +96,7 @@ The bar is high on purpose: few units of any map pass it yet. It measures that t
 To raise it, take `npm run metrics <game> <region>`:
 
 - **Thin notes** first: units that miss nothing but the floor of their note. Read the unit again and say what the reader cannot see (14, "Notes").
+- **Only the name is missing:** units with a note above the floor and their comments, but a generated name (`code_0A1234`). A rename pass with `names` documents them: the name comes from what the note says (14, "Names"). The `missing:` line says how many of the units without a name miss nothing else.
 - **Undocumented, the largest first:** each with what it misses. A large file or table with no note is a few minutes of work for many bytes; a routine needs its name, its note and its comments together.
 
 `metrics:check` warns when Documented goes down, and does not fail.

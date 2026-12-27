@@ -342,6 +342,8 @@ describe('Documented', () => {
             ['Sparse', '1 of 12 instructions have a comment, the floor is 2'], ['code_000020', 'no name of its own'], ['Thin', 'the note has 3 word(s), the floor is 15'], ['Bare', 'no part note'],
         ]);
         assert.deepEqual(d.thinNotes.map(p => p.name), ['Thin']);
+        // brainlord-F3: code_000020 has its note and its comments, a rename documents it
+        assert.deepEqual([d.count.onlyName, d.onlyName.map(p => p.name)], [1, ['code_000020']]);
         assert.deepEqual([d.byte[0], d.byte[16], d.byte[64]], [1, 0, 1]);
         // a block of one part: its block note is the note of the part
         const one = evidence('Only [\n  #$0001   ;00\n]\n', { Only: [0, 16, 'Word'] });
@@ -355,6 +357,11 @@ describe('Documented', () => {
         assert.deepEqual(r.lists.undocumented!.map(p => p.name), ['rest', 'code_000011', 'code_000006', 'Main', 'code_000010'], 'the largest first');
         assert.match(r.lists.undocumented![1].why, /^no name of its own; no part note$/);
         assert.match(metricsLine(r), /named [\d.]+ %, documented 0\.0 %/);
+        assert.deepEqual([r.documented.onlyName, r.lists.onlyName], [0, []], 'no unit has a note');
+        const named = { ...r, documented: { ...r.documented, onlyName: 1 }, lists: { ...r.lists, onlyName: [{ name: 'code_000011', at: 0x11, bytes: 5, why: 'no name of its own' }] } };
+        const lines = printMetrics(named);
+        assert.ok(lines.some(l => /^ +missing: \d+ a name \(1 of them nothing else\)/.test(l)), lines.join('\n'));
+        assert.deepEqual(lines.slice(lines.findIndex(l => l.startsWith('  Only the name is missing')) + 1), ['    code_000011 (000011, 5 bytes): no name of its own']);
         assert.ok(printMetrics(r).some(l => /^  Documented +0\.0 %/.test(l)));
         // a report of format 1 has no Documented: the line leaves it out
         const { bytes: _b, of: _o, ...old } = r.documented;

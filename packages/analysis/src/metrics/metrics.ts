@@ -88,6 +88,8 @@ export interface MetricsReport {
         /** Format 2: undocumented units, the largest first, and those that miss nothing but the floor of their note */
         undocumented?: DocumentedPlace[];
         thinNotes?: DocumentedPlace[];
+        /** Units that miss nothing but a name of their own */
+        onlyName?: DocumentedPlace[];
     };
     unreferenced: { places: number; bytes: number };
     traces: string[];
@@ -342,7 +344,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             disputed: evidence.disputed, unfit: evidence.unfit, conflicts,
             unreferencedData: evidence.unreferenced.slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
             mixedFillers: map.mixed,
-            undocumented: documented.undocumented, thinNotes: documented.thinNotes,
+            undocumented: documented.undocumented, thinNotes: documented.thinNotes, onlyName: documented.onlyName,
         },
         unreferenced: { places: evidence.unreferenced.length, bytes: evidence.unreferenced.reduce((n, f) => n + f.bytes, 0) },
         traces, cells,
@@ -378,7 +380,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     if (d.of && d.missing && d.rule) {
         const m = d.missing;
         out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`,
-            `             missing: ${m.name} a name, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
+            `             missing: ${m.name} a name${d.onlyName ? ` (${d.onlyName} of them nothing else)` : ''}, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
     }
     if (r.twin && 'skipped' in r.twin) out.push(`  By twin: not counted, ${r.twin.skipped}`);
     if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there`);
@@ -398,6 +400,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     if (d.ofUnits) {
         list('Undocumented, the largest first', r.lists.undocumented ?? [], d.ofUnits - (d.units ?? 0));
         list('Thin notes: only the note is below the floor', r.lists.thinNotes ?? [], d.thin);
+        list('Only the name is missing: a note above the floor and the comments are there, a rename documents them', r.lists.onlyName ?? [], d.onlyName ?? 0);
     }
     return out;
 }
