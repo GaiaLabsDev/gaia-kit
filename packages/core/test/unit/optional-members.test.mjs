@@ -35,7 +35,6 @@ const rebuild = async (root, text) => {
   return [...romData.subarray(file.location, file.location + file.size)];
 };
 
-// (the last record has no counted list of plain values: such a list clears the delimiter an untyped list closes with)
 const BYTES = [
   0x02, 0xE0, 0x01, 0x02, 0x03, 0x34, 0x12, 0x07, 0x08, 0x09, // all three present
   0x03, 0x20, 0x01, 0x02, 0x03, 0x0B,                         // only the counted bytes

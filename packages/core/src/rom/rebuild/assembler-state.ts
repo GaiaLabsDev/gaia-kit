@@ -29,6 +29,9 @@ export class AssemblerState {
   private readonly countedValues: boolean = false;
   /** The values of the plain members written so far, by member index: flags of optional members (`Type?[@N & mask]`) */
   private readonly memberValues: (number | undefined)[] = [];
+  /** A list of plain values of a record member (`Byte[@1]`, `Byte[2]`): the delimiter of the list around the record,
+   * which its raw values clear for its own close and which comes back when it closes */
+  private readonly outerDelimiter?: { value: number | undefined };
 
   constructor(context: Assembler, structType?: string, openTag?: string, saveDelimiter: boolean = false) {
     this.context = context;
@@ -48,6 +51,7 @@ export class AssemblerState {
           throw new Error(`Unknown struct type: ${structType}`);
         }
         this.countedValues = counted && openTag === '[';
+        if (openTag === '[') this.outerDelimiter = { value: this.context.lastDelimiter };
       } else {
         const parentName = this.dbStruct.parent?.replaceAll('-', '_').replaceAll(' ', '_').toLowerCase();
         this.parentStruct = this.root.structs[parentName ?? ''];
@@ -75,6 +79,10 @@ export class AssemblerState {
       this.openBlock = this.context.currentBlock;
       this.openSize = this.context.currentBlock?.size ?? 0;
     }
+  }
+
+  private restoreOuterDelimiter(): void {
+    if (this.outerDelimiter) this.context.lastDelimiter = this.outerDelimiter.value;
   }
 
   /**
@@ -344,7 +352,7 @@ export class AssemblerState {
           const noDelimiter = this.context.lineBuffer[1] === '!';
           this.context.lineBuffer = this.context.lineBuffer.substring(noDelimiter ? 2 : 1).replace(/^[\s,\t]+/, '');
           if (this.openBlock && this.openBlock === this.context.currentBlock) this.openBlock.openList = noDelimiter;
-          if (noDelimiter) return;
+          if (noDelimiter) { this.restoreOuterDelimiter(); return; }
 
           // A typed array (a struct member) closes with its own struct's delimiter only; an untyped one takes it from
           // the structs written in it
@@ -363,6 +371,7 @@ export class AssemblerState {
             }
           }
 
+          this.restoreOuterDelimiter();
           return;
         }
 

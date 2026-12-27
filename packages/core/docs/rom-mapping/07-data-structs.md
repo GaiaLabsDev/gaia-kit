@@ -34,7 +34,7 @@ Every name in `structs.json` and `stringTypes.json` is a type too.
 | `@Type` | 3-byte pointer |
 | `Type[N]` | N items, **hex** |
 | `Type(N)` | Fixed size of N bytes, **hex** (strings) |
-| `Type[@N]` | Struct member: as many items as earlier member N (a `Byte`, `Word` or module number) says, **decimal** index. A list of plain values (`Byte[@1]`) is written on one line: `[ #00, #03 ]` |
+| `Type[@N]` | Struct member: as many items as earlier member N (a `Byte`, `Word` or module number) says, **decimal** index. A list of plain values (`Byte[@1]`) is written on one line: `[ #00, #03 ]`. It has no delimiter of its own and leaves that of the list around its record alone |
 | `Type?[@N & mask]` | Struct member: present only when the value of earlier member N (a `Byte` or `Word`, **decimal** index) AND `mask` (`0x80` or `128`) is non-zero; absent, it takes no bytes and is not written. See [Members by flag bits](#members-by-flag-bits) |
 | `~Type` | Soft: does not replace an existing type |
 | `Type!` | Raw string, see [09](09-strings.md#dictionaries) |

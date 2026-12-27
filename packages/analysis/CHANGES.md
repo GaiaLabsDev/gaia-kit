@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rebuild, structs
+A list of plain values inside a record (`Byte[@0]`, `Byte[2]`) no longer takes away the delimiter of the untyped list the record stands in: when such a record was the last of a delimited list, the rebuild dropped the list's end byte (`02 07 08 09 FF` became `02 07 08 09`). No region that passed before changes.
+Run: `npm test <game>`. Expect: the same PASS as before; a struct with a counted member as the last record of a list now rebuilds byte-exact.
+
 ## 2026-12-27 · rs1-R20 · structs
 A struct member can exist by flag bits of an earlier member: `Type?[@N & mask]` in `types` of structs.json is present when the value of member N (a `Byte` or `Word` of the same record) AND the mask (`0x80` or `128`) is non-zero; an absent member takes no bytes and is not written. Extraction and rebuild both follow the flags, the rebuild those written in the `.asm`. Write a single nested record as `Type[1]?[...]`; a last struct member without a delimiter already runs to the next label or the end of the part. Opt-in: no struct changes by itself (core guide 07, "Members by flag bits").
 Run: add a struct such as `"map_record": { "types": ["Byte", "Byte", "map_colour[1]?[@1 & 0x80]", "map_args"] }` with `json`, then set the part's type with `blocks` and its dry run. Expect: records without the bit read `map_record < #00, #00, [ ... ] >` with no colour, the scratch rebuild is identical, and byte-exact passes.
