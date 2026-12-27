@@ -1,0 +1,121 @@
+/**
+ * Two checks of `audit --sanity` for User's rule that blocks.json describes code and text only, and that assets are
+ * files with a built-in file type (core guide 10, "Types"):
+ *
+ * - `file-types`: file types whose `type` is not built in, or is `Binary` while their view codec or their name says
+ *   what the data is, or contradicts what their view codec reads.
+ * - `asset-parts`: data parts of blocks.json whose struct, or whose name for a plain type (Byte, Word, Binary),
+ *   says graphics, tile map, palette, sprite layout or sound data.
+ *
+ * Both guess from names, so they are `read` checks, and they are kept narrow: a name counts only by whole words
+ * (`PaletteAnimStep` is palette, `pad_profile` is not filler), and a word that marks an index into such data
+ * (ref, pointer, id, index, table, list, load, slot, vram, offset, track, script, ...) takes the part out: a table of
+ * palette numbers is code's data, the palettes are the file. Parts under 16 bytes are left out.
+ */
+import type { SanityCheck, SanityHit, SanityPart } from './sanity.ts';
+
+export interface FileTypeEntry { type?: string; view?: unknown; struct?: string }
+
+/** Words of a name: `PaletteAnimStep`, `sprite-set`, `SpcDriverBlock`, `palettes_026BE8` */
+export function words(name: string): string[] {
+    return name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/** Core's BinType (core guide 10, "Types"); kept here so that this check runs with a core from before Filler and SoundProgram */
+const BUILT_IN_FILE_TYPES = ['Bitmap', 'Tilemap', 'Tileset', 'Palette', 'Sound', 'Music', 'SoundProgram', 'Meta17', 'Spritemap', 'Filler', 'Assembly', 'Patch', 'Transform', 'Binary'];
+
+const has = (w: string[], ...any: string[]) => any.some(a => w.includes(a));
+
+/** Words that say a name is about an index into data, not the data itself */
+const INDEX_WORDS = ['ref', 'refs', 'ptr', 'ptrs', 'pointer', 'pointers', 'id', 'ids', 'index', 'indices', 'table', 'tables', 'list', 'lists',
+    'load', 'loads', 'upload', 'uploads', 'slot', 'slots', 'vram', 'dma', 'address', 'addresses', 'offset', 'offsets', 'count', 'size', 'sizes', 'bank', 'directory', 'dir', 'entry', 'entries',
+    'track', 'tracks', 'script', 'scripts'];
+/** Of those, the words that take a part out by its own name also when its struct says asset: a table of pointers to such data */
+const POINTER_WORDS = ['ref', 'refs', 'ptr', 'ptrs', 'pointer', 'pointers', 'id', 'ids', 'index', 'indices', 'vram', 'dma', 'address', 'addresses', 'offset', 'offsets', 'script', 'scripts'];
+/** Smaller parts are left out: a palette line is 16 bytes, and a few bytes are mostly a value code sets */
+const MIN_PART = 16;
+
+/** The built-in type a name says, or undefined. `strict`: only words that name the data itself, for parts of blocks.json */
+export function typeOfName(name: string, strict: boolean): string | undefined {
+    const w = words(name);
+    if (has(w, 'spc', 'apu') || has(w, 'driver') && (strict || has(w, 'sound', 'audio', 'music'))) return 'SoundProgram';
+    if (has(w, 'filler', 'padding')) return 'Filler';
+    if (has(w, 'palette', 'palettes', 'pal', 'cgram', 'color', 'colors', 'colour', 'colours')) return 'Palette';
+    if (has(w, 'spritemap', 'spritemaps', 'oam') || has(w, 'sprite', 'sprites') && has(w, 'set', 'sets', 'frame', 'frames', 'layout', 'layouts', 'map', 'maps', 'piece', 'pieces')) return 'Spritemap';
+    if (has(w, 'song', 'songs', 'music', 'bgm') || !strict && has(w, 'sequence', 'sequences')) return 'Music';
+    if (has(w, 'sample', 'samples', 'brr', 'sfx') || !strict && has(w, 'sound', 'audio')) return 'Sound';
+    if (has(w, 'metatile', 'metatiles', 'tileset', 'tilesets', 'chipset') || !strict && has(w, 'blocks')) return 'Tileset';
+    if (has(w, 'tilemap', 'tilemaps') || !strict && has(w, 'map', 'maps', 'layer', 'room', 'world', 'stream')) return 'Tilemap';
+    if (has(w, 'gfx', 'graphics', 'bitmap', 'font', 'chr') || !strict && has(w, 'tile', 'tiles', 'sprite', 'sprites')) return 'Bitmap';
+    return undefined;
+}
+
+/** The built-in type a view says, or undefined when the codec is a game's own or reads more than one kind */
+export function typeOfView(view: unknown): string | undefined {
+    if (!view || typeof view !== 'object') return undefined;
+    const { codec, block } = view as { codec?: string; block?: unknown };
+    switch (codec) {
+        case 'snes-planar': case 'mode7-tiles': return 'Bitmap';
+        case 'bgr555': return 'Palette';
+        case 'room-map': case 'mode7-map': return 'Tilemap';
+        case 'metatiles': return 'Tileset';
+        case 'snes-tilemap': return block ? 'Tileset' : 'Tilemap';
+        default: return undefined;
+    }
+}
+
+/** Codecs whose type is certain: a file type of another type contradicts them */
+const CERTAIN_CODECS = new Set(['snes-planar', 'mode7-tiles', 'bgr555', 'room-map', 'mode7-map', 'metatiles']);
+
+export function fileTypeHits(fileTypes: Readonly<Record<string, FileTypeEntry>>): SanityHit[] {
+    const hits: SanityHit[] = [];
+    for (const [name, t] of Object.entries(fileTypes)) {
+        const type = String(t.type), byView = typeOfView(t.view), codec = (t.view as { codec?: string } | undefined)?.codec;
+        if (['Assembly', 'Patch', 'Transform'].includes(type)) continue;
+        if (!BUILT_IN_FILE_TYPES.includes(type) || type === 'Binary') {
+            const want = byView ?? typeOfName(name, false);
+            const why = byView ? `its view (${codec}) reads ${want} data` : want ? `its name says ${want}` : 'not a built-in type';
+            if (want || type !== 'Binary') hits.push({ at: -1, label: name, text: `type ${type}: use ${want ?? 'Binary'} (${why})` });
+        } else if (byView && codec && CERTAIN_CODECS.has(codec) && byView !== type) {
+            hits.push({ at: -1, label: name, text: `type ${type}, but its view (${codec}) reads ${byView} data: use ${byView}` });
+        }
+    }
+    return hits;
+}
+
+const VALUE_TYPE = /^(?:Byte|Word|Binary|Unknown)(?:\[[0-9A-Fa-f]+\]|\([0-9A-Fa-f]+\))?$/;
+
+/** The struct a part type is made of: `&PaletteAnimStep` -> PaletteAnimStep, `sprite-set[4]` -> sprite-set */
+const baseOf = (type: string) => type.replace(/^[~&@]+/, '').replace(/!$/, '').replace(/\$\*?[0-9A-Fa-f$]*$/, '').replace(/[[(].*$/, '');
+
+export function assetPartHits(parts: readonly SanityPart[], structs: Readonly<Record<string, unknown>>): SanityHit[] {
+    const hits: SanityHit[] = [];
+    for (const p of parts) {
+        if (p.end - p.start < MIN_PART || has(words(p.name), ...POINTER_WORDS)) continue;
+        const base = baseOf(p.type);
+        let want: string | undefined, by: string;
+        if (Object.hasOwn(structs, base)) {
+            const w = words(base);
+            if (has(w, ...INDEX_WORDS)) continue;
+            want = typeOfName(base, true); by = `struct ${base}`;
+        } else if (VALUE_TYPE.test(p.type)) {
+            const w = words(p.name);
+            if (has(w, ...INDEX_WORDS)) continue;
+            want = typeOfName(p.name, true); by = `name, ${p.type}`;
+        } else continue;
+        if (want) hits.push({ at: p.start, label: p.name, text: `${p.end - p.start} bytes, ${want} data by its ${by}` });
+    }
+    return hits;
+}
+
+/** The two checks, for mapSanity */
+export function assetChecks(parts: readonly SanityPart[], structs: Readonly<Record<string, unknown>>, fileTypes: Readonly<Record<string, FileTypeEntry>> | undefined): SanityCheck[] {
+    return [
+        { id: 'file-types', level: 'read', what: 'file type(s) without the built-in type their view or name says', hits: fileTypeHits(fileTypes ?? {}),
+            why: 'The ROM explorer and the metrics sort, show and count files by `type`: a Binary type shows tiles, maps or sound as hex. The type changes no byte.',
+            fix: 'Set the built-in type (core guide 10, "Types") with `json`: { "file": "fileTypes", "path": ["<name>", "type"], "set": "<type>" }. A guess from the name that is wrong: leave it Binary and say in the note what it is.' },
+        { id: 'asset-parts', level: 'read', what: 'data part(s) in blocks.json that look like graphics, map, palette or sound data', hits: assetPartHits(parts, structs),
+            why: 'User\'s rule: blocks describe code and text. Assets are files with a file type, so a program can show and edit them (core guide 07 and 10).',
+            fix: 'Read the part. Asset data: make it a file (`to-file` of `blocks`) with a file type of the right built-in type; a format with an edge case gets a codec or a struct file type. Game logic that only names such data (a table of palette numbers): leave it, and say so in its part note.' },
+    ];
+}
