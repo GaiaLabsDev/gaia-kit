@@ -28,7 +28,9 @@ import { buildMap, hasStarted, isFiller, readMapInput } from './map.ts';
 import type { MapInput, RomMap } from './map.ts';
 import { currentReviews, readReviews } from './review.ts';
 import { inlineTablesPath, readInlineTables } from './inline-tables.ts';
-import { readTraces } from './trace.ts';
+import { readTraces, traceFiles, tracesDir } from './trace.ts';
+import { checkFillers } from './filler-check.ts';
+import type { FillerCheck } from './filler-check.ts';
 
 export const METRICS_FORMAT = 2;
 /** Bytes of one cell of the map picture (`cells`), and the longest list of data without a reference in a report */
@@ -84,8 +86,10 @@ export interface MetricsReport {
         conflicts: { name: string; why: string }[];
         /** The largest ones; `unreferenced` has the totals */
         unreferencedData: Omit<Finding, 'why'>[];
-        /** Filler with more than one byte value, which counts as Binary */
+        /** Filler with more than one byte value, which counts as Binary: those without a check that passes */
         mixedFillers: string[];
+        /** Every filler with more than one byte value, and whether its `Checked filler:` note passes (filler-check.ts) */
+        fillerChecks?: FillerCheck[];
         /** Format 2: undocumented units, the most referenced first and then the largest, and those that miss nothing but the floor of their note (the largest first) */
         undocumented?: DocumentedPlace[];
         thinNotes?: DocumentedPlace[];
@@ -112,8 +116,11 @@ export function mixedFillers(map: RomMap, rom: Uint8Array): string[] {
     return mixed.sort();
 }
 
-/** The map of a region. With the ROM, filler that is no filler counts as Binary; without it (null) every filler is believed. */
-export function mapOf(project: Project, rom: Uint8Array | null, size = rom?.length): RomMap & { mixed: string[] } {
+/**
+ * The map of a region. With the ROM, filler that is no filler counts as Binary, unless its note names traces that show
+ * nobody uses it (filler-check.ts); without the ROM (null) every filler is believed.
+ */
+export function mapOf(project: Project, rom: Uint8Array | null, size = rom?.length, options: { traces?: string } = {}): RomMap & { mixed: string[]; fillerChecks: FillerCheck[] } {
     let input: MapInput;
     const length = size ?? romSizeOf(project);
     if (project.game) input = readMapInput(project.game.folder, project.region, length);
@@ -123,8 +130,21 @@ export function mapOf(project: Project, rom: Uint8Array | null, size = rom?.leng
         const config = read('config.json');
         input = { memoryMode: project.memoryMode, size: length, blocks: read('blocks.json'), files: read('files.json'), types: read('types.json'), names, extendedHeader: config.developerId === 51 };
     }
-    const map = buildMap(input), mixed = rom ? mixedFillers(map, rom) : [];
-    return { ...(mixed.length ? buildMap({ ...input, mixedFillers: new Set(mixed) }) : map), mixed };
+    const map = buildMap(input), all = rom ? mixedFillers(map, rom) : [];
+    let fillerChecks: FillerCheck[] = [];
+    if (rom && all.length) {
+        const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes'), own = (notes: Record<string, string>, key: string) => Object.hasOwn(notes, key) && typeof notes[key] === 'string' ? notes[key] : undefined;
+        const partsOf = new Map<string, number>();
+        for (const e of map.entries) if (e.source === 'part') partsOf.set(e.owner, (partsOf.get(e.owner) ?? 0) + 1);
+        fillerChecks = checkFillers({
+            map, mixed: all, region: project.region, sha1: createHash('sha1').update(rom).digest('hex'),
+            traces: traceFiles(options.traces === undefined ? tracesDir(project) : resolve(options.traces)),
+            // as for Documented: its part note, or the block note of a file or of a block of one part
+            noteOf: e => own(partNotes, e.name) ?? (e.source === 'file' || partsOf.get(e.owner) === 1 ? own(blockNotes, e.owner) : undefined),
+        });
+    }
+    const counted = new Set(fillerChecks.filter(c => c.counted).map(c => c.name)), mixed = all.filter(name => !counted.has(name));
+    return { ...(mixed.length ? buildMap({ ...input, mixedFillers: new Set(mixed) }) : map), mixed, fillerChecks };
 }
 
 /** Size of the ROM as game.json has it, else up to the last mapped byte */
@@ -204,7 +224,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     // the evidence goes by address: without the tags every routine would count as not reached
     const lines = [...tree.files.values()].flatMap(f => f.units).filter(u => u.instructions > 0);
     if (lines.length && !lines.some(u => u.body.some(l => /;\s*\{\d+\}/.test(l)))) throw new Error(`${project.extracted}/ has no address tags: run ${project.commands.extractTagged}`);
-    const map = mapOf(project, rom), loRom = project.memoryMode === 'Lo';
+    const map = mapOf(project, rom, rom.length, options), loRom = project.memoryMode === 'Lo';
 
     const offsets = new Map<string, number>();
     for (const e of map.entries) if (e.source === 'part') offsets.set(e.name, e.start);
@@ -347,6 +367,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             disputed: evidence.disputed, unfit: evidence.unfit, conflicts,
             unreferencedData: evidence.unreferenced.slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
             mixedFillers: map.mixed,
+            ...(map.fillerChecks.length ? { fillerChecks: map.fillerChecks } : {}),
             undocumented: documented.undocumented, thinNotes: documented.thinNotes, onlyName: documented.onlyName,
         },
         unreferenced: { places: evidence.unreferenced.length, bytes: evidence.unreferenced.reduce((n, f) => n + f.bytes, 0) },
@@ -399,7 +420,9 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     list('Reached, but the range does not fit the type', r.lists.unfit);
     list('Names that mean something else in the other region', r.lists.conflicts);
     list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes. Mostly the map lacks a link: a pointer that is still a number, or a chain`, r.lists.unreferencedData, r.unreferenced.places);
-    list('Filler with more than one value, counted as Binary', r.lists.mixedFillers.map(name => ({ name })));
+    const why = new Map((r.lists.fillerChecks ?? []).map(c => [c.name, c]));
+    list('Filler with more than one value, counted as Binary: its note lacks "Checked filler: <trace>.json", or a trace speaks against it', r.lists.mixedFillers.map(name => ({ name, why: why.get(name)?.why })));
+    list('Filler with more than one value that traces show nobody uses, counted as mapped', (r.lists.fillerChecks ?? []).filter(c => c.counted).map(({ name, why: text }) => ({ name, why: text })));
     if (d.ofUnits) {
         // a report from before the references has no refs: its list is the largest first
         const ranked = (r.lists.undocumented ?? []).some(p => p.refs !== undefined) ? 'the most referenced first, then the largest' : 'the largest first';
