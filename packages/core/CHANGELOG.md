@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 (2026-12-27)
 
 - views: `sprite-frames` reads the sprite files of the Quintet games into the new view `sprites`: figures, their pieces and animations. It only reads
 - views: `snes-brr` shows a BRR sample as the new view `sample`, with its loop. Unchanged sounds come back as the same bytes; changed ones are refused, as there is no encoder yet
