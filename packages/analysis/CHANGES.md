@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R22, rs1-R23 · blocks, labels
+Core names the target of a labels.json entry only when it lies less than 0x380 bytes past a label; farther it stays a number (a silent `#$D420`, a bare `AF00` in a struct member that the rebuild cannot read, or changed bytes for `^`). The `blocks` dry run now refuses a `labels` entry (`$XX`, `""`, `^`, `*`, `<`, `>`) whose target is that far, and names what to write: the text itself (`&part+N`), a rewrites entry from the exact target to the label, or for the bank the offset of the label (`^0E4A20`). Core guides 08 ("Far targets") and 10 say the same.
+Run: a dry run of `{ "op": "labels", "set": { "22616": "$1C" } }` on rs1 jp. Expect: the error `labels 22616: $1C:D420 is item_technique_names+A00, 0xA00 bytes past the nearest label; core prints it as a number. Write "&item_technique_names+A00", or a rewrites entry 939040 -> 936480`.
+
 ## 2026-12-27 · metrics
 A fourth number, **Documented**: the share of mapped bytes whose routine, part or file has a name of its own, a part note above the floor (15 words or more, 5 words beyond its label, no TODO or `??`, not one of more than 10 notes that begin alike) and, in a routine of more than 16 instructions, a comment on one instruction of each 8. Block notes count nothing. It starts low in every game and says nothing about whether the notes are right (guide 04, "Documented"). The report is format 2 and lists the undocumented units, the largest first, and the thin notes; `audit` counts the notes below the floor. A drop only warns.
 Run: `npm run metrics <game> <region>`. Expect: `documented N %` in the first line, a `Documented` line with what the units miss, and the lists "Undocumented, the largest first" and "Thin notes".

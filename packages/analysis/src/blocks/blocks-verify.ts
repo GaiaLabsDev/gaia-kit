@@ -36,6 +36,7 @@ import type { AsmTree } from '../lib/asm-index.ts';
 import { findOverruns, opcodeTable } from '../lib/overruns.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
 import type { MemoryMode, Project } from '../project.ts';
+import { farLabelEntries, labelLocations } from './label-reach.ts';
 
 /**
  * SNES addresses of file offsets. LoROM: $BB:8000-FFFF is offset (BB & $7F) * $8000. HiROM: the low 22 bits are the
@@ -279,6 +280,21 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     return { tree, assets, rom, failure: grew(failure), exact, exactFailure: grew(exactFailure) };
 }
 
+/** labels.json entries the change sets whose target is too far from every label for core to name it (rs1-R22, rs1-R23). */
+function farLabels(project: Project, db: DbGameRomModule, before: Snapshot | null, after: Snapshot, tree: AsmTree, report: VerifyReport): void {
+    try {
+        const old = before?.labels ?? db.labels as Record<string, string> ?? {};
+        const now = after.labels ?? db.labels as Record<string, string> ?? {};
+        const changed = Object.entries(now).filter(([k, v]) => old[k] !== v);
+        if (!changed.length) return;
+        const rom = new Uint8Array(readFileSync(project.romPath()));
+        const names = (after.module?.names ?? db.names) as Record<string, string> | undefined;
+        const labels = labelLocations(partStarts(before ?? after, after, db.files as Snapshot['files']), names, tree.labels.keys());
+        const maxRange = project.core.BlockReaderConstants.REF_SEARCH_MAX_RANGE;
+        report.errors.push(...farLabelEntries(changed, rom, db.config.memoryMode as MemoryMode, labels, after.rewrites ?? db.rewrites ?? {}, maxRange));
+    } catch { /* a target that cannot be computed: nothing to say */ }
+}
+
 /**
  * A project whose current blocks do not extract or rebuild: there is nothing to compare with, so the new state alone must
  * extract, rebuild and pass the byte-exact test. Any error of the new state is reported, so that a dry run shows what is
@@ -294,6 +310,7 @@ async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapsho
         report.errors.push(`the new state does not extract yet: ${error instanceof Error ? error.message : error}`);
         return;
     }
+    farLabels(project, db, null, after, a.tree, report);
     if (a.failure) {
         report.errors.push(`the new state does not rebuild yet: ${a.failure}`);
         const binaryHint = missingBinaryTargets(a.tree, a.failure, after.files ?? db.files as Snapshot['files']);
@@ -442,6 +459,8 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             report.errors.push(`extraction with the new blocks failed: ${error instanceof Error ? error.message : error}`);
             return report;
         }
+
+        farLabels(project, db, before, after, a.tree, report);
 
         // ---------------------------------------------------------------- rebuild
         if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);
