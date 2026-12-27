@@ -179,10 +179,35 @@ export const db: DbGameRomModule = { /* ... */ memberTypes: { MapPointer: { size
 | `size` | Bytes in the ROM |
 | `target` | Type of what a reference leads to, for extraction (a struct or `Binary`); leave it out when the targets are parts or files already |
 | `read(rom, position, context)` | Extraction: `{ target }`, a ROM location written as `!label`, or a plain number |
-| `write(target, position, context)` | Rebuild of `!label`: the bytes, as they go in the ROM. `target.location` is where the label is in the ROM, `target.size` the size of the file the label names. Throw for a target the game cannot reach |
+| `write(target, position, context)` | Rebuild of `!label`: the bytes, as they go in the ROM. `target.location` is where the label is in the ROM, `target.size` the size in bytes, as built, of the file or the blocks.json part (or block) the label names; none for another label or `!label+N`. Throw for a target the game cannot reach |
 | `encode(value)` | Optional: the bytes of a plain number (`#$0047`); without it a number is written little-endian |
 
-`context` holds `part.location` (the start of the blocks.json part that holds the value, so a table's start), `members` (extraction: the members of the struct read before it, numbers or `{ target }`), `pinned` (`pinnedLayout`), `memoryMode`, and `address(location)`, the CPU address the rebuild writes for a 3-byte pointer.
+`context` holds `part.location` (the start of the blocks.json part that holds the value, so a table's start), `members` (extraction: the members of the struct read before it, numbers or `{ target }`), `pinned` (`pinnedLayout`), `memoryMode`, `address(location)`, the CPU address the rebuild writes for a 3-byte pointer, and `locationOf(label)`, the ROM location of a label of the map being read or built.
+
+**An offset into a table that does not hold it** (a text id that is a byte offset into a pointer table, evermore-R14, R12): count from `context.locationOf('<table>')`, on both sides. On read it knows the names of `names/*.json`, the blocks and parts of `blocks.json` and the files of `files.json`; on write every label of the build. A label it does not know stops the extraction or the build with `Member type <type> ...: locationOf('<label>'): no ...`, naming both.
+
+```js
+TextId: {
+  size: 2,
+  read: (rom, p, { locationOf }) => ({ target: locationOf('text_pointer_table') + (rom[p] | rom[p + 1] << 8) }),
+  write: (target, p, { locationOf }) => { const id = target.location - locationOf('text_pointer_table'); return [id & 0xFF, id >> 8]; },
+},
+```
+
+The value then reads `!text_pointer_table+1A4` or `!<label of that entry>`, and moves with the table.
+
+**A size word before a list part** (evermore-R13): read returns `{ target: position + 2 }`, the part that follows; write returns `target.size`, which is the size of that part as built, so an item added to the list changes the word. Throw when `target.size` is undefined: the label is then not that of a file, block or part.
+
+```js
+SizeOfNext: {
+  size: 2, target: 'Binary',
+  read: (rom, p) => ({ target: p + 2 }),
+  write: (target, p) => {
+    if (target.location !== p + 2 || target.size === undefined || target.size > 0xFFFF) throw new Error(`size word at ${p.toString(16)}: not a part or file of at most 65,535 bytes that follows it`);
+    return [target.size & 0xFF, target.size >> 8];
+  },
+},
+```
 
 Core cuts Binary data at a pointer's target only when it knows the target before it reads that data. A target with `target: 'Binary'` (or a built-in `@Binary`) that lies before its pointer gets no label, and the rebuild fails with `Unknown label '!chunk_008000.binary_00BBFD'`. Give such targets a `types` entry of `"Binary"`, in the same `blocks` spec as the op that types the pointers; the dry run lists the entries it needs, ready to copy.
 
