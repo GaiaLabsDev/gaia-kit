@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.7 (2026-12-27)
+
+- Release core 1.0.24
+- metrics: a call to a routine of inlineTables.json counts as a reference of its table in the undocumented order
+- Pointer tables and structs stay asm, so that patches can override them
+- metrics: a label that the list before it runs on into has a reference
+- metrics, census: routines that take the table after their call
+- metrics: mixed filler counts as mapped once a trace check passes (terranigma-F3)
+- extraction: an empty run-to-end last member reads nothing behind its part
+- Bank check: a COP bank operand of the same label guarantees its 2-byte operand
+- blocks: refuse labels entries of the wrong operand size or with no label
+- metrics: give a codec that needs the ROM the ROM and the file's offset
+- metrics: rank undocumented units by references, then by size
+- analysis: name the growth place for LoROM chunks larger than a page
+- metrics: list the units that miss only a name
+- audit --sanity: asset-parts says to move tables of numbers to files
+
 ## 0.2.6 (2026-12-27)
 
 - Release core 1.0.23
