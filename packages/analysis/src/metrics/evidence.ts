@@ -68,7 +68,7 @@ export interface EvidenceUnit { label: string; file: string; start: number; end:
 
 interface Target { label: string; form: RefForm }
 interface Instruction { at: number; op: number; text: string; refs: Target[]; end: number; unit: number }
-interface Unit { label: string; file: string; start: number; end: number; code: boolean; refs: Target[]; first: number[]; strange: string | null; asset: string | null; text?: boolean }
+interface Unit { label: string; file: string; start: number; end: number; code: boolean; refs: Target[]; first: number[]; strange: string | null; asset: string | null; text?: boolean; runsOn?: boolean }
 
 const TAGGED = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/, SUB = /^\s{2}(\w+):\s*(?:;.*)?$/;
 /** BRA, BRL, JMP, JML, RTI, RTS, RTL, STP */
@@ -99,6 +99,24 @@ export function strangeText(body: readonly string[], strings: EvidenceInput['str
     return null;
 }
 
+/**
+ * Whether a unit's bytes have no end of their own, so that a reader goes on into whatever follows: its last line closes a
+ * list with `]!` on a line of its own (no delimiter written) after a record that is not a bare number, or its text ends in
+ * `[>]`. A list closed with `]`, text with its end, and a list whose last line before `]!` is a number such as `#FF` (core
+ * spells the delimiter as a value there) do not
+ */
+export function runsOn(body: readonly string[], strings: EvidenceInput['strings']): boolean {
+    const lines = body.map((raw, i) => (i === 0 ? raw.slice(raw.search(/\s|$/)) : raw).trim()).map((line, i) => ({ line, i })).filter(({ line }) => line && !line.startsWith(';'));
+    const last = lines.at(-1);
+    if (!last) return false;
+    if (/^\]!(\s*;.*)?$/.test(last.line)) {
+        const before = lines.at(-2);
+        return !!before && before.i > 0 && !/^[#$][\w$]*(\s*;.*)?$/.test(before.line);
+    }
+    const m = /\[>\](.)\s*(;.*)?$/.exec(last.line);
+    return !!m && strings.some(s => s.delimiter === m[1]);
+}
+
 export function collectEvidence(input: EvidenceInput): Evidence {
     const { tree, rom, map, loRom, offsets } = input, size = rom.length;
     const state = new Uint8Array(size), disputed: Finding[] = [], unfit: Finding[] = [], unreferenced: Finding[] = [];
@@ -127,7 +145,7 @@ export function collectEvidence(input: EvidenceInput): Evidence {
             }
         }
         const u: Unit = { label: unit.label, file, start, end: start, code: unit.kind === 'code', refs: [], first: [], strange: strangeText([unit.body[0].slice(unit.label.length), ...unit.body.slice(1)], input.strings), asset,
-            text: input.strings.some(t => unit.body[0].slice(unit.label.length).trimStart().startsWith(t.delimiter)) };
+            text: input.strings.some(t => unit.body[0].slice(unit.label.length).trimStart().startsWith(t.delimiter)), runsOn: runsOn(unit.body, input.strings) };
         const index = units.length, text = unit.body[0].slice(unit.label.length).trimStart().startsWith('`');
         const waiting: string[] = [];
         let after = false;   // the line before was an instruction
@@ -284,6 +302,14 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     for (const u of units) note(u.asset ?? u.label, u.refs);
     for (const i of code.values()) note(units[i.unit].asset ?? units[i.unit].label, i.refs);
     for (const [first, rest] of input.chains) if (named.has(first)) for (const name of rest) named.add(name);
+    // a list without its delimiter runs on into the label right after it in the same part, and text without its end into
+    // the next string: the reader of the one reads the other (rs1-R25). A reference from inside a label's own range still
+    // names nothing
+    const partStarts = new Set(parts.map(p => p.start));
+    for (const [i, u] of units.entries()) {
+        const before = units[i - 1];
+        if (before?.runsOn && !before.code && !before.asset && !u.asset && (!before.text || u.text) && before.file === u.file && before.start >= 0 && before.end === u.start && !partStarts.has(u.start)) named.add(u.label);
+    }
     const open = (from: number, to: number) => { let n = 0; for (let at = from; at < to; at++) if (map.typed[at] && !isCode[at] && state[at] === NOTHING) n++; return n; };
     for (const u of units) if (u.start >= 0 && !named.has(u.label)) { const bytes = open(u.start, u.end); if (bytes) unreferenced.push({ name: u.label, at: u.start, bytes, why: 'nothing refers to it' }); }
     for (const f of assets.values()) if (!named.has(f.name)) { const bytes = f.ranges.reduce((n, [s, e]) => n + open(s, e), 0); if (bytes) unreferenced.push({ name: f.name, at: f.start, bytes, why: 'nothing refers to it' }); }

@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R25 · metrics
+"Typed data that nothing refers to" no longer lists a label that the label before it, in the same part, runs on into: a list closed with `]!` on a line of its own (no delimiter, such as a script that ends without its end command), or text that ends in `[>]` with a string right after it. A loop head that only its own loop and the script before it reach is no longer a missing link. A list closed with `]`, a list whose last line before `]!` is a number such as `#FF` (the delimiter spelled as a value), the first label of a part, and a reference from inside the label's own range still count as nothing. Only the list changes; Accuracy does not.
+Run: `npm run metrics rs1 jp -- --top=300`. Expect: none of the loop heads of event_scripts.asm under "Typed data that nothing refers to" (the 48, such as event_script_0E8183, event_shop_list_build at 0EBAE5 and event_script_0ED7AB, and 7 more of the same kind: 130 entries become 75); no game's count there grows.
+
 ## 2026-12-27 · rebuild, structs
 A list of plain values inside a record (`Byte[@0]`, `Byte[2]`) no longer takes away the delimiter of the untyped list the record stands in: when such a record was the last of a delimited list, the rebuild dropped the list's end byte (`02 07 08 09 FF` became `02 07 08 09`). No region that passed before changes.
 Run: `npm test <game>`. Expect: the same PASS as before; a struct with a counted member as the last record of a list now rebuilds byte-exact.
