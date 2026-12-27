@@ -103,6 +103,7 @@ const TAG_AT = /;\s*\{\d+\}\s*(.*)$/;
 const IDENT_TOKEN = /(?<![A-Za-z0-9_.])([&@^*!]?)([A-Za-z_][A-Za-z0-9_]*)(?:\.([A-Za-z_][A-Za-z0-9_]*))?/g;
 const BRANCHES = new Set(['BRA', 'BRL', 'BCC', 'BCS', 'BEQ', 'BNE', 'BMI', 'BPL', 'BVC', 'BVS', 'PER']);
 const LONG_JUMPS = new Set(['JSL', 'JML']);
+const MIRROR_SUFFIX = /^b(00|40|80|C0)$/i;
 
 /** An auto-generated label: lower-case prefix and a six-digit file offset (`code_0064F8`, `loc_006512`, `unk2_009B39`). */
 export const AUTO_LABEL = /^[a-z][a-z0-9_]*_[0-9A-F]{6}$/;
@@ -206,8 +207,11 @@ export function refsOfLine(line: string, labels: ReadonlyMap<string, LabelInfo>,
     let m: RegExpExecArray | null;
     while ((m = IDENT_TOKEN.exec(code)) !== null) {
         const sigil = m[1];
-        const qualifier = m[3] !== undefined ? m[2] : null;
-        const label = m[3] !== undefined ? m[3] : m[2];
+        // `label.b80` is the label through another bank mirror (core writes `.b00`, `.b40`, `.b80`, `.bC0`), not a label
+        // `b80` of a block `label`; `block.label.b80` needs nothing, because the suffix after a second dot is never read
+        const mirror = m[3] !== undefined && MIRROR_SUFFIX.test(m[3]) && !labels.has(m[3]) && labels.has(m[2]);
+        const qualifier = m[3] !== undefined && !mirror ? m[2] : null;
+        const label = m[3] !== undefined && !mirror ? m[3] : m[2];
         if (mnem !== null && m.index === code.indexOf(mnem) && !sigil && qualifier === null) continue; // the mnemonic itself
         // the command of `COP [SpawnListAppend] ( ... )` is a name of copdef.json, not a reference, also where a routine
         // has the same name
