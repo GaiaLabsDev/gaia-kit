@@ -21,7 +21,7 @@ import { matchUnits, portSide } from '../port/port.ts';
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 import type { Finding } from './evidence.ts';
-import { measureDocumented } from './documented.ts';
+import { measureDocumented, namedThroughParent } from './documented.ts';
 import type { DocumentedCount, DocumentedPlace } from './documented.ts';
 import { checkFiles } from './files.ts';
 import { buildMap, hasStarted, isFiller, readMapInput } from './map.ts';
@@ -39,7 +39,7 @@ const UNREFERENCED_MAX = 100;
 
 export interface GroupMetrics {
     bytes: number; mapped: number; verified: number;
-    /** Top-level labels with a name of their own, of all */
+    /** Top-level labels with a name of their own, or a leaf of an explained data table (blazer-F4), of all */
     named: number; of: number;
     /** Routines (top-level code labels) with a part note, of all */
     noted: number; routines: number;
@@ -328,6 +328,8 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
 
     // ---- names and notes. Labels inside a file of files.json are the game's data format, not something to name
     const assets = new Set(map.entries.filter(e => e.source === 'file').map(e => e.name)), blockGroup = new Map(map.entries.filter(e => e.source === 'part').map(e => [e.owner, e.group]));
+    // blazer-F4: a leaf of an explained data table counts as named through the table
+    const through = namedThroughParent(map, evidence.units, tree, documented.explained);
     const named = { labels: 0, of: 0 }, described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
     for (const [block] of blockGroup) { described.ofBlocks++; if (blockNotes[block] !== undefined) described.blocks++; }
     for (const file of tree.files.values()) {
@@ -335,7 +337,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         const g = group(blockGroup.get(file.name) ?? file.group);
         for (const u of file.units) {
             named.of++; g.of++;
-            if (!AUTO_LABEL.test(u.label)) { named.labels++; g.named++; }
+            if (!AUTO_LABEL.test(u.label) || through.has(`${file.name}\n${u.label}`)) { named.labels++; g.named++; }
             if (u.kind !== 'code') continue;
             described.ofRoutines++; g.routines++;
             if (partNotes[u.label] !== undefined) { described.routines++; g.noted++; }

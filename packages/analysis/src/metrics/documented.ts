@@ -6,8 +6,13 @@
  *   - a part note above the floor of `audit` (audit/note-floor.ts); a file may have it as its block note,
  *   - for a routine of more than COMMENT_FROM instructions: a line comment for each COMMENT_EVERY instructions.
  *
+ * A short code piece may count through its parent instead (blazer-F5, `PIECE_MAX`): see `measureDocumented`. A leaf of an
+ * explained data table (`namedThroughParent`, blazer-F4) counts through the table.
+ *
  * Block notes of blocks.json and notes on sub-labels count nothing. The metric measures that the explaining was done,
  * never that it is right: that is what Accuracy and reviews are for.
+ *
+ * `namedThroughParent` gives Named (metrics.ts) the leaves of explained tables, which count as named (blazer-F4) and documented.
  */
 import type { AsmTree } from '../lib/asm-index.ts';
 import { AUTO_LABEL } from '../lib/asm-index.ts';
@@ -18,6 +23,8 @@ import type { RomMap } from './map.ts';
 /** A routine of more than COMMENT_FROM instructions needs one commented instruction for each COMMENT_EVERY */
 export const COMMENT_FROM = 16;
 export const COMMENT_EVERY = 8;
+/** A code piece of at most PIECE_MAX instructions can count as documented through its parent (blazer-F5) */
+export const PIECE_MAX = 6;
 /** The longest lists of a report */
 export const DOCUMENTED_LIST_MAX = 100;
 
@@ -50,6 +57,8 @@ export interface DocumentedResult {
     onlyName: DocumentedPlace[];
     /** For each byte 1 when it counts as documented */
     byte: Uint8Array;
+    /** Whether a part's own label has a name of its own and a note that counts, by the test of the units. Not in the report */
+    explained: (part: string) => boolean;
 }
 
 export interface DocumentedInput {
@@ -70,6 +79,17 @@ export function commentProblem(instructions: number, commented: number, every = 
     return `${commented} of ${instructions} instructions have a comment, the floor is ${Math.ceil(instructions / every)}`;
 }
 
+/**
+ * Documented, unit by unit. A code unit that fails its own test still counts (blazer-F5) when all of these hold:
+ *
+ *   - it has PIECE_MAX instructions or fewer, and lies in the span of a parent. A parent is a code unit that passes the
+ *     whole test on its own (name, note above the floor, comments). Its span is the parent and the units right after it
+ *     in the same part of blocks.json that are code pieces (code of PIECE_MAX instructions or fewer that fails its own
+ *     test) or data with a generated name (an inline table); any other unit, and the end of the part, ends the span;
+ *   - only the parent reaches it: every reference to its label or its sub-labels (calls, jumps, branches, table entries)
+ *     comes from a unit of that span. One reference from anywhere else, and it needs its own name and note. Falling
+ *     through into it from the unit before needs no reference.
+ */
 export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references }: DocumentedInput): DocumentedResult {
     const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
     for (const [i, u] of units.entries()) if (u.start >= 0) unitAt.fill(i, u.start, Math.min(u.end, size));
@@ -94,6 +114,17 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         placeAt[at] = place.index;
     }
 
+    // blazer-F5: the part of each place, and who refers to a label
+    const partAt = new Int32Array(size).fill(-1);
+    for (const [i, e] of map.entries.entries()) if (e.source === 'part') partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
+    const placeOf = new Map<string, number>();
+    for (const [i, p] of list.entries()) if (p.asmKey !== null) placeOf.set(p.asmKey, i);
+    const callers = new Map<string, Set<string>>();
+    for (const r of tree.refs) {
+        const top = tree.labels.get(r.to)?.top ?? r.to, key = `${r.toFile}\n${top}`, from = `${r.fileName}\n${r.fromLabel}`;
+        if (from !== key) (callers.get(key) ?? callers.set(key, new Set()).get(key)!).add(from);
+    }
+
     // as in audit: a block note explains a part only when the part is the whole block, and a file has its own as block note
     const partsOf = new Map<string, number>(), blockOf = new Map<string, string>();
     for (const e of map.entries) if (e.source === 'part') { partsOf.set(e.owner, (partsOf.get(e.owner) ?? 0) + 1); blockOf.set(e.name, e.owner); }
@@ -101,24 +132,50 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const own = (notes: Readonly<Record<string, string>>, key: string | undefined) => key !== undefined && Object.hasOwn(notes, key) && typeof notes[key] === 'string' ? notes[key] : undefined;
     const noteOf = (p: Place) => own(partNotes, p.name) ?? own(blockNotes, p.file ? p.name : wholeBlock(p.name));
     const templates = templateLeads(list.map(noteOf).filter((n): n is string => typeof n === 'string'));
+    const noteCounts = (note: string | undefined, name: string) => typeof note === 'string' && !!note.trim() && noteProblem(note, name, templates) === null;
+    const explained = (part: string) => !AUTO_LABEL.test(part) && noteCounts(own(partNotes, part) ?? own(blockNotes, wholeBlock(part)), part);
     const count: DocumentedCount = {
         bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 },
         missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
     };
+    // first each unit on its own, then the pieces whose parent passes on its own
     const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [], onlyName: DocumentedPlace[] = [];
-    for (const [i, p] of list.entries()) {
-        const why: string[] = [], note = noteOf(p), unnamed = AUTO_LABEL.test(p.name);
-        if (unnamed) { why.push('no name of its own'); count.missing.name++; }
-        let thin: string | null = null;
-        if (typeof note !== 'string' || !note.trim()) { why.push('no part note'); count.missing.note++; }
-        else if ((thin = noteProblem(note, p.name, templates))) { why.push(thin); count.missing.thinNote++; }
+    const missed = list.map(p => {
+        const why: string[] = [], note = noteOf(p), flags = { name: false, note: false, thin: null as string | null, comments: false };
+        if (AUTO_LABEL.test(p.name)) { why.push('no name of its own'); flags.name = true; }
+        if (typeof note !== 'string' || !note.trim()) { why.push('no part note'); flags.note = true; }
+        else if ((flags.thin = noteProblem(note, p.name, templates))) why.push(flags.thin);
         if (p.code) {
             const a = p.asmKey ? asm.get(p.asmKey) : undefined, problem = commentProblem(a?.instructions ?? 0, a?.commented ?? 0, comments.every, comments.from);
-            if (problem) { why.push(problem); count.missing.comments++; }
+            if (problem) { why.push(problem); flags.comments = true; }
         }
+        return { why, ...flags };
+    });
+    // the span of each parent: in address order, a unit of the asm in a part either is a parent, goes on its span, or ends it
+    const spanOf = new Int32Array(list.length).fill(-1), current = new Map<number, number>();
+    const piece = (i: number) => { const p = list[i], a = p.asmKey ? asm.get(p.asmKey) : undefined; return p.code && a !== undefined && a.instructions <= PIECE_MAX && missed[i].why.length > 0; };
+    for (const [i, p] of list.entries()) {
+        const part = partAt[p.at];
+        if (part < 0 || p.file || p.asmKey === null) continue;
+        if (p.code && missed[i].why.length === 0) current.set(part, i);
+        else if (!(piece(i) || (!p.code && missed[i].name))) current.delete(part);
+        if (current.has(part)) spanOf[i] = current.get(part)!;
+    }
+    const throughParent = (i: number) => {
+        const parent = spanOf[i];
+        return parent >= 0 && parent !== i && piece(i) && [...callers.get(list[i].asmKey!) ?? []].every(from => { const at = placeOf.get(from); return at !== undefined && spanOf[at] === parent; });
+    };
+    // blazer-F4: a leaf of an explained data table, by the same rule as Named
+    const leaves = namedThroughParent(map, units, tree, explained);
+    for (const [i, p] of list.entries()) {
+        const { why, thin } = missed[i], unnamed = missed[i].name;
         const side = p.code ? count.code : count.data;
         side.of += p.bytes; count.of += p.bytes;
-        if (!why.length) { good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes; continue; }
+        if (!why.length || throughParent(i) || (p.asmKey !== null && leaves.has(p.asmKey))) { good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes; continue; }
+        if (missed[i].name) count.missing.name++;
+        if (missed[i].note) count.missing.note++;
+        if (thin) count.missing.thinNote++;
+        if (missed[i].comments) count.missing.comments++;
         const place: DocumentedPlace = { name: p.name, at: p.at, bytes: p.bytes, why: why.join('; '), ...(references ? { refs: references.get(p.name) ?? 0 } : {}) };
         undocumented.push(place);
         if (thin && why.length === 1) count.thin++, thinNotes.push({ ...place, why: thin });
@@ -130,5 +187,34 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     // (most files and tables of a fresh map), the largest, which is the most bytes for one note (blazer-F2)
     const largest = (a: DocumentedPlace, b: DocumentedPlace) => b.bytes - a.bytes || a.at - b.at;
     const reached = (a: DocumentedPlace, b: DocumentedPlace) => (b.refs ?? 0) - (a.refs ?? 0) || largest(a, b);
-    return { count, undocumented: undocumented.sort(reached).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), onlyName: onlyName.sort(reached).slice(0, DOCUMENTED_LIST_MAX), byte };
+    return { count, undocumented: undocumented.sort(reached).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), onlyName: onlyName.sort(reached).slice(0, DOCUMENTED_LIST_MAX), byte, explained };
+}
+
+/**
+ * blazer-F4: the top-level labels that count as named through their parent, as `<asm file>\n<label>`. Such a label
+ *
+ *   - has a generated name (`word_0680C5`) and is no code label,
+ *   - starts inside a data part: its offset lies in [start, end) of a part of blocks.json whose type is not `Code`, and
+ *     it is not the part's own label,
+ *   - and that part is explained: its own label has a name of its own and a note that counts (`explained`).
+ *
+ * The leaves of such a table (its steps, frames, words) have no honest name but an index; the table's note explains them.
+ * Labels inside a file of files.json are not counted by Named at all; code pieces are never named through a parent.
+ */
+export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, explained: (part: string) => boolean): Set<string> {
+    const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
+    for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type !== 'Code') partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
+    const startOf = new Map<string, number>();
+    for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
+    const named = new Set<string>(), seen = new Map<string, boolean>();
+    for (const file of tree.files.values()) for (const u of file.units) {
+        if (u.kind === 'code' || !AUTO_LABEL.test(u.label)) continue;
+        const key = `${file.name}\n${u.label}`, at = startOf.get(key);
+        if (at === undefined || at >= size || partAt[at] < 0) continue;
+        const part = map.entries[partAt[at]].name;
+        if (part === u.label) continue;
+        if (!seen.has(part)) seen.set(part, explained(part));
+        if (seen.get(part)) named.add(key);
+    }
+    return named;
 }
