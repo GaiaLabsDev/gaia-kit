@@ -1,28 +1,11 @@
-// Characters a string's text cannot hold, and codecs that return no Uint8Array (evermore-F3). Warnings and errors only:
-// what is extracted and built does not change.
+// Map characters that the asm would read as syntax are written as their byte, and build back to it (evermore-F3);
+// codecs that return no Uint8Array fail with their name.
 // usage: npm run build && node --test "test/unit/*.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BlockReader, BlockWriter, ChunkFile, DbRootUtils, RomWriter, resolveCompression, snes, stringMapWarnings } from '../../dist/index.mjs';
+import { BlockReader, BlockWriter, ChunkFile, DbRootUtils, RomWriter, resolveCompression, snes, stringByteValue, stringNeedsEscape } from '../../dist/index.mjs';
 
 const ascii = Array.from({ length: 0x7F }, (_, i) => (i >= 0x20 ? String.fromCharCode(i) : null));
-
-test('a delimiter that is a character of its map is named with its byte', () => {
-  const lines = stringMapWarnings({
-    PackedText: { delimiter: '~', layers: [{ map: ascii }] },
-    Text: { delimiter: '§', layers: [{ map: ascii }] },
-    Shifted: { delimiter: '`', layers: [{ base: 0x10, map: ['A'] }, { base: 0x80, map: ['x', '`'] }] },
-  });
-  assert.equal(lines.length, 2, lines.join('\n'));
-  assert.match(lines[0], /^PackedText: its delimiter ~ is a character of its map, byte 7E;/);
-  assert.match(lines[1], /^Shifted: its delimiter ` is a character of its map \(layer 1\), byte 81;/);
-});
-
-test('[ { ~ ^ in a map are not warned at load: only a text that uses one', () => {
-  assert.deepEqual(stringMapWarnings({ Text: { delimiter: '§', layers: [{ map: ascii }], dictionaries: { d: { entries: ['[82] ', '{1}'] } } } }), []);
-  assert.match(stringMapWarnings({ Text: { delimiter: '`', layers: [{ map: ['A'] }], dictionaries: { d: { entries: ['a`b'] } } } })[0],
-    /its delimiter ` is in entry 00 of dictionary d, 'a`b'/);
-});
 
 const module = (bytes, strings, compression) => ({
   config: { memoryMode: 'Lo', cpuMode: 'Slow', compression: '' }, compression,
@@ -51,38 +34,78 @@ const warnings = (fn) => {
   return out;
 };
 
-test('a text that uses a map character the asm cannot hold is warned once, with type, character and byte', () => {
-  const bytes = [...Buffer.from('a{b}c'), 0, ...Buffer.from('x{y}'), 0, ...Buffer.from('lone } and ]'), 0];
-  let text;
-  const lines = warnings(() => ({ text } = extract(bytes, { BraceText: { delimiter: '`', terminator: 0, layers: [{ map: ascii }] } })));
-  assert.match(text, /`a\[b\]c`/);   // what the writer makes of it: the rebuild reads [b] as the value 0B
-  assert.match(text, /`lone \} and \]`/);   // a } or ] alone is written and read back as it is: no warning
-  const ours = lines.filter(l => l.includes('BraceText'));
-  assert.equal(ours.length, 1, ours.join('\n'));
-  assert.match(ours[0], /^Warning: BraceText byte 7B in a string at 008000 is '\{' in its map; the writer reads it and what follows up to the next \} as a dictionary entry/);
+/** Extracts the bytes as one part of strings, builds the asm again: the text and the bytes the rebuild writes */
+const roundTrip = async (bytes, strings, compression) => {
+  let root, text;
+  const lines = warnings(() => ({ root, text } = extract(bytes, strings, compression)));
+  const file = Object.assign(new ChunkFile(root.fileExtLookup.asm, 'texts'), { textData: text });
+  const { romData } = await new RomWriter(root).repack([file]);
+  return { text, lines, built: [...romData.subarray(file.location, file.location + file.size)] };
+};
+
+const asciiType = (name, delimiter, extra = {}) => ({ [name]: { delimiter, terminator: 0, layers: [{ map: ascii }], ...extra } });
+
+for (const ch of ['[', '{', '~', '^', ']', '}', '\\']) {
+  test(`a map character ${ch} in a text builds back to its byte`, async () => {
+    const bytes = [...Buffer.from(`a${ch}b${ch}${ch}c${ch}123456`), 0];
+    const { text, built, lines } = await roundTrip(bytes, asciiType('Text', '`'));
+    assert.deepEqual(built, bytes, text);
+    assert.deepEqual(lines.filter(l => l.includes('Text')), []);
+    const hex = ch.charCodeAt(0).toString(16).toUpperCase();
+    if (/[[{~^]/.test(ch)) assert.match(text, new RegExp(`\`a\\[${hex}\\]b\\[${hex}\\]\\[${hex}\\]c\\[${hex}\\]123456\``));
+    else assert.ok(text.includes(`\`a${ch}b${ch}${ch}c${ch}123456\``), text);   // ] } \\ alone stay as they are
+  });
+}
+
+test('a [b]c and x{y} build back, not as the value 0B or a dictionary entry', async () => {
+  const bytes = [...Buffer.from('a[b]c'), 0, ...Buffer.from('x{y}'), 0, ...Buffer.from('lone } and ]'), 0];
+  const { text, built } = await roundTrip(bytes, asciiType('BraceText', '`'));
+  assert.deepEqual(built, bytes, text);
+  assert.match(text, /`a\[5B\]b]c`/);
+  assert.match(text, /`x\[7B\]y}`/);
+  assert.match(text, /`lone } and ]`/);
 });
 
-test('an unclosed { is warned before the writer fails on it', () => {
-  // the writer's dictionary loop does not end on a { without a } after it (a core bug, reported to User); the warning
-  // printed before the failure names the byte
-  const { warn, log } = console;
-  const lines = [];
-  console.warn = (...a) => lines.push(a.join(' '));
-  console.log = () => {};
-  try {
-    assert.throws(() => extract([...Buffer.from('x{y'), 0], { OpenBrace: { delimiter: '`', terminator: 0, layers: [{ map: ascii }] } }), /Invalid string length/);
-  } finally { Object.assign(console, { warn, log }); }
-  assert.ok(lines.some(l => /^Warning: OpenBrace byte 7B .* is '\{'/.test(l)), lines.join('\n'));
+test('an unclosed { is a character: no endless loop, and it builds back', async () => {
+  const bytes = [...Buffer.from('x{y'), 0, ...Buffer.from('{'), 0];
+  const { text, built } = await roundTrip(bytes, asciiType('OpenBrace', '`'));
+  assert.deepEqual(built, bytes, text);
+  assert.match(text, /`x\[7B\]y`/);
 });
 
-test('a text that holds its own delimiter is warned', () => {
-  const lines = warnings(() => extract([0x61, 0x7E, 0x62, 0], { TildeText: { delimiter: '~', terminator: 0, layers: [{ map: ascii }] } }));
-  assert.ok(lines.some(l => /^Warning: TildeText byte 7E .* is '~' in its map; it is the delimiter of TildeText, so the rebuild ends the string there/.test(l)), lines.join('\n'));
+test('a string type whose delimiter is a character of its map builds back', async () => {
+  const bytes = [0x61, 0x7E, 0x62, 0, 0x7E, 0, 0x5E, 0x7E, 0x7E, 0x7E, 0x7E, 0x7E, 0x7E, 0];
+  const { text, built, lines } = await roundTrip(bytes, asciiType('TildeText', '~'));
+  assert.deepEqual(built, bytes, text);
+  assert.match(text, /~a\[7E\]b~/);
+  assert.deepEqual(lines.filter(l => l.includes('TildeText')), []);
 });
 
-test('a text without such characters is not warned', () => {
-  const lines = warnings(() => extract([...Buffer.from('plain text.'), 0], { CleanText: { delimiter: '`', terminator: 0, layers: [{ map: ascii }] } }));
-  assert.deepEqual(lines.filter(l => l.includes('CleanText')), []);
+test('the value is longer when a command has the two-digit name', async () => {
+  const strings = asciiType('Cmd', '`', { commands: { '7B': { id: 0x0B, types: [] } } });
+  const bytes = [...Buffer.from('a{b'), 0x0B, 0];
+  const { text, built } = await roundTrip(bytes, strings);
+  assert.deepEqual(built, bytes, text);
+  assert.match(text, /`a\[07B\]b\[7B\]`/);
+  assert.equal(stringByteValue({ resolveCommand: () => undefined }, 0x7E), '[7E]');
+  assert.equal(stringNeedsEscape({ delimiter: '|' }, 'a|'), true);
+  assert.equal(stringNeedsEscape({ delimiter: '|' }, ']}\\'), false);
+});
+
+test('a layer switch before an escaped character is kept', async () => {
+  // layer 1 (switched on by 0x01) has [ at byte 0x20: the rebuild writes the value as it is, so it does not switch itself
+  const strings = { Layered: { delimiter: '`', terminator: 0, layers: [{ map: [null, null, ...ascii.slice(2)] }, { on: 0x01, map: Array.from({ length: 0x21 }, (_, i) => (i === 0x20 ? '[' : i === 0x1F ? 'Q' : null)) }] } };
+  const bytes = [0x61, 0x01, 0x20, 0x01, 0x1F, 0];
+  const { text, built } = await roundTrip(bytes, strings);
+  assert.deepEqual(built, bytes, text);
+});
+
+test('a dictionary entry that holds the delimiter stays a value', async () => {
+  const strings = asciiType('DictText', '|', { dictionaries: { d: { base: 0x80, entries: ['a|b', 'ok'] } } });
+  const bytes = [0x41, 0x80, 0x81, 0];
+  const { text, built } = await roundTrip(bytes, strings);
+  assert.deepEqual(built, bytes, text);
+  assert.match(text, /\|A\[80\]ok\|/);
 });
 
 /** A toy codec: `$80 | c` is the character c twice; `arrays` names the functions that return a plain Array */

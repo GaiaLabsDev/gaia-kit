@@ -22,7 +22,7 @@ All text types are defined in `stringTypes.json`. None is built in. Each key bec
 
 | Property | Meaning |
 |---|---|
-| `delimiter` | Character around the text in the `.asm`. Give each type its own, and one that is not in its character map: loading a game warns `Warning: stringTypes.json of <region>: <type>: its delimiter ~ is a character of its map, byte 7E`, see [Characters a text cannot hold](#characters-a-text-cannot-hold). Any single character will do (`` ` ``, `~`, `\|`, `¦`, `§`) except a letter, a digit, a space and `@ $ # & ^ * % ! [ ] { } < > ( ) : , ; + - . = ? ' " \ /`, which mean something else in the asm: the rebuild refuses those. The rebuild takes the list of what may follow a label from the string types, and so do the analysis commands (`audit`, `audit --sanity`, `names`, `merge`, `port`, `blocks`), with `--game` as with `gaia.config.ts`: a fourth type works like the first three. If `audit` reports "unexpected column-0 lines" at a label with such a delimiter, or `--sanity` "no label there" at its offset, the tools are older than rs1-R18 |
+| `delimiter` | Character around the text in the `.asm`. Give each type its own, best one that is not in its character map: a text that uses that character holds its byte as a value, `[7E]`, see [Characters a text cannot hold](#characters-a-text-cannot-hold). Any single character will do (`` ` ``, `~`, `\|`, `¦`, `§`) except a letter, a digit, a space and `@ $ # & ^ * % ! [ ] { } < > ( ) : , ; + - . = ? ' " \ /`, which mean something else in the asm: the rebuild refuses those. The rebuild takes the list of what may follow a label from the string types, and so do the analysis commands (`audit`, `audit --sanity`, `names`, `merge`, `port`, `blocks`), with `--game` as with `gaia.config.ts`: a fourth type works like the first three. If `audit` reports "unexpected column-0 lines" at a label with such a delimiter, or `--sanity` "no label there" at its offset, the tools are older than rs1-R18 |
 | `terminator` | End byte. **Optional**: without one, a string ends at a `halt` command, at the next referenced string or at the end of the part, and the rebuild adds no byte |
 | `greedyTerminator` | The extraction also takes directly following **repeats** of the end byte. The rebuild writes only one, so repeated end bytes change the size |
 | `layers` | Byte → character maps, at least one |
@@ -52,19 +52,18 @@ If two bytes show the same character, the rebuild can produce only one of them. 
 
 ### Characters a text cannot hold
 
-The text between the delimiters is written as it is, without escapes. So a map character that means something in a string does not come back as its byte:
+Some characters mean something in the text of a string. When a map gives one of them to a byte and a text uses that byte, the extraction writes the byte as a value instead, two hex digits in brackets, which the rebuild writes as it is:
 
-| Character in the map | What happens to a text that uses it |
-|---|---|
-| The type's own `delimiter` | The rebuild ends the string there; the rest of the line becomes other bytes |
-| `[` | The rebuild reads `[...]` as a command or a value: `a[b]c` builds `61 0B 63` |
-| `{` | The writer reads `{...}` as a dictionary entry and writes it as `[...]`, which the rebuild reads as above. A `{` without a `}` after it in the same string stops the extraction with `RangeError: Invalid string length` |
-| `~` `^` | The writer reads it and the six characters after it as a reference (`~XXXXXX`) and writes a name in their place |
+| Character in the map | Why it cannot stay | In the text |
+|---|---|---|
+| The type's own `delimiter` | The rebuild would end the string there | `~a` + `[7E]` + `b~` for `a~b` in a type with the delimiter `~` |
+| `[` | The rebuild would read `[...]` as a command or a value (`a[b]c` as `61 0B 63`) | `a[5B]b]c` |
+| `{` | The writer would read `{...}` as a dictionary entry | `x[7B]y}` |
+| `~` `^` | The writer would read it and the six characters after it as a reference and write a label name | `[7E]` and `[5E]` |
 
-The byte-exact test then fails with many bytes that differ, and nothing names the character. Two warnings do:
+The text builds back to the same bytes, with no warning. A `]`, `}` or `\` alone stays as it is: the rebuild reads it as the character. When a command of the type has the two-digit name (`7B`), the value gets a leading zero, `[07B]`, so the rebuild does not take it for the command.
 
-- Loading the game: `Warning: stringTypes.json of us: PackedText: its delimiter ~ is a character of its map, byte 7E; ...`. Pick another delimiter (`§`, `¦`, `|`) that no map of the type has, or give the byte another character.
-- Extraction, once per type and character that a text really uses: `Warning: Text byte 7B in a string at 0A1234 is '{' in its map; the writer reads it as ...`. Give that byte a character of its own that is none of these, such as `(` for `[` or `‹` for `{`, and note the glyph in the type's notes. Many ASCII maps hold `[ { ~ ^`; they warn only where a text uses them. A `]` or `}` alone is written and read back as it is.
+A text with many such values is hard to read and to translate. If a byte is a glyph of its own and not this character, give it a character that is none of these (`‹` for `{`, say) and note the glyph in the type's notes. A dictionary entry that holds the type's delimiter is written as its value (`[80]`), not as its text.
 
 ## Packed strings
 
