@@ -478,6 +478,7 @@ export class TypeParser {
       },
     });
     this._romDataReader.position = position + type.size;
+    if (typeof value !== 'number' && type.target) this._blockReader._memberTargets.add(value.target);
     if (typeof value !== 'number') return this.referenceTo(value.target, AddressType.Module, type.target, isSoft, false);
     switch (type.size) {
       case 1: return new Byte(value);

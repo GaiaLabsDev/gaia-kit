@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · evermore-R16 · member types, extraction
+A module member type that declares `target: '<type>'` now labels and types its target also when the target lies before the pointer, inside Binary that the extraction read before it met the value: core reads that part again, cuts the Binary at the target and reads the declared type there, as it already did for a target after the pointer. The `types` entries that gave such targets their type by hand (evermore us `specs/script-callback-0.json`, 17 entries of `Script`) are no longer needed; with them removed the extract is the same and byte-exact. No asm of a committed region changes. A member type without `target`, a `&` pointer and a built-in `@Binary` still need a `types` entry for a target before them; so does a target inside code.
+Run: remove a `types` entry that only types a member type's backward target, then `npm run gate <game> <region>`. Expect: the same label and type there (`script_1680A4 [`), `PASS: byte-identical to the original ROM`, no `Unknown label`.
+
 ## 2026-12-27 · brainlord-F14 · notes
 Rule, core guide 14, Notes: write each note and comment yourself, from the routine you read; never generate them with a script or a filled-in template. A script may list what to read and carry the text you wrote into a spec.
 Run: nothing new. Expect: before a batch of comments, a list of routines to read, and each comment written after reading its routine.

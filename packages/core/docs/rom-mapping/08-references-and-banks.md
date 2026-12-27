@@ -209,7 +209,9 @@ SizeOfNext: {
 },
 ```
 
-Core cuts Binary data at a pointer's target only when it knows the target before it reads that data. A target with `target: 'Binary'` (or a built-in `@Binary`) that lies before its pointer gets no label, and the rebuild fails with `Unknown label '!chunk_008000.binary_00BBFD'`. Give such targets a `types` entry of `"Binary"`, in the same `blocks` spec as the op that types the pointers; the dry run lists the entries it needs, ready to copy.
+A member type that declares `target: '<type>'` (other than `'Binary'`) labels and types its target in either direction. A target before its pointer that lies inside Binary read before the value gets its label too: core reads that part again, cuts the Binary there and reads the declared type (evermore-R16: the backward calls of `ScriptCallBack16`/`ScriptCallBack8` give `script_1680A4 [` with no `types` entry). Only Binary is cut so: a backward target inside code still needs a `types` entry.
+
+Otherwise, core cuts Binary data at a pointer's target only when it knows the target before it reads that data. A target with `target: 'Binary'` (or a built-in `@Binary`) that lies before its pointer gets no label, and the rebuild fails with `Unknown label '!chunk_008000.binary_00BBFD'`. Give such targets a `types` entry of `"Binary"`, in the same `blocks` spec as the op that types the pointers; the dry run lists the entries it needs, ready to copy.
 
 A target inside a file (a tile of a set, a palette of a group) gets a [rewrite](#rewritesjson) to the start of the file, as for `&` pointers. The extraction then prints `!file+N` (hex), and the rebuild calls `write()` with `target.location` = the file's location plus N, and no `target.size` (evermore-R8, terranigma-R15). `!file-N` works the same way. Do not split the file to give such a pointer a label.
 
