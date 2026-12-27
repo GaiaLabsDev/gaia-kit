@@ -39,6 +39,27 @@ function copOperandType(cop: CopDef, op: Op, index: number): string | undefined 
   return undefined;
 }
 
+/**
+ * A label operand as the writer reads it: its address-space codes (`#^`, `&`), the label without a file prefix or
+ * bank-mirror suffix, and its hex offset (`+430`; undefined for another operator, such as `+M`).
+ */
+function parseLabelOperand(operand: unknown): { codes: string; label: string; offset: number | undefined; text: string } | undefined {
+  if (typeof operand !== 'string') return undefined;
+  const match = /^([@&^#$%*!<>]*)(.*)$/.exec(operand)!;
+  let label = match[2].replace(/\.b[0-9A-F]{2}$/, '');
+  let offset: number | undefined = 0;
+  const at = label.search(/[+-]/);
+  if (at > 0) {
+    const digits = label.substring(at + 1);
+    offset = /^[0-9A-Fa-f]+$/.test(digits) ? parseInt(digits, 16) * (label[at] === '-' ? -1 : 1) : undefined;
+    label = label.substring(0, at);
+  }
+  const dot = label.indexOf('.');
+  if (dot > 0) label = label.substring(dot + 1);
+  if (!label) return undefined;
+  return { codes: match[1], label: label.toUpperCase(), offset, text: match[2].toUpperCase() };
+}
+
 const hex = (bank: number): string => '$' + bank.toString(16).toUpperCase().padStart(2, '0');
 
 /**
@@ -73,6 +94,23 @@ export class CrossBankCheck {
     return (from & 0x8000) === 0 || (to & 0x8000) !== 0 || ((this.root.config.bankMirror ?? 0) & 0x40) !== 0;
   }
 
+  /**
+   * A COP command that carries the bank of the same label in another operand (`^label` or `*label`) as its 2-byte
+   * address (`&label`): the code gets both halves of one address, wherever the label is. A hex offset on either
+   * (`&label+430`) counts when both places are in one bank.
+   */
+  private bankInSameCommand(op: Op, operandIndex: number, location: number): boolean {
+    const address = parseLabelOperand(op.operands[operandIndex]);
+    if (!address) return false;
+    return op.operands.some((operand, index) => {
+      if (index === operandIndex) return false;
+      const bank = parseLabelOperand(operand);
+      if (!bank || !/[\^*]/.test(bank.codes) || /[&@%!<>]/.test(bank.codes) || bank.label !== address.label) return false;
+      if (bank.offset === undefined || address.offset === undefined) return bank.text === address.text;
+      return this.bankOf(location + bank.offset) === this.bankOf(location + address.offset);
+    });
+  }
+
   public check(source: AsmBlock, op: Op | undefined, operandIndex: number, label: string, target: AsmBlock | undefined, location: number): void {
     if (source.label && this.allowed.has(source.label.toUpperCase())) return;
     const freed = source.file?.freedBy ?? target?.file?.freedBy;
@@ -92,8 +130,8 @@ export class CrossBankCheck {
     const type = isCop && op!.copDef ? copOperandType(op!.copDef, op!, operandIndex - 1) : undefined;
     const hint = type ? parseBankHint(type) : undefined;
     if (hint?.kind === 'label') return;
-    // The command has the bank of the same label as another operand: ( ^label, &label )
-    if (isCop && op!.operands.some(o => typeof o === 'string' && /^[\^*]/.test(o) && o.substring(1) === String(op!.operands[operandIndex]).substring(1))) return;
+    // The command has the bank of the same label as another operand: ( ^label, &label+430 )
+    if (isCop && this.bankInSameCommand(op!, operandIndex, location)) return;
     if (hint?.kind === 'fixed') {
       expected = hint.bank & 0x3F;
       reason = ` (${type} of ${op!.copDef!.name})`;

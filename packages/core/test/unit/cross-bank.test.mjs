@@ -53,6 +53,17 @@ test('a declared bank is compared with the bank of the target', async () => {
   await build('COP [far] ( ^Target, &Target )');
 });
 
+test('a COP operand with the bank of the same label is the bank of its 2-byte operand', async () => {
+  // terranigma-R17: CopyColors ( #^file, #$&file+430, ... ), with an offset on the address
+  await build('COP [far] ( ^Target, &Target+10 )');
+  await build('COP [far] ( ^Target+4, &Target+10 )');
+  await build('COP [far] ( *Target, &Target+10 )');
+  // the bank of another label, or of a place in another bank, is no guarantee
+  await fails('COP [far] ( ^Source, &Target+10 )', {}, /COP &target\.Target is in bank \$02, not in bank \$01/);
+  await fails('COP [far] ( ^Target+8000, &Target )');
+  await fails('COP [far] ( #00, &Target+10 )');
+});
+
 test('?NOBANK frees a file', async () => {
   assert.equal((await build('NOP')).target, 2);
   assert.notEqual((await build('NOP', { patch: "?NOBANK 'target'\n" })).target, 2);
