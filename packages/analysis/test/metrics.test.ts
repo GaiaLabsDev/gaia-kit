@@ -10,7 +10,7 @@ import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
-import { commentProblem, measureDocumented, namedThroughParent, PIECE_MAX } from '../src/metrics/documented.ts';
+import { commentProblem, measureDocumented, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import type { MapInput } from '../src/metrics/map.ts';
@@ -540,10 +540,45 @@ describe('Documented', () => {
         assert.equal(commentProblem(24, 3), null);
         assert.match(commentProblem(17, 0)!, /0 of 17 instructions have a comment, the floor is 3/);
         assert.match(commentProblem(24, 2)!, /2 of 24 instructions have a comment, the floor is 3/);
+        assert.equal(commentProblem(40, 1, 8, 16, 12), null, 'brainlord-F13: 12 after the unrolled runs');
+        assert.match(commentProblem(40, 2, 8, 16, 24)!, /2 of 40 instructions have a comment \(24 with each unrolled run as one copy\), the floor is 3/);
+    });
+
+    test('brainlord-F13: an unrolled run, a block 4 times or more in a row whose numbers move by one step, counts as one copy', () => {
+        const body = (lines: string[]) => ['Name {', ...lines.map((l, i) => `    ${l} ; {${i}}`), '}'];
+        const copy = (k: number) => [`LDA #$&gfx+${(k * 0x400).toString(16).toUpperCase()}`, 'STA $D_ptr', `LDA #$${(0x10 + 8 * k).toString(16).toUpperCase()}`, 'STA $72', 'JSL $@Upload'];
+        // 4 copies of 5 instructions with steps $400 and 8: 20 instructions count as 5, the 2 around them stay
+        assert.equal(unrolledInstructions(body(['REP #$20', ...[0, 1, 2, 3].flatMap(copy), 'RTL'])), 7);
+        // 3 copies are too few; a copy with another step, another label or another addressing mode ends the run
+        assert.equal(unrolledInstructions(body([0, 1, 2].flatMap(copy))), 15);
+        assert.equal(unrolledInstructions(body([0, 1, 2, 4].flatMap(copy))), 20, 'the last step is $800');
+        assert.equal(unrolledInstructions(body([...[0, 1, 2].flatMap(copy), ...copy(3).map(l => l.replace('Upload', 'Other'))])), 20);
+        assert.equal(unrolledInstructions(body([...[0, 1, 2].flatMap(copy), ...copy(3).map(l => l.replace('STA $72', 'STA $72,X'))])), 20);
+        // other data in each copy (texts, masks that do not move by one step) is no unrolled run: a comment says what differs
+        assert.equal(unrolledInstructions(body(['#$8000', '#$4000', '#$2000', '#$1000'].flatMap(m => [`BIT ${m}`, 'BEQ loc_000010']))), 8);
+        // one instruction 8 times (a step of 0 too), and sub-labels and comments in between, do not matter
+        assert.equal(unrolledInstructions(body([...Array(8).fill('INY'), 'RTS'])), 2);
+        assert.equal(unrolledInstructions(body(Array(7).fill('LSR'))), 7, 'fewer than 8 instructions in all');
+        assert.equal(unrolledInstructions(['Name {', ...[0, 1, 2, 3].flatMap(k => [`  loc_00000${k}:`, `    STZ $${(0x10 + 2 * k).toString(16)} ; {${k}} clears ${k}`, `    BRA loc_00000${k + 1} ; {${k}}`]), '}']), 2);
+    });
+
+    test('brainlord-F13: a routine short of its floor counts when its unrolled runs count as one copy', () => {
+        const run = [0, 1, 2, 3, 4, 5, 6, 7].flatMap(k => [`    LDA #$${k} ; {${10 * k}}`, `    STA $${(0x20 + 2 * k).toString(16).toUpperCase()} ; {${10 * k + 2}}`]).join('\n');
+        const asm = [`Unrolled {\n    REP #$20 ; {0} sets the 8 words\n${run}\n    RTS ; {90}\n}`, `Plain {\n${Array.from({ length: 18 }, (_, i) => `    NOP ; {${0x100 + i}}`).join('\n')}\n}`].join('\n\n') + '\n';
+        const e = evidence(asm, { Unrolled: [0, 0x100, 'Code'], Plain: [0x100, 0x200, 'Code'] });
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Unrolled: note, Plain: note }, blockNotes: {} });
+        // Unrolled: 18 instructions, 1 comment; counted 4 (REP, LDA, STA, RTS), under the floor's start. Plain: 18 NOPs are one
+        // instruction 18 times with no number, an unrolled run as well
+        assert.deepEqual(d.undocumented.map(p => p.name), []);
+        const lda = asm.replace(/LDA #\$(\d)/g, (_, k) => `LDA #$${'31415926'[Number(k)]}`);
+        const f = evidence(lda, { Unrolled: [0, 0x100, 'Code'] });
+        assert.deepEqual(measureDocumented({ map: f.map, units: f.units, tree: f.tree, partNotes: { Unrolled: note }, blockNotes: {} }).undocumented.map(p => [p.name, p.why]),
+            [['Unrolled', '1 of 18 instructions have a comment, the floor is 3']], 'other data in each copy');
     });
 
     test('a unit counts with a name, a note above the floor and its comments; block notes count nothing', () => {
-        const nops = (from: number, n: number, commented: number) => Array.from({ length: n }, (_, i) => `    NOP ; {${from + i}}${i < commented ? ' a comment' : ''}`).join('\n');
+        // numbers that move by no one step: no unrolled run (brainlord-F13)
+        const nops = (from: number, n: number, commented: number) => Array.from({ length: n }, (_, i) => `    LDA #$${(i * i).toString(16).toUpperCase()} ; {${from + i}}${i < commented ? ' a comment' : ''}`).join('\n');
         const asm = [`Good {\n${nops(0, 12, 3)}\n}`, `Sparse {\n${nops(16, 12, 1)}\n}`, `code_000020 {\n${nops(32, 4, 0)}\n}`, `Thin {\n${nops(48, 4, 0)}\n}`, 'Words [\n  #$0001   ;00\n]', 'Bare [\n  #$0001   ;00\n]'].join('\n\n') + '\n';
         const e = evidence(asm, { Good: [0, 16, 'Code'], Sparse: [16, 32, 'Code'], code_000020: [32, 48, 'Code'], Thin: [48, 64, 'Code'], Words: [64, 80, 'Word'], Bare: [80, 96, 'Word'] });
         const partNotes = { Good: note, Sparse: note, code_000020: note, Thin: 'Waits a frame.', Words: `${note} Each word is one frame.` };
@@ -607,12 +642,12 @@ describe('Documented', () => {
         const e = evidence(asm, blocks);
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Thin_Far: 'Jumps to Main.' }, blockNotes: {} });
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Jump_U', 'Thin_Far', 'Three', 'Undoc']);
-        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0 });
+        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0, parents: 0 });
         // with Undoc documented, Jump_U counts too
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Undoc: note }, blockNotes: {} }).count.through!.pieces, 4);
     });
 
-    test('terranigma-F6: a data unit that only one explained data part refers to counts through it, with no chains', () => {
+    test('terranigma-F6: a data unit that only one explained data part refers to counts through it', () => {
         const asm = ['Table [\n  &word_000020   ;00\n  &word_000030   ;02\n]', 'Other [\n  &word_000030   ;00\n]', 'Plain [\n  &word_000040   ;00\n]',
             'word_000020 [\n  &word_000080   ;00\n]', 'word_000030 [\n  #$0001   ;00\n]', 'word_000040 [\n  #$0001   ;00\n]', 'word_000050 [\n  #$0001   ;00\n]',
             'Main {\n    LDA $&word_000060 ; {96}\n    LDA $&Table ; {99}\n}', 'word_000060 [\n  #$0001   ;00\n]', 'word_000080 [\n  #$0001   ;00\n]',
@@ -623,15 +658,39 @@ describe('Documented', () => {
         });
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Table: note, Other: note, Main: note, Rows: note }, blockNotes: {} });
         // word_000020: only Table refers to it; text_000090: only Rows. word_000030: two tables. word_000040: a table without a note.
-        // word_000050: nothing refers to it. word_000060: Table and code. word_000080: only word_000020, which counts through a parent itself
-        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'word_000030', 'word_000040', 'word_000050', 'word_000060', 'word_000080']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0 });
+        // word_000050: nothing refers to it. word_000060: Table and code. word_000080: only word_000020, which counts through a parent itself.
+        // word_000030 and word_000080 count all the same by brainlord-F15: only documented data reaches them
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'word_000040', 'word_000050', 'word_000060']);
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0, parents: 2 });
         // Named does not change: none of them is a leaf of an explained table
         assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], []);
         // a record with a note of its own that fails the test stays undocumented, so that its note shows up to be repaired
         const own = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Table: note, Other: note, Main: note, Rows: note, word_000020: 'Not known yet.' }, blockNotes: {} });
         assert.ok(own.undocumented.some(p => p.name === 'word_000020'));
         assert.equal(own.count.through!.records, 1);
+        assert.ok(own.undocumented.some(p => p.name === 'word_000080'), 'brainlord-F15: what only that record reaches stays too');
+    });
+
+    test('brainlord-F15/F16: a record with a generated name that only documented data reaches counts, once', () => {
+        // RunAnim and JumpAnim are explained animations in parts of their own. frame_def_000040: both refer to it. frame_def_000048:
+        // only RunAnim, a record of one table (terranigma-F6); tile_pieces_000060: only frame_def_000048, so one step past a record;
+        // word_000068: only tile_pieces_000060, which counts by this rule itself. frame_def_000050: RunAnim and a routine that
+        // reads it. frame_def_000058: only an animation without a note. Named: JumpAnim and that animation
+        const asm = ['RunAnim [\n  &frame_def_000040   ;00\n  &frame_def_000048   ;02\n  &frame_def_000050   ;04\n]', 'JumpAnim [\n  &frame_def_000040   ;00\n  &Named   ;02\n]',
+            'Bare [\n  &frame_def_000058   ;00\n  &Named   ;02\n]', 'frame_def_000040 [\n  #$0001   ;00\n]', 'frame_def_000048 [\n  &tile_pieces_000060   ;00\n]', 'frame_def_000050 [\n  #$0001   ;00\n]',
+            'frame_def_000058 [\n  #$0001   ;00\n]', 'tile_pieces_000060 [\n  &word_000068   ;00\n]', 'word_000068 [\n  #$0001   ;00\n]', 'Named [\n  #$0001   ;00\n]', 'Main {\n    LDA $&frame_def_000050 ; {128}\n}'].join('\n\n') + '\n';
+        const e = evidence(asm, {
+            RunAnim: [0, 8, '&Word'], JumpAnim: [8, 16, '&Word'], Bare: [16, 24, '&Word'], frame_def_000040: [0x40, 0x48, 'Word'], frame_def_000048: [0x48, 0x50, '&Word'],
+            frame_def_000050: [0x50, 0x58, 'Word'], frame_def_000058: [0x58, 0x60, 'Word'], tile_pieces_000060: [0x60, 0x68, '&Word'], word_000068: [0x68, 0x70, 'Word'],
+            Named: [0x70, 0x78, 'Word'], Main: [0x80, 0x88, 'Code'],
+        });
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note, Main: note }, blockNotes: {} });
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Bare', 'Named', 'frame_def_000050', 'frame_def_000058', 'word_000068']);
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 1, texts: 0, parents: 2 });
+        // a frame with a note of its own that fails the floor stays, so that its note is repaired
+        const thin = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note, Main: note, frame_def_000040: 'A frame.' }, blockNotes: {} });
+        assert.ok(thin.undocumented.some(p => p.name === 'frame_def_000040'));
+        assert.equal(thin.count.through!.parents, 1);
     });
 
     test('blazer-F10: a text that a fully documented routine shows counts through it; its own words never', () => {
@@ -647,7 +706,7 @@ describe('Documented', () => {
         // text_000070: Main shows it. text_000098: Both shows it, a table without a note refers to it as well. text_000078: its
         // routine has a thin note. text_000088: only a table without a note. word_0000A0: a routine reads it, but it is no text
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'Thin', 'Words', 'text_000078', 'text_000088', 'word_0000A0']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 2 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 2, parents: 0 });
         // without the delimiters of the string types no unit is a text
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: {} }).count.through!.texts, 0);
     });
@@ -668,7 +727,7 @@ describe('Documented', () => {
         // PieceText: a piece documented through Main shows it. PageText: a table documented on its own refers to it.
         // text_000078 and text_000098: the same, but generated names. ByThin: only a routine with a thin note. Noted: a thin note of its own
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['ByThin', 'Noted', 'Thin', 'text_000078', 'text_000098']);
-        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2 });
+        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2, parents: 0 });
     });
 
     test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ load }) => {
@@ -712,6 +771,23 @@ describe('raw blocks with references inside', () => {
             files: new Map([['f', { ...tree.files.get('f'), units: [unit('main', ['  dw &r1, &r2, &r3', '  LDA r1+2'])] }]]) };
         const [b] = innerReferences(tree2, map, new Map([['stats', 0x100], ['r1', 0x110], ['r2', 0x120], ['r3', 0x130]]));
         assert.deepEqual([b.name, b.fields, b.stride, b.offsets], ['stats', [], 0x10, 4]);
+    });
+
+    test('rs1-F13: +1 on a Word array read with the same index as +0 is the high byte of the word, no field', async () => {
+        const { innerReferences } = await import('../src/metrics/inner-refs.ts');
+        const map = buildMap(input({ blocks: { g: { loops: { start: 0x100, end: 0x200, type: 'Word' }, bytes: { start: 0x200, end: 0x300, type: 'Byte' }, code: { start: 0, end: 0x100, type: 'Code' } } } }));
+        const unit = (label: string, body: string[]) => ({ label, kind: 'code', fileName: 'f', leading: [], body: [label, ...body], subLabels: [], instructions: body.length, commented: 0 });
+        const labels = new Map([['loops', { file: 'f', top: 'loops', sub: false, kind: 'data' }], ['bytes', { file: 'f', top: 'bytes', sub: false, kind: 'data' }]]);
+        const found = (units: ReturnType<typeof unit>[]) => innerReferences({ root: '', files: new Map([['f', { name: 'f', rel: 'f.asm', group: 'g', scene: '', includes: [], units, lines: 0, hasBlockNoteText: false, bank: 0, oddLines: [] }]]), labels, refs: [], duplicates: new Map() } as any,
+            map, new Map([['loops', 0x100], ['bytes', 0x200]])).map(b => [b.name, b.refs, b.fields]);
+        // the 8-bit read of a word: +1 after +0 or before it, with the same index, also written with a block and spaces
+        assert.deepEqual(found([unit('upload', ['  LDA $&g.loops, Y', '  STA $00', '  LDA $&g.loops+1, Y', '  LDA bytes,X', '  LDA bytes+1,X'])]), [['bytes', 1, [1]]], 'a Byte array keeps its field');
+        assert.deepEqual(found([unit('upload', ['  LDA loops+1,X', '  LDA loops,X'])]), []);
+        // another index, no index, +0 only in another unit, or +3: still a field
+        assert.deepEqual(found([unit('a', ['  LDA loops,Y', '  LDA loops+1,X'])]), [['loops', 1, [1]]]);
+        assert.deepEqual(found([unit('a', ['  LDA loops', '  LDA loops+1'])]), [['loops', 1, [1]]]);
+        assert.deepEqual(found([unit('a', ['  LDA loops,Y']), unit('b', ['  LDA loops+1,Y'])]), [['loops', 1, [1]]]);
+        assert.deepEqual(found([unit('a', ['  LDA loops,Y', '  LDA loops+1,Y', '  LDA loops+3,Y'])]), [['loops', 1, [3]]]);
     });
 
     test('a bare array counts as mapped with a name of its own, a note above the floor and nothing read inside it', async () => {
