@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R30 · direct-page
+After `BRA` or `BRL`, a label that no forward branch reaches and that is no routine entry (no hard `Code` there) now keeps the D from before the branch: it is a loop head that a branch back from below reaches (`LDX #$1F00`, `PHX`, `PLD`, `BRA` to the test). Before, it started with D of the part, and its direct page operands took the names of the wrong page. After `JMP` and `RTS` nothing changes. A branch back that arrives with another D warns: `Warning: <offset> keeps D $1F00 from before the BRA above it, but the branch back at <offset> arrives with D ...; give it a D override in overrides.json` (no game has one today). The bytes do not change; only rs1 jp changes, 2 lines. Core guide 06, "Direct page names".
+Run: `npm run extract rs1 jp`. Expect: in SoundSampleSlotsUpdate the loops at loc_020501 and loc_020523 print `LDY $40, X` and `LDY $C0, X` (were `$D_sampleSlotIds`, `$D_sampleDirList`), and no such warning.
+
 ## 2026-12-27 · blazer-F9 · copdef, guide 06
 The key of a copdef.json entry is the name every `COP` of that id prints in the asm (`COP [SetEntryHere]`), so the meaning of a command shows beside it in each routine body; a key that is the hex id (`"91"`, blazer us, robotrek jp) prints `COP [91]`. Core guide 06, "COP commands", now says so and how to rename an entry. No tool changed.
 Run: `npm run blocks -- <spec> --game=<game> --region=<region> --dry-run` with `[{ "op": "copdef", "set": { "<HandlerName>": <the entry as it is>, "<hex id>": null } }]`. Expect: "identical to the current build", and the routines that use the command listed as read differently: they print `COP [<HandlerName>]`.
