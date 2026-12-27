@@ -257,7 +257,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     });
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files };
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, textDelimiters: strings.map(s => s.delimiter) };
 }
 
 /**
@@ -295,7 +295,7 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces } = await evidenceOf(project, options);
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters } = await evidenceOf(project, options);
     const twin = options.twin === false ? null : await twinEvidence(project, map, evidence.state);
 
     // ---- bytes, by evidence and by group
@@ -303,7 +303,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0, documented: 0 };
     const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
     const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
-    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references });
+    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters });
     const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
     // a types entry inside a part belongs to the review of the part
     const partOf = map.entries.map(e => e.source === 'types' ? map.entries.find(p => p.source === 'part' && p.start <= e.start && e.start < p.end)?.name ?? '' : e.name);

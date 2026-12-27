@@ -8,7 +8,8 @@
  *
  * A short code piece may count through its parent instead (blazer-F5, `PIECE_MAX`): see `measureDocumented`. A leaf of an
  * explained data table (`namedThroughParent`, blazer-F4) counts through the table. A data unit that only one explained table
- * refers to counts through that table (terranigma-F6): see `measureDocumented`. None of these rules makes a unit a parent for another.
+ * refers to counts through that table (terranigma-F6), and a text that a fully documented routine shows counts through the
+ * routine (blazer-F10): see `measureDocumented`. None of these rules makes a unit a parent for another.
  *
  * Block notes of blocks.json and notes on sub-labels count nothing. The metric measures that the explaining was done,
  * never that it is right: that is what Accuracy and reviews are for.
@@ -45,7 +46,7 @@ export interface DocumentedCount {
     /** Units that miss nothing but a name of their own (a note above the floor and their comments): `onlyName` lists them */
     onlyName?: number;
     /** Units that fail their own test and count through a parent, by rule: a code piece (blazer-F5), a leaf of an explained
-     *  table (blazer-F4), a record that only one explained table refers to (terranigma-F6); texts: blazer-F10, not yet */
+     *  table (blazer-F4), a record that only one explained table refers to (terranigma-F6), a text a documented routine shows (blazer-F10) */
     through?: { pieces: number; leaves: number; records: number; texts: number };
     /** The rule this report was measured with */
     rule: { noteWords: number; commentEvery: number; commentFrom: number };
@@ -75,6 +76,8 @@ export interface DocumentedInput {
     comments?: { every: number; from: number };
     /** Unit or file name -> references to it (`Evidence.references`): orders the lists of undocumented units. Without it they are the largest first */
     references?: ReadonlyMap<string, number>;
+    /** The delimiters of the string types (` ~ | ...): a data unit whose label line opens a string with one is a text (blazer-F10) */
+    textDelimiters?: readonly string[];
 }
 
 /** What a routine lacks in comments, or null */
@@ -100,13 +103,17 @@ export function commentProblem(instructions: number, commented: number, every = 
  * reference from code or from another part, and it needs its own name and note. Struct types have no notes
  * (structs.json), so a struct type cannot explain its records: only the table form applies.
  *
+ * A text (blazer-F10: a data unit whose label line opens a string, `textDelimiters`) that fails its own test still counts
+ * when at least one code unit that passes the whole test on its own refers to it. Other references do not matter. Its own
+ * words never count.
+ *
  * Strict: a parent passes on its own. A unit that counts through a parent is never the parent of another. Named does not
- * change with this rule: only leaves of explained tables count as named through a parent.
+ * change with these two rules: only leaves of explained tables count as named through a parent.
  */
-export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references }: DocumentedInput): DocumentedResult {
+export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [] }: DocumentedInput): DocumentedResult {
     const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
     for (const [i, u] of units.entries()) if (u.start >= 0) unitAt.fill(i, u.start, Math.min(u.end, size));
-    const asm = new Map<string, { instructions: number; commented: number }>();
+    const asm = new Map<string, { instructions: number; commented: number; body: string[] }>();
     for (const file of tree.files.values()) for (const u of file.units) asm.set(`${file.name}\n${u.label}`, u);
 
     // the narrowest unit of each mapped byte: a label of the asm, else its part, else its file
@@ -190,12 +197,18 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         const part = map.entries[[...parts][0]];
         return part.type !== 'Code' && explained(part.name);
     };
+    // blazer-F10: a text that a routine shows, when the routine passes on its own
+    const isText = (i: number) => {
+        const a = asm.get(list[i].asmKey!), line = a?.body[0]?.slice(list[i].name.length).trimStart() ?? '';
+        return textDelimiters.some(d => d && line.startsWith(d));
+    };
+    const shownByRoutine = (i: number) => isText(i) && fromOf(i).some(at => at !== undefined && list[at].code && missed[at].why.length === 0);
     for (const [i, p] of list.entries()) {
         const { why, thin } = missed[i], unnamed = missed[i].name;
         const side = p.code ? count.code : count.data;
         side.of += p.bytes; count.of += p.bytes;
         const rule = !why.length ? null : throughParent(i) ? 'pieces' : p.asmKey === null ? undefined : leaves.has(p.asmKey) ? 'leaves'
-            : p.code || p.file ? undefined : throughTable(i) ? 'records' : undefined;
+            : p.code || p.file ? undefined : throughTable(i) ? 'records' : shownByRoutine(i) ? 'texts' : undefined;
         if (rule !== undefined) {
             good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes;
             if (rule) count.through![rule]++;
