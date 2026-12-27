@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · evermore-R9 · metrics
+`metrics` gives a codec that cannot read a packed file's bytes alone (it throws on them, such as a codec that reads a directory elsewhere in the ROM) the ROM and the file's offset, `expand(rom, start, length)`, as extraction does; a split file still gets its bytes alone. Its checks (packs and unpacks to the same, ends where the file ends) run there. Codecs that read the file's bytes alone count as before; what core extracts and builds does not change.
+Run: `npm run metrics evermore us`. Expect: the 26 SpriteBundle16/8 files are no longer disputed with "expand needs the whole ROM", and Accuracy is back near what it was before the bundles.
+
 ## 2026-12-27 · rebuild, structs
 A list of plain values inside a record (`Byte[@0]`, `Byte[2]`) no longer takes away the delimiter of the untyped list the record stands in: when such a record was the last of a delimited list, the rebuild dropped the list's end byte (`02 07 08 09 FF` became `02 07 08 09`). No region that passed before changes.
 Run: `npm test <game>`. Expect: the same PASS as before; a struct with a counted member as the last record of a list now rebuilds byte-exact.

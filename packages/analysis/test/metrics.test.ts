@@ -187,6 +187,42 @@ test('packed files: garbage is broken, unused bytes make a file loose, the end o
     assert.deepEqual([[...found.broken.keys()], [...found.loose.keys()].sort()], [['bad'], ['long', 'short']]);
 });
 
+test('packed files: a codec that reads the ROM gets the ROM and the file offset, as extraction gives it', () => {
+    // each byte of a file is doubled or kept, as a table at 0x7000 says for its ROM offset: the bytes alone do not say
+    const table = 0x7000, seen: number[] = [];
+    const lookup = {
+        alwaysPacked: true,
+        expand(src: Uint8Array, at = 0, length = src.length - at) {
+            if (src.length <= table) throw new Error('needs the whole ROM');
+            seen.push(at);
+            const out: number[] = [];
+            for (let p = at; p < at + length; p++) out.push(...(src[table + p] ? [src[p], src[p]] : [src[p]]));
+            return Uint8Array.from(out);
+        },
+        compact(data: Uint8Array) { throw new Error(`no table for ${data.length} bytes`); },
+    };
+    // packs again by the table at its offset, so that a file in one piece round-trips
+    const tablePacked = { ...lookup, compact(data: Uint8Array) { const out: number[] = []; for (let i = 0, p = 0x100; i < data.length; p++) { out.push(data[i]); i += rom[table + p] ? 2 : 1; } return Uint8Array.from(out); } };
+    const rom = new Uint8Array(0x8000);
+    rom.set([1, 2, 3, 4], 0x100); rom.set([1, 1], table + 0x100);
+    rom.set([5, 6, 7, 8], 0x200);
+    const before = rom.slice();
+    const file = (start: number, size: number, type: string) => ({ start, end: start + size, type });
+    const module: any = {
+        addrModes: core.snes.addressingModes, headers: [], names: {}, config: { memoryMode: 'Lo' }, structs: {}, strings: {}, groups: {}, mnemonics: {}, copdef: {}, blocks: {}, labels: {}, overrides: {}, rewrites: {}, types: {}, transforms: {},
+        fileTypes: { T: { extension: 't', type: 'T', compressed: true, compression: 'Table' }, N: { extension: 'n', type: 'N', compressed: true, compression: 'NoCompact' } },
+        compression: { Table: () => tablePacked, NoCompact: () => lookup },
+        files: { g: { '': { tiles: file(0x100, 4, 'T'), other: file(0x200, 4, 'N') } } },
+    };
+    const found = checkFiles(core, module, rom);
+    assert.deepEqual([...found.broken], [['other', 'N: no table for 4 bytes']]);
+    assert.deepEqual([...found.loose], []);
+    assert.ok(seen.includes(0x100) && seen.includes(0x200), 'expand was called at the file offsets in the ROM');
+    assert.ok(same(rom, before), 'the ROM is not changed');
+});
+
+const same = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
+
 /** A game folder with one region, its ROM and its extract */
 async function withGame(blocks: object, fn: (game: { root: string; folder: string; rom: Buffer; load: () => ReturnType<typeof loadGameProject>; extract: (tags?: boolean) => Promise<void> }) => Promise<void>) {
     const root = mkdtempSync(join(tmpdir(), 'gaia-metrics-')), folder = join(root, 'games/toy'), rom = Buffer.alloc(0x8000, 0xEA);
