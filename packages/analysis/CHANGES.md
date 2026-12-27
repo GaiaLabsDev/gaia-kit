@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · harvestmoon-R1 · census, blocks
+A block that grows in a LoROM region (or a HiROM chunk larger than a bank) now gets its place too. Core reports that growth as "larger than a page and cannot be placed: <chunk> (<n> bytes)", not as "No bank has room for <chunk>", and only the second was read: the `blocks` dry run named no "it grows at", and `census --resolve` stopped at it. Both now read either error: the dry run adds "(it grows at <op> at <offset> in <label>: ...)", and `--resolve` types that never-executed label `Binary` with a "grew to" line in `--log`, as for other growth.
+Run: harvestmoon us, `blocks local/harvestmoon/specs/p3-census-intro.json --dry-run --game=harvestmoon --region=us`. Expect: "larger than a page and cannot be placed: chunk_008000 (32769 bytes) (it grows at LDA at 00AAB5 in loc_00AAA7: 2 bytes, 1 before the next line)". `census ... --resolve` with us-intro-newgame.cdl goes on past that error and logs "| 00AAA7 | Binary | test: chunk_008000 grew to 32769 bytes; ... |".
+
 ## 2026-12-27 · evermore-R9 · metrics
 `metrics` gives a codec that cannot read a packed file's bytes alone (it throws on them, such as a codec that reads a directory elsewhere in the ROM) the ROM and the file's offset, `expand(rom, start, length)`, as extraction does; a split file still gets its bytes alone. Its checks (packs and unpacks to the same, ends where the file ends) run there. Codecs that read the file's bytes alone count as before; what core extracts and builds does not change.
 Run: `npm run metrics evermore us`. Expect: the 26 SpriteBundle16/8 files are no longer disputed with "expand needs the whole ROM", and Accuracy is back near what it was before the bundles.
