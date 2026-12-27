@@ -142,8 +142,9 @@ describe('blocks: types, overrides and copdef', () => {
             edits.apply({ op: 'overrides', set: { 5: { M: 'a' } } }, '#2', errors);
             edits.apply({ op: 'copdef', set: { Cop01: { parts: [] } } }, '#3', errors);
             edits.apply({ op: 'types', set: {} }, '#4', errors);
-            assert.equal(errors.length, 5);
-            for (const re of [/decimal file offset/, /type name/, /integer/, /ID is required/, /one or more entries/]) assert.ok(errors.some(e => re.test(e)), String(re));
+            edits.apply({ op: 'labels', set: { 2436549: '&252DC4', 2436550: '*252DC4' } }, '#5', errors);   // terranigma-F2: an offset after & is no label
+            assert.equal(errors.length, 6);
+            for (const re of [/decimal file offset/, /type name/, /integer/, /ID is required/, /one or more entries/, /#5: labels '2436549': "&252DC4" names no label/]) assert.ok(errors.some(e => re.test(e)), String(re));
         } finally { p.cleanup(); }
     });
 

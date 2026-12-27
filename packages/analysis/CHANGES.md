@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · terranigma-F2 · blocks, labels
+The `blocks` dry run refuses a `labels` entry whose form writes an operand of another size than the instruction has, and names the instruction, its operand and the form to write: `^`, `<` and `>` write 1 byte, `*`, `""` and `$XX` 2, and an immediate of A, X or Y has 2 bytes where M or X is 0. Before, `^` on a 16-bit `LDA #$00E5` only showed as a byte-exact failure of thousands of bytes. A `labels` value with `&`, `^`, `*`, `<`, `>` or `$` before a number that is no label name (`"&252DC4"`, which core wrote as `#$&252DC4`) is refused with the forms that work. Core guide 08, labels.json.
+Run: a dry run of `{ "op": "labels", "set": { "<operand offset>": "^<six hex digits>" } }` on a 16-bit immediate. Expect: `labels N: "^252DC4" writes a 1-byte operand, but LDA at 252DC3 (in <label>) has 2 (#$00E5, an immediate of 16 bits: M is 0 there); ... Write "*252DC4" ...`. With `"&252DC4"`: `"&252DC4" names no label: "&" takes a label name ...`.
+
 ## 2026-12-27 · brainlord-F4 · metrics
 The undocumented units are ranked by how often other units refer to them (calls, jumps, reads, table entries; each reference counted once), the most referenced first; among units referenced as often, and among those nothing refers to (often the files and tables of a fresh map), the largest first as before. Each line shows its references (`3 refs`), and the JSON report has `refs` per place. The units that miss only a name follow the same order; thin notes stay the largest first. The Documented share is computed as before, in bytes.
 Run: `npm run metrics <game> <region>`. Expect: "Undocumented, the most referenced first, then the largest: N", and lines like `code_02A1F3 (02A1F3, 140 bytes, 37 refs): no name of its own; no part note`.

@@ -36,7 +36,7 @@ import type { AsmTree } from '../lib/asm-index.ts';
 import { findOverruns, opcodeTable } from '../lib/overruns.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
 import type { MemoryMode, Project } from '../project.ts';
-import { farLabelEntries, labelLocations } from './label-reach.ts';
+import { farLabelEntries, labelLocations, operandSizeEntries } from './label-reach.ts';
 
 /**
  * SNES addresses of file offsets. LoROM: $BB:8000-FFFF is offset (BB & $7F) * $8000. HiROM: the low 22 bits are the
@@ -298,14 +298,19 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     return { tree, assets, rom, failure: grew(failure), exact, exactFailure: grew(exactFailure) };
 }
 
-/** labels.json entries the change sets whose target is too far from every label for core to name it (rs1-R22, rs1-R23). */
-function farLabels(project: Project, db: DbGameRomModule, before: Snapshot | null, after: Snapshot, tree: AsmTree, report: VerifyReport): void {
+/**
+ * labels.json entries the change sets whose target is too far from every label for core to name it (rs1-R22, rs1-R23),
+ * or whose form writes an operand of another size than the instruction has (terranigma-F2). `sizeTree`: the extract
+ * of the state before when there is one, whose instructions are decoded as the ROM has them.
+ */
+function farLabels(project: Project, db: DbGameRomModule, before: Snapshot | null, after: Snapshot, tree: AsmTree, report: VerifyReport, sizeTree: AsmTree = tree): void {
     try {
         const old = before?.labels ?? db.labels as Record<string, string> ?? {};
         const now = after.labels ?? db.labels as Record<string, string> ?? {};
         const changed = Object.entries(now).filter(([k, v]) => old[k] !== v);
         if (!changed.length) return;
         const rom = new Uint8Array(readFileSync(project.romPath()));
+        try { report.errors.push(...operandSizeEntries(changed, rom, opcodeTable(project.core.snes.addressingModes as any), sizeTree)); } catch { /* no opcodes: nothing to say */ }
         const names = (after.module?.names ?? db.names) as Record<string, string> | undefined;
         const labels = labelLocations(partStarts(before ?? after, after, db.files as Snapshot['files']), names, tree.labels.keys());
         const maxRange = project.core.BlockReaderConstants.REF_SEARCH_MAX_RANGE;
@@ -478,7 +483,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             return report;
         }
 
-        farLabels(project, db, before, after, a.tree, report);
+        farLabels(project, db, before, after, a.tree, report, b.tree);
 
         // ---------------------------------------------------------------- rebuild
         if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);
