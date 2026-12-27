@@ -1,7 +1,7 @@
 import { Registers } from '../../assembly';
 import { Op } from '../../types/assembly';
 import { RomDataReader } from './reader';
-import { ProcessorStateManager } from './processor';
+import { OverrideProbe, ProcessorStateManager } from './processor';
 import { ReferenceManager } from './references';
 import { StringReader } from './strings';
 import { AsmReader } from './asm';
@@ -133,6 +133,7 @@ export class BlockReader {
             break;
           case 'B':
             this._stateManager.get('dataBank').set(parseInt(location), value);
+            this._stateManager.bankOverrides.set(parseInt(location), value);
             break;
           case 'D':
             this._directOverrides.set(parseInt(location), value);
@@ -326,6 +327,8 @@ export class BlockReader {
       if (value === undefined || value === null) continue;
       const bucket = this._stateManager.get(key);
       if (!bucket.tryAdd(loc, value) && key === 'statusFlags') this.reportEntryDisagreement(loc, bucket.get(loc)!, value);
+      // the diagnostic: the bank a reference would have stored where a B override keeps it out (the first one wins, as without it)
+      else if (key === 'dataBank' && this._stateManager.probe && this._stateManager.bankOverrides.has(loc) && !this._stateManager.bankBlocked.has(loc)) this._stateManager.bankBlocked.set(loc, value);
     }
     // if (reg.accumulatorFlag !== undefined) {
     //   this._stateManager.tryAddAccumulatorFlag(loc, reg.accumulatorFlag);
@@ -365,6 +368,14 @@ export class BlockReader {
   public partCanContinue(): boolean {
     return this._romDataReader.position < this._partEnd && 
            !this._referenceManager.containsStruct(this._romDataReader.position);
+  }
+
+  /**
+   * Turns on the override diagnostic (OverrideProbe) for the next analyzeAndResolve: what the state of each entry of
+   * overrides.json was before the entry applied, on every read. The extraction stays the same.
+   */
+  public probeOverrides(): OverrideProbe {
+    return this._stateManager.probe = new OverrideProbe();
   }
 
   public analyzeAndResolve(): ChunkFile[] {
@@ -792,6 +803,7 @@ export class BlockReader {
     } else if (pending) this.mergeDirect(pending);
     // overrides.json: D is known here, whatever reaches the instruction
     const forced = this._directOverrides?.get(position);
+    if (forced !== undefined) this._stateManager?.probe?.note(position, 'D', this._direct, forced);
     if (forced !== undefined) this._direct = forced;
     this._directSeen.set(position, { ...this._regs });
   }
@@ -961,6 +973,7 @@ export class BlockReader {
     if (this._recordFlowEnds) { this._recordFlowEnds = false; this._records = pending ?? {}; }
     else if (pending) this._records = RecordTracking.merge(this._records, pending);
     const forced = this._recordOverrides.get(position);
+    if (forced && this._stateManager?.probe) for (const r of ['X', 'Y'] as const) if (forced[r] !== undefined) this._stateManager.probe!.note(position, `record${r}`, this._records[r], forced[r]);
     if (forced) this._records = { ...this._records, ...forced };
     if (pending || this._recordFlowEnds) { this._lastImmA = undefined; this._immY = undefined; }
   }

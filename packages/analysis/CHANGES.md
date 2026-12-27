@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · audit --overrides --state, blocks
+`audit --overrides --state` gives every entry of overrides.json a verdict from the extractor itself: `needed`, `partly` (some keys change nothing), `redundant` (the state already arrives with those values on every read) or `dead` (never read). `--spec=<path>` writes a `blocks` spec that removes and trims them, checked in rounds to leave the asm of every block the same. A `blocks` `overrides` operation that sets an entry which changes nothing now says so in a warning.
+Run: `npm run audit -- --overrides --state --spec=local/<game>/specs/overrides-clean.json --game=<id> --region=<r>`, then `npm run blocks -- local/<game>/specs/overrides-clean.json --dry-run --game=<id> --region=<r>`. Expect: terranigma eu 9,760 of 12,566 entries removed or trimmed, blazer jp 2,426 of 2,792; the dry run says "identical to the current build", 0 labels gone or new, every label's text identical. Read guide 06, "When an override is right", before you add one again.
+
 ## 2026-12-27 · audit --overrides, audit --sanity
 `audit --overrides` lists the entries of overrides.json that cannot act: at no instruction the extractor reads (in a data part, a file, the middle of an instruction, code printed as hex), and in a region that extends another the entries with the same offset and value as there. `audit --sanity` counts the first as `dead-overrides` (level wrong), so the gate and `npm start <game>` show it.
 Run: `npm run extract <game> <region>`, then `npm run audit -- --overrides --game=<id> --region=<r>`. Expect: terranigma eu 11 dead of 12,566 (e.g. 1105559 {"M":0,"X":0}: 1 byte(s) into the instruction at 10DE96), brainlord jp 373 the same as in us; remove the dead ones with a `blocks` spec of `{ "op": "overrides", "set": { "<offset>": null } }`.

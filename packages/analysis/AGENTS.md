@@ -80,6 +80,7 @@ audit --block=<name>     one block: its labels, notes, includes and references
 audit --suspects         every place that is likely wrong although the bytes are right
 audit --sanity           where the map contradicts itself or leaves out what it knows, with reasons and remedies
 audit --overrides        entries of overrides.json at no instruction, and those copied from the region this one extends
+audit --overrides --state [--spec=<path>]  per entry: needed, partly, redundant or dead, read by the extractor itself; --spec writes the clean-up
 audit --unnamed          labels that still have a numbered name, most referenced first (--kind=code for one kind)
 audit --json=<path>      the full report as JSON
 ```
@@ -109,6 +110,8 @@ The byte-exact test cannot see a wrong name or note, or data that is typed `Code
 The findings name the 2-byte references from other files to movable blocks (bank-base hazard R-2): the packer chooses the bank of such a block, so code that assumes the bank of its own may break. A reference whose bank the same routine also takes from that label (`LDA #$&x` with `LDA #$^x` or `#$*x`) moves with it and is not listed. A command of a string (`[TypingSoundStop]`) is never a reference, even where a routine has that name, and neither is a `!label` member of a module type for R-2.
 
 `--overrides` lists the dead entries by place, with the offset, the entry and why (`1 byte(s) into the instruction at 02DA0C, in player_move_ramps`), and in a region that extends another the entries with the same offset and value as there: right where both ROMs have the same code at that place, a dump nobody checked elsewhere. Read those against the code of this ROM.
+
+`--overrides --state` needs no extract: it runs the extractor in memory with core's override diagnostic, which records, at every read of each entry's instruction, whether the state arrived there with another value (or none known) before the entry applied. `needed`: some read differs for every key. `partly`: some keys change nothing, trim to the others. `redundant`: every key arrives with its value on every read, the entry changes nothing. `dead`: never read. `--spec=<path>` writes a `blocks` spec of one `overrides` operation that removes the redundant and dead entries and trims the partly ones, made in rounds, each checked to leave the asm of every block the same (an entry whose removal changes it stays). `--json=<path>` writes every verdict. Then run the spec with `--dry-run`: it must say the rebuild is identical, 0 labels gone or new, every label's text identical. Then, for each `needed` entry at the entry of a routine, look for the reference that should bring the state there instead (core guide 06, "When an override is right").
 
 Prefer `--json` when you want to process the result. That file is the only thing audit ever writes.
 
@@ -285,7 +288,7 @@ Five operations change how the extractor reads the ROM instead of the blocks: ne
 | Operation | Effect |
 |---|---|
 | `{ "op": "types", "set": { "1234": "Binary", "5678": null } }` | The type of the label at a file offset (`types.json`). `null` removes it. |
-| `{ "op": "overrides", "set": { "1234": { "M": 1, "X": 0 }, "5678": null } }` | The processor state at a file offset (`overrides.json`), the whole entry. `M` and `X` change only the flag named. `recordX` / `recordY` (a record of records.json) say what X or Y points at from there on (core guide 06, "Records in RAM"). |
+| `{ "op": "overrides", "set": { "1234": { "M": 1, "X": 0 }, "5678": null } }` | The processor state at a file offset (`overrides.json`), the whole entry. `M` and `X` change only the flag named. `recordX` / `recordY` (a record of records.json) say what X or Y points at from there on (core guide 06, "Records in RAM"). An entry the spec sets that changes nothing (the state already arrives with those values on every read) or that no instruction reads is a warning of the dry run, not an error: it holds for the map as it is. |
 | `{ "op": "copdef", "set": { "Cop09": { "id": 9, "parts": ["Word", "&Code"] } } }` | One COP command (`copdef.json`), the whole entry, list parts included. A region that takes its copdef from the region it extends edits it there. |
 | `{ "op": "rewrites", "set": { "575459": 575426 } }` | `rewrites.json`: every reference to the first offset is written as the label at the second plus the distance (`&loc_08C7C2+21`): a pointer or jump into the middle of an instruction, a table or a file. The second offset must have a label. `null` removes an entry. |
 | `{ "op": "labels", "set": { "34587": "$3" } }` | `labels.json`: the operand text written for the instruction at an offset (a bank number, `^label`, `""`), in the form the region's labels.json uses. `null` removes an entry. |

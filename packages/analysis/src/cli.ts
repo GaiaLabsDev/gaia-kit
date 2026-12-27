@@ -10,6 +10,7 @@ import { merge } from './notes/merge.ts';
 import { mergeCheckCli, pruneNotes } from './notes/merge-check.ts';
 import { applyNames, checkNames } from './notes/names.ts';
 import { retiredAuditOptions, runAudit } from './audit/audit.ts';
+import { runOverrideState } from './audit/override-state.ts';
 import { applyBlocks } from './blocks/blocks-edit.ts';
 import { runCensus } from './census/census.ts';
 import { applyJson } from './json/json-edit.ts';
@@ -34,13 +35,15 @@ const str = (v: string | boolean | undefined) => (typeof v === 'string' ? v : un
 
 const COMMANDS: Record<string, Command> = {
     audit: {
-        usage: 'audit [--blocks] [--block=<name>] [--suspects] [--sanity] [--overrides] [--unnamed [--kind=<kind>]] [--top=N] [--json=<path>]',
+        usage: 'audit [--blocks] [--block=<name>] [--suspects] [--sanity] [--overrides [--state [--spec=<path>]]] [--unnamed [--kind=<kind>]] [--top=N] [--json=<path>]',
         summary: 'report coverage, fan-in and cross-file references (read-only)',
-        options: { blocks: flag, group: text, block: text, matrix: flag, suspects: flag, sanity: flag, overrides: flag, unnamed: flag, kind: text, top: text, json: text },
-        run(project, args, v) {
+        options: { blocks: flag, group: text, block: text, matrix: flag, suspects: flag, sanity: flag, overrides: flag, state: flag, spec: text, unnamed: flag, kind: text, top: text, json: text },
+        async run(project, args, v) {
             const top = v.top === undefined ? undefined : Number(v.top);
             if (args.length > 0 || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
             for (const w of retiredAuditOptions(v)) console.error(w);
+            if ((v.state || v.spec !== undefined) && !v.overrides) return null;
+            if (v.state || v.spec !== undefined) return runOverrideState(project, { spec: str(v.spec), json: str(v.json), top });
             const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, suspects: v.suspects === true, sanity: v.sanity === true, overrides: v.overrides === true, unnamed: v.unnamed === true ? str(v.kind) ?? true : undefined, top, json: str(v.json) });
             return ok;
         },
