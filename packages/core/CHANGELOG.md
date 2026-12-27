@@ -2,6 +2,8 @@
 
 ## 1.0.24 (2026-12-27)
 
+- strings: a map character that the asm would read as syntax (the delimiter, [, {, ~, ^) is written as its byte [XX] and builds back; an unclosed { no longer loops (evermore-F3)
+- codecs: a game codec whose expand or compact returns no Uint8Array stops with an error that names it (evermore-F3)
 - Pointer tables and structs stay asm, so that patches can override them
 - metrics, census: routines that take the table after their call
 - metrics: mixed filler counts as mapped once a trace check passes (terranigma-F3)

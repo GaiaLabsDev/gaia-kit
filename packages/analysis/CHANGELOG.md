@@ -2,6 +2,12 @@
 
 ## 0.2.7 (2026-12-27)
 
+- strings: a map character that the asm would read as syntax (the delimiter, [, {, ~, ^) is written as its byte [XX] and builds back; an unclosed { no longer loops (evermore-F3)
+- codecs: a game codec whose expand or compact returns no Uint8Array stops with an error that names it (evermore-F3)
+- metrics: data leaves inside a named, noted table count as named and documented through it (blazer-F4)
+- metrics: a code piece of 6 instructions or fewer counts as documented through a fully documented parent that alone reaches it (blazer-F5)
+- names: says that the extract is stale after it wrote (blazer-F3)
+- guide 11: read the op stream of the original data before writing a packer (rs1-F3)
 - Release core 1.0.24
 - metrics: a call to a routine of inlineTables.json counts as a reference of its table in the undocumented order
 - Pointer tables and structs stay asm, so that patches can override them
