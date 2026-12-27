@@ -1,10 +1,10 @@
 {
   "format": 1,
   "package": "core",
-  "version": "1.0.23",
+  "version": "1.0.24",
   "date": "2026-12-27",
-  "folder": "4046eea601c465af1b86261d381c9bd0aeb23c15",
-  "gamesCommit": "e540c651783cd63d4f2ade21f1f8d0e9ad999234 with changes",
+  "folder": "8771297858c9468d2c803a3385fe595fb9684bb5",
+  "gamesCommit": "db5174096ed6ed9d575b46e248ab1bfff6168e73 with changes",
   "games": {
     "blazer": {
       "us": "pass",
@@ -15,6 +15,9 @@
       "jp": "pass"
     },
     "evermore": {
+      "us": "pass"
+    },
+    "harvestmoon": {
       "us": "pass"
     },
     "iog": {
