@@ -2,7 +2,7 @@
  * View format 1: what a codec makes of the bytes of a file, so that a program can show or edit it without knowing the
  * game. Every view holds all it needs to give the same bytes back, unless its codec only reads.
  */
-export type View = IndexedImageView | PaletteView | TilemapView | SampleView;
+export type View = IndexedImageView | PaletteView | TilemapView | SampleView | SpritesView;
 
 interface ViewBase {
   /** Bytes in front of the data (`skip` in the view spec), unchanged */
@@ -71,6 +71,35 @@ export interface SampleView extends ViewBase {
   played?: { pcm: Int16Array; loopStart: number };
   /** The sound as the file stores it. An encoder reads this, and refuses a `pcm` that does not agree with it */
   blocks?: Uint8Array;
+}
+
+/** One hardware sprite of a drawing */
+export interface SpritePiece {
+  /** 8 or 16 pixels, both ways. A piece of 16 takes the tiles `tile`, + 1, + 16 and + 17, all with the same palette row */
+  size: number;
+  /** Pixels from the top left corner of the drawing */
+  x: number;
+  y: number;
+  /** x when the whole drawing is mirrored, and y when it is upside down, where the format has them */
+  mirroredX?: number;
+  mirroredY?: number;
+  /** 0 to 511, from the first tile for sprites. A game may add to it when it places the drawing */
+  tile: number;
+  /** 0 to 7: the palette rows of the sprites, which are rows 8 to 15 of all colours */
+  palette: number;
+  priority: number;
+  /** TILE_FLIP_X and TILE_FLIP_Y */
+  flags: number;
+}
+/** A picture made of pieces. An earlier piece lies in front of a later one. `at`: where it starts in the file */
+export interface SpriteDrawing { at: number; pieces: SpritePiece[] }
+
+/** Which tiles make up the figures of a sheet, and with which palette rows. It holds no pixels and no colours. */
+export interface SpritesView extends ViewBase {
+  format: 'sprites';
+  drawings: SpriteDrawing[];
+  /** The steps of each animation: how long, as the game counts it, and the index of the drawing */
+  animations: { time: number; drawing: number }[][];
 }
 
 /** `view` of a file type or a file: the codec that reads it, and the codec's own parameters. */

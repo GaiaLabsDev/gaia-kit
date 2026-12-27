@@ -251,7 +251,10 @@ export function withFileLock<T>(path: string, fn: () => T): T {
     let fd: number | null = null;
     for (let n = 1; fd === null; n++) {
         try { fd = openSync(lock, 'wx'); } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+            const { code } = error as NodeJS.ErrnoException;
+            // Windows says EPERM while the lock of another process is being deleted
+            if (code === 'EPERM' && n < TRIES) { sleep(WAIT); continue; }
+            if (code !== 'EEXIST') throw error;
             try { if (Date.now() - statSync(lock).mtimeMs > STALE) { unlinkSync(lock); continue; } } catch { continue; }
             if (n >= TRIES) throw new Error(`${path} is locked by another command (${lock}); try again`);
             sleep(WAIT);
