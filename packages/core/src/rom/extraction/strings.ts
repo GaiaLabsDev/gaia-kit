@@ -9,7 +9,7 @@ import {
   TableEntry 
 } from '../../types';
 import type { DbStringType, DbStringCommand, DbStringLayer } from '../../database';
-import { layerFor } from '../../database/strings';
+import { layerFor, stringByteValue, stringNeedsEscape } from '../../database/strings';
 import type { StringWrapper } from '../../types';
 import type { BlockReader } from './blocks';
 import { indexOfAny } from '../../utils';
@@ -36,6 +36,15 @@ export class StringReader {
     if (StringReader._nullSlots.has(key)) return;
     StringReader._nullSlots.add(key);
     console.warn(`Warning: ${type} byte ${byte.toString(16).toUpperCase().padStart(2, '0')} at ${location.toString(16).toUpperCase().padStart(6, '0')} has a null slot in its map; written as [${byte.toString(16).toUpperCase().padStart(2, '0')}]`);
+  }
+
+  /**
+   * A character of a map, added to the text. One that the asm would read as syntax (stringNeedsEscape: the delimiter,
+   * [, {, ~, ^) is written as its byte, `[7E]`, which the rebuild writes as it is (evermore-F3); so is a byte whose
+   * slot is empty.
+   */
+  private static pushMapChar(builder: string[], type: DbStringType, text: string | null | undefined, byte: number): void {
+    builder.push(text == null || stringNeedsEscape(type, text) ? stringByteValue(type, byte) : text);
   }
 
   private readonly _blockReader: BlockReader;
@@ -131,7 +140,7 @@ export class StringReader {
     if (Object.values(stringType.dictionaries).some(d => d.command === undefined && d.base !== undefined && n >= d.base && n < d.base + d.entries.length)) return false;
     if (typeof to.shiftBit === 'number') return false;
     const ch = to.map[n - (to.base ?? 0)];
-    if (ch == null) return false;
+    if (ch == null || stringNeedsEscape(stringType, ch)) return false;
     return layerFor(stringType, from, ch) === to;
   }
 
@@ -163,9 +172,11 @@ export class StringReader {
       const mod = modifiers ? modifiers[c] : undefined;
       if(mod) {
         const prev = builder[builder.length - 1];
-        const next = mod[prev]
-        if(next) builder[builder.length - 1] = next;
-        else builder.push(currentLayer.map[c - (currentLayer.base ?? 0)]);
+        const next = mod[prev];
+        if (next && !stringNeedsEscape(stringType, next)) builder[builder.length - 1] = next;
+        // a character the modifier makes that is syntax: the base character stays, and the modifier is its byte
+        else if (next) builder.push(stringByteValue(stringType, c));
+        else StringReader.pushMapChar(builder, stringType, currentLayer.map[c - (currentLayer.base ?? 0)], c);
       } else if ((cmd = commands[c]) && !this.operandsCrossEntry(cmd)) {
         this.resolveCommand(cmd, builder);
         if (cmd.halt) {
@@ -199,7 +210,7 @@ export class StringReader {
                 break;
               }
             } else if(layer.base && c >= layer.base && c < layer.base + layer.map.length && layer.map[c - layer.base] != null){
-              builder.push(layer.map[c - layer.base]);
+              StringReader.pushMapChar(builder, stringType, layer.map[c - layer.base], c);
               found = true;
               break;
             }
@@ -217,7 +228,7 @@ export class StringReader {
           //const index = currentLayer.shift ? DbStringTypeUtils.getShiftDown(currentLayer.shift)(c) : c - (currentLayer.base ?? 0);
           // an empty map slot (null) is a byte with no character yet: written as a value like a byte past the map
           if (index >= 0 && index < currentLayer.map.length && currentLayer.map[index] != null) {
-            builder.push(currentLayer.map[index]);
+            StringReader.pushMapChar(builder, stringType, currentLayer.map[index], c);
           } else {
             // a byte with no character: a two-digit value (`[1F]`); a null slot that the text uses is a gap in the map
             if (index >= 0 && index < currentLayer.map.length) StringReader.reportNullSlot(stringType.name, c, strLoc);

@@ -5,7 +5,7 @@ import { RomWriter } from './writer';
 import { BuildErrors } from './errors';
 import { Assembler, RomProcessingConstants } from '../..';
 import { DbRoot } from '../../database';
-import { resolveCompression } from '../../compression';
+import { CodecResultError, resolveCompression } from '../../compression';
 import { AsmBlock } from '../../types/assembly';
 import type { TypedNumber } from '../../types/operands';
 import type { ICompressionProvider } from '../../types/compression';
@@ -225,7 +225,8 @@ export class RomProcessor {
     let expanded: Uint8Array;
     try {
       expanded = compression.expand(packed, header, packed.length - header);
-    } catch {
+    } catch (error) {
+      if (error instanceof CodecResultError) throw error;
       return false;
     }
     if (expanded.length !== unpacked.length - header) return false;

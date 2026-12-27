@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
+import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, grownChunk, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { CopLists } from '../src/census/census.ts';
-import { followCode, usesBrk } from '../src/census/follow.ts';
+import { callTarget, followCode, usesBrk } from '../src/census/follow.ts';
 import { DatabaseEdits } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson, writeText, readText } from './helpers.ts';
 
@@ -64,6 +64,24 @@ describe('census', () => {
         const rom = new Uint8Array([0x03, 0x34, 0x20, 0xA9, 0x01, 0x00, 0x02, 0x60, 0x58, 0xA4, 0x01]);
         const found = findOverruns([file], rom, opcodeTable(core.snes.addressingModes as any));
         assert.deepEqual(found.map(o => [o.label, o.op, o.at, o.size, o.room]), [['code_000000', 'JSR', 2, 3, 1], ['code_000003', 'COP', 6, 6, 3]]);
+    });
+
+    test('a grown chunk is read from both layout errors of core, LoROM included (harvestmoon-R1)', () => {
+        assert.deepEqual(grownChunk('No bank has room for chunk_0E8000 (32770 bytes)'), { name: 'chunk_0E8000', size: 32770 });
+        // LoROM: a bank is one page, so a chunk one byte over it stops before any bank is tried
+        assert.deepEqual(grownChunk('larger than a page and cannot be placed: chunk_008000 (32769 bytes)'), { name: 'chunk_008000', size: 32769 });
+        assert.equal(grownChunk('Duplicate label in chunk_008000: loc_00AAA7'), null);
+        assert.equal(grownChunk(null), null);
+        // the harvestmoon us case: a run of LDA (dp) in a sub-label whose last operand is the first byte of the next part
+        const dir = mkdtempSync(join(tmpdir(), 'census-overrun-'));
+        const file = join(dir, 'chunk_008000.asm');
+        writeFileSync(file, [
+            'code_000000 {', '    LDA ($B3)             ; {0}', '', '  loc_000002:', '    LDA ($B4)             ; {2}', '    LDA ($C2)             ; {4}', '}', '',
+            'code_000005 {', '    REP #$30              ; {5}', '}', '',
+        ].join('\n'));
+        const rom = new Uint8Array([0xB2, 0xB3, 0xB2, 0xB4, 0xB2, 0xC2, 0x30]);
+        const found = findOverruns([file], rom, opcodeTable(core.snes.addressingModes as any));
+        assert.deepEqual(found.map(o => [o.label, o.op, o.at, o.size, o.room]), [['loc_000002', 'LDA', 4, 2, 1]]);
     });
 
     test('COP operand types have their sizes', () => {
@@ -142,8 +160,9 @@ describe('blocks: types, overrides and copdef', () => {
             edits.apply({ op: 'overrides', set: { 5: { M: 'a' } } }, '#2', errors);
             edits.apply({ op: 'copdef', set: { Cop01: { parts: [] } } }, '#3', errors);
             edits.apply({ op: 'types', set: {} }, '#4', errors);
-            assert.equal(errors.length, 5);
-            for (const re of [/decimal file offset/, /type name/, /integer/, /ID is required/, /one or more entries/]) assert.ok(errors.some(e => re.test(e)), String(re));
+            edits.apply({ op: 'labels', set: { 2436549: '&252DC4', 2436550: '*252DC4' } }, '#5', errors);   // terranigma-F2: an offset after & is no label
+            assert.equal(errors.length, 6);
+            for (const re of [/decimal file offset/, /type name/, /integer/, /ID is required/, /one or more entries/, /#5: labels '2436549': "&252DC4" names no label/]) assert.ok(errors.some(e => re.test(e)), String(re));
         } finally { p.cleanup(); }
     });
 
@@ -193,13 +212,13 @@ describe('blocks: types, overrides and copdef', () => {
 describe('census: code that executed code leads to', () => {
     const M = 0x20, RAN = 0x01 | M;
     /** A LoROM of one bank with `code` at 0; `ran` = instruction starts the log saw, with M = 1 and X = 0 */
-    const follow = (code: number[], ran: Record<number, number>, change: (rom: Uint8Array, flags: Uint8Array) => void = () => {}) => {
+    const follow = (code: number[], ran: Record<number, number>, change: (rom: Uint8Array, flags: Uint8Array) => void = () => {}, inlineTables?: Set<number>) => {
         const rom = new Uint8Array(0x8000), flags = new Uint8Array(0x8000), table = opcodeTable(core.snes.addressingModes as any);
         rom.set(code);
         for (const [at, size] of Object.entries(ran)) flags.fill(RAN, +at, +at + size);
         change(rom, flags);
         const size = (at: number, m: boolean, x: boolean) => { const k = table[rom[at]]; return k === 'm' ? (m ? 2 : 3) : k === 'x' ? (x ? 2 : 3) : k === 'c' ? (rom[at + 1] === 1 ? 2 : null) : 1 + k; };
-        return followCode({ rom, flags, starts: new Set(Object.keys(ran).map(Number)), loRom: true, size, halts: () => false });
+        return followCode({ rom, flags, starts: new Set(Object.keys(ran).map(Number)), loRom: true, size, halts: () => false, inlineTables });
     };
 
     test('both sides of a branch and the routines called there, with their M and X', () => {
@@ -222,6 +241,19 @@ describe('census: code that executed code leads to', () => {
         assert.match(at2([0xEA, 0x02, 0x09]), /unknown COP/);
         assert.match(at2([0xEA, 0xEA, 0x60], (_, flags) => { flags[3] = 0x02; }), /runs into data/);
         assert.match(at2([0xEA, 0x80, 0xFC]), /goes into an instruction of known code/);   // BRA to 1, inside the BNE
+    });
+
+    test('a call to a routine that takes an inline table does not go on into the table (robotrek-R8)', () => {
+        // 0 BNE 8 (always taken); 2 JSR $8010, a routine that returns past the table at 5-7, which the log saw read; 8 RTS; 16 RTS
+        const code = [0xD0, 0x06, 0x20, 0x10, 0x80, 0x34, 0x12, 0x00, 0x60, 0, 0, 0, 0, 0, 0, 0, 0x60];
+        const table = (_: Uint8Array, flags: Uint8Array) => { flags.fill(0x02, 5, 8); };
+        const before = follow(code, { 0: 2, 8: 1 }, table);
+        assert.deepEqual([before.count, before.left.map(l => l.at)], [0, [2]], 'without the list, the path runs into the table and is lost');
+        const r = follow(code, { 0: 2, 8: 1 }, table, new Set([0x10]));
+        assert.deepEqual([...r.starts].sort((a, b) => a - b), [0, 2, 8, 0x10]);
+        assert.deepEqual(r.left, []);
+        assert.equal(r.flags[5] & 0x01, 0, 'the table stays data');
+        assert.deepEqual([callTarget(Uint8Array.from([0x20, 0x10, 0x80]), 0, true), callTarget(Uint8Array.from([0x22, 0x10, 0x80, 0x01]), 0, true), callTarget(Uint8Array.from([0xFC, 0x10, 0x80]), 0, true)], [0x10, 0x8010, -1]);
     });
 
     test('BRK counts as an instruction only in a game whose handler does something', () => {

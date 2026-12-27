@@ -15,6 +15,7 @@ import {
   BlockReaderConstants
 } from '../../types';
 import { DbRoot } from '../../database';
+import { stringByteValue, stringCharByte } from '../../database/strings';
 import { BlockReader } from './blocks';
 import { ReferenceManager } from './references';
 import { PostProcessor } from './postprocessor';
@@ -636,7 +637,8 @@ export class BlockWriter {
           }
           six = eix + 1;
           mix++;
-        } else if(str[six] === '\\') {
+        } else if(str.startsWith('\\' + RomProcessingConstants.NEWLINE, six)) {
+          // the line break after a command; a \ of the map alone is a character
           six += RomProcessingConstants.NEWLINE.length + 1;
         } else {
           six++;
@@ -651,6 +653,14 @@ export class BlockWriter {
     let dix = -1;
     while((dix = str.indexOf('{')) >= 0) {
       const eix = str.indexOf('}', dix);
+      if (eix < 0) {
+        // a { with no } after it is a character: its byte as a value. The reader writes a { of the map so already
+        // (stringNeedsEscape); this one came in with a dictionary entry
+        const byte = stringCharByte(stringObj.type, '{');
+        if (byte === undefined) throw new Error(`String of ${stringObj.type.name} at ${stringObj.location.toString(16).toUpperCase()}: a { without } that no layer of the type holds: ${str}`);
+        str = str.substring(0, dix) + stringByteValue(stringObj.type, byte) + str.substring(dix + 1);
+        continue;
+      }
       const parts = str.substring(dix + 1, eix).split(/[,: ]/);
       const cmd = stringObj.type.commands[parts[0]];
       let entryText : string | undefined;
@@ -665,7 +675,9 @@ export class BlockWriter {
         if(dictionary) entryText = dictionary.entries[entryIx - dictionary.base!];
       }
 
-      // an index past the dictionary's entries stays a command, so its bytes are kept
+      // an index past the dictionary's entries stays a command, so its bytes are kept; so does an entry that holds the
+      // type's delimiter, which would end the string
+      if (entryText?.includes(stringObj.type.delimiter)) entryText = undefined;
       str = str.substring(0, dix) + (entryText ?? `[${str.substring(dix + 1, eix)}]`) + str.substring(eix + 1);
     }
 

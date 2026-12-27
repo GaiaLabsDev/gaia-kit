@@ -22,7 +22,7 @@ All text types are defined in `stringTypes.json`. None is built in. Each key bec
 
 | Property | Meaning |
 |---|---|
-| `delimiter` | Character around the text in the `.asm`. Give each type its own, and one that is not in its character map. Any single character will do (`` ` ``, `~`, `\|`, `¦`, `§`) except a letter, a digit, a space and `@ $ # & ^ * % ! [ ] { } < > ( ) : , ; + - . = ? ' " \ /`, which mean something else in the asm: the rebuild refuses those. The rebuild takes the list of what may follow a label from the string types, and so do the analysis commands (`audit`, `audit --sanity`, `names`, `merge`, `port`, `blocks`), with `--game` as with `gaia.config.ts`: a fourth type works like the first three. If `audit` reports "unexpected column-0 lines" at a label with such a delimiter, or `--sanity` "no label there" at its offset, the tools are older than rs1-R18 |
+| `delimiter` | Character around the text in the `.asm`. Give each type its own, best one that is not in its character map: a text that uses that character holds its byte as a value, `[7E]`, see [Characters a text cannot hold](#characters-a-text-cannot-hold). Any single character will do (`` ` ``, `~`, `\|`, `¦`, `§`) except a letter, a digit, a space and `@ $ # & ^ * % ! [ ] { } < > ( ) : , ; + - . = ? ' " \ /`, which mean something else in the asm: the rebuild refuses those. The rebuild takes the list of what may follow a label from the string types, and so do the analysis commands (`audit`, `audit --sanity`, `names`, `merge`, `port`, `blocks`), with `--game` as with `gaia.config.ts`: a fourth type works like the first three. If `audit` reports "unexpected column-0 lines" at a label with such a delimiter, or `--sanity` "no label there" at its offset, the tools are older than rs1-R18 |
 | `terminator` | End byte. **Optional**: without one, a string ends at a `halt` command, at the next referenced string or at the end of the part, and the rebuild adds no byte |
 | `greedyTerminator` | The extraction also takes directly following **repeats** of the end byte. The rebuild writes only one, so repeated end bytes change the size |
 | `layers` | Byte → character maps, at least one |
@@ -50,12 +50,29 @@ The reverse is dangerous: **a character that is in no map disappears on rebuild 
 
 If two bytes show the same character, the rebuild can produce only one of them. Give the second byte another character, or leave it `null`.
 
+### Characters a text cannot hold
+
+Some characters mean something in the text of a string. When a map gives one of them to a byte and a text uses that byte, the extraction writes the byte as a value instead, two hex digits in brackets, which the rebuild writes as it is:
+
+| Character in the map | Why it cannot stay | In the text |
+|---|---|---|
+| The type's own `delimiter` | The rebuild would end the string there | `~a` + `[7E]` + `b~` for `a~b` in a type with the delimiter `~` |
+| `[` | The rebuild would read `[...]` as a command or a value (`a[b]c` as `61 0B 63`) | `a[5B]b]c` |
+| `{` | The writer would read `{...}` as a dictionary entry | `x[7B]y}` |
+| `~` `^` | The writer would read it and the six characters after it as a reference and write a label name | `[7E]` and `[5E]` |
+
+The text builds back to the same bytes, with no warning. A `]`, `}` or `\` alone stays as it is: the rebuild reads it as the character. When a command of the type has the two-digit name (`7B`), the value gets a leading zero, `[07B]`, so the rebuild does not take it for the command.
+
+A text with many such values is hard to read and to translate. If a byte is a glyph of its own and not this character, give it a character that is none of these (`‹` for `{`, say) and note the glyph in the type's notes. A dictionary entry that holds the type's delimiter is written as its value (`[80]`), not as its text.
+
 ## Packed strings
 
 Some games pack each text on its own, with codes the character map cannot express: a byte for two characters, a word through a table of offsets, a run of literal bytes. Give the string type a codec, `"compression": "<name>"`, from the `compression` export of the game's code (as for files, [11](11-compression.md)) or a built-in one. The codec works on one string:
 
 - `expand(rom, position)`: the plain bytes of the string that starts there, its end byte included, as the type's map, commands and `terminator` read them.
 - `compact(plain)`: the packed bytes of those plain bytes.
+
+Both return a `Uint8Array` (`Uint8Array.from(list)` makes one of a list). A codec of the game that returns anything else stops extraction or rebuild with `expand of <codec> returned an Array; a codec returns a Uint8Array` ([11](11-compression.md#a-new-algorithm)).
 
 Extraction expands each string and writes it as text, if `compact` gives back exactly the bytes the ROM has; the size of the packed string is the length of what `compact` returns. A string it does not give back (the game's packer chose other codes), or one whose commands point somewhere, stays raw bytes up to the next label, with one warning per type: then make `compact` choose as the game's packer did. The rebuild packs every string of the type again, so an edited text gets a valid packed form, and a string of a packed type can hold no pointer or marker.
 

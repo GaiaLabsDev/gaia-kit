@@ -21,13 +21,19 @@ export interface TraceFile {
     what: string;
     /** [first byte, byte after the last one] of code that ran */
     executed: [number, number][];
+    /** The same for bytes the log marks as read as data. Written since 2026-12-27; an older trace says nothing about reads */
+    read?: [number, number][];
 }
 
 /** The ranges in which every flag byte has the code bit */
-export function executedRanges(flags: Uint8Array): [number, number][] {
+export const executedRanges = (flags: Uint8Array): [number, number][] => flagRanges(flags, 0x01);
+/** The ranges in which every flag byte has the data bit: read by the CPU (or by DMA, where Mesen logs it) */
+export const readRanges = (flags: Uint8Array): [number, number][] => flagRanges(flags, 0x02);
+
+function flagRanges(flags: Uint8Array, bit: number): [number, number][] {
     const ranges: [number, number][] = [];
     for (let at = 0, from = -1; at <= flags.length; at++) {
-        const ran = at < flags.length && (flags[at] & 1) !== 0;
+        const ran = at < flags.length && (flags[at] & bit) !== 0;
         if (ran && from < 0) from = at;
         if (!ran && from >= 0) { ranges.push([from, at]); from = -1; }
     }
@@ -37,15 +43,24 @@ export function executedRanges(flags: Uint8Array): [number, number][] {
 /** metrics/<game>/traces of the repository; the files of a region begin with its name */
 export const tracesDir = (project: Project): string | null => project.game === null ? null : join(project.root, 'metrics', project.game.id, 'traces');
 
-/** The executed ranges of all traces of a region. A trace of another ROM is left out: its offsets mean something else. */
-export function readTraces(project: Project, sha1: string, dir = tracesDir(project)): { files: string[]; executed: [number, number][] } {
-    const files: string[] = [], executed: [number, number][] = [];
+/** The trace files of a folder, by file name, of every region and ROM */
+export function traceFiles(dir: string | null): Map<string, TraceFile> {
+    const traces = new Map<string, TraceFile>();
     if (dir !== null && existsSync(dir)) for (const name of readdirSync(dir).sort()) {
         if (!name.endsWith('.json')) continue;
         const trace = JSON.parse(readFileSync(join(dir, name), 'utf-8')) as TraceFile;
-        if (trace.region !== project.region) continue;
         if (trace.format !== 1) throw new Error(`${join(dir, name)}: format ${trace.format} is not known`);
-        if (trace.rom !== sha1) { console.error(`Warning: ${join(dir, name)} is left out: it was made with another ROM (SHA-1 ${trace.rom}). Remove it, or make it again with the ROM of ${project.region}`); continue; }
+        traces.set(name, trace);
+    }
+    return traces;
+}
+
+/** The executed ranges of all traces of a region. A trace of another ROM is left out: its offsets mean something else. */
+export function readTraces(project: Project, sha1: string, dir = tracesDir(project)): { files: string[]; executed: [number, number][] } {
+    const files: string[] = [], executed: [number, number][] = [];
+    for (const [name, trace] of traceFiles(dir)) {
+        if (trace.region !== project.region) continue;
+        if (trace.rom !== sha1) { console.error(`Warning: ${join(dir!, name)} is left out: it was made with another ROM (SHA-1 ${trace.rom}). Remove it, or make it again with the ROM of ${project.region}`); continue; }
         files.push(name);
         executed.push(...trace.executed);
     }
@@ -63,12 +78,13 @@ export function runTrace(project: Project, cdlPath: string, options: { what?: st
     const name = (options.name ?? basename(cdlPath).replace(/\.\w+$/, '')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const trace: TraceFile = {
         format: 1, game: project.game.id, region: project.region, date: options.date ?? new Date().toISOString().slice(0, 10),
-        rom: createHash('sha1').update(rom).digest('hex'), what: options.what.trim(), executed: executedRanges(flags),
+        rom: createHash('sha1').update(rom).digest('hex'), what: options.what.trim(), executed: executedRanges(flags), read: readRanges(flags),
     };
     const path = options.out ? resolve(options.out) : join(tracesDir(project)!, `${project.region}-${name}.json`);
     mkdirSync(dirname(path), { recursive: true });
-    const { executed, ...head } = trace;
-    writeFileSync(path, `${JSON.stringify(head, null, 2).slice(0, -2)},\n  "executed": [\n${executed.map(r => `    [${r.join(', ')}]`).join(',\n')}\n  ]\n}\n`, 'utf-8');
-    console.log(`${executed.reduce((n, [a, b]) => n + b - a, 0)} bytes ran, in ${executed.length} range(s)\nWrote ${path}`);
+    const { executed, read = [], ...head } = trace, list = (ranges: [number, number][]) => ranges.map(r => `    [${r.join(', ')}]`).join(',\n');
+    writeFileSync(path, `${JSON.stringify(head, null, 2).slice(0, -2)},\n  "executed": [\n${list(executed)}\n  ],\n  "read": [\n${list(read)}\n  ]\n}\n`, 'utf-8');
+    const total = (ranges: [number, number][]) => ranges.reduce((n, [a, b]) => n + b - a, 0);
+    console.log(`${total(executed)} bytes ran, in ${executed.length} range(s); ${total(read)} bytes were read as data, in ${read.length} range(s)\nWrote ${path}`);
     return true;
 }

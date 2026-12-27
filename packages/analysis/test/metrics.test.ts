@@ -10,14 +10,16 @@ import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
-import { commentProblem, measureDocumented } from '../src/metrics/documented.ts';
+import { commentProblem, measureDocumented, namedThroughParent, PIECE_MAX } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import type { MapInput } from '../src/metrics/map.ts';
 import { mappedOf, measureRegion, metricsLine, mixedFillers, percent, printMetrics, regionConflicts, typeSizer } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
 import { applyNames } from '../src/notes/names.ts';
-import { executedRanges, runTrace } from '../src/metrics/trace.ts';
+import { executedRanges, readRanges, runTrace } from '../src/metrics/trace.ts';
+import type { TraceFile } from '../src/metrics/trace.ts';
+import { checkFillers, namedTraces } from '../src/metrics/filler-check.ts';
 import { loadGameProject } from '../src/project.ts';
 import { quiet, writeJson } from './helpers.ts';
 
@@ -56,6 +58,69 @@ describe('Mapped', () => {
         assert.deepEqual(mixedFillers(map, rom), ['junk']);
         assert.equal(buildMap(input({ size: 0x20000, memoryMode: 'Hi', files, mixedFillers: new Set(['junk']) })).binary, 16);
     });
+});
+
+describe('filler with more than one value (terranigma-F3)', () => {
+    const files = { g: { '': { junk: { start: 0x1000, end: 0x1100, type: 'Filler' }, inner: { start: 0x1080, end: 0x1090, type: 'Bitmap' } } } };
+    const map = buildMap(input({ files })), sha1 = 'a'.repeat(40);
+    const trace = (more: Partial<TraceFile> = {}): TraceFile => ({ format: 1, game: 'toy', region: 'us', date: '2026-12-27', rom: sha1, what: 'x', executed: [[0, 0x100]], read: [[0x800, 0x1000], [0x1100, 0x1200]], ...more });
+    const check = (note: string | undefined, traces: Record<string, TraceFile>) => checkFillers({ map, mixed: ['junk'], noteOf: () => note, traces: new Map(Object.entries(traces)), region: 'us', sha1 })[0];
+
+    test('the mark names traces by file name', () => {
+        assert.equal(namedTraces('Bank-end noise.'), null);
+        assert.deepEqual(namedTraces('Bank-end noise. Checked filler: us-a.json and us-b.json show no read; a search of the code found no pointer.'), ['us-a.json', 'us-b.json']);
+        assert.deepEqual(namedTraces('Checked filler: a search of the code.'), []);
+    });
+
+    test('counts only when every named trace can say so and no trace used it', () => {
+        const good = { 'us-a.json': trace() };
+        assert.deepEqual(check('Checked filler: us-a.json, no read.', good), { name: 'junk', bytes: 0xF0, counted: true, traces: ['us-a.json'], why: 'no run and no read in us-a.json' });
+        assert.match(check(undefined, good).why, /no note with "Checked filler: <trace>\.json/);
+        assert.match(check('Nothing reads it, by trace.', good).why, /no note with/, 'words without the mark count nothing');
+        assert.match(check('Checked filler: a search of the code.', good).why, /names no trace file/);
+        assert.match(check('Checked filler: us-b.json.', good).why, /us-b\.json: no such trace/);
+        assert.match(check('Checked filler: us-a.json.', { 'us-a.json': trace({ read: undefined }) }).why, /has no read ranges: make it again/);
+        assert.match(check('Checked filler: us-a.json.', { 'us-a.json': trace({ rom: 'b'.repeat(40) }) }).why, /another ROM/);
+        assert.match(check('Checked filler: us-a.json.', { 'us-a.json': trace({ region: 'jp' }) }).why, /a trace of jp/);
+        assert.match(check('Checked filler: us-a.json.', { 'us-a.json': trace({ read: [[0x10F0, 0x1101]] }) }).why, /us-a\.json read it at 0010F0/);
+        // the bytes of a file inside it are not its own
+        assert.equal(check('Checked filler: us-a.json.', { 'us-a.json': trace({ read: [[0x1080, 0x1090]] }) }).counted, true);
+        // a trace the note does not name speaks against it as well
+        const other = { ...good, 'us-b.json': trace({ read: [], executed: [[0x1000, 0x1002]] }) };
+        assert.match(check('Checked filler: us-a.json.', other).why, /us-b\.json ran code in it at 001000/);
+        assert.equal(check('Checked filler: us-a.json.', { ...good, 'jp-b.json': trace({ region: 'jp', read: [[0, 0x8000]] }) }).counted, true, 'a trace of another region says nothing here');
+    });
+
+    test('a whole region: Binary without a check, mapped with one, and the same without the ROM', () => withGame({ g: { all: { start: 0, end: 0x7FC0, type: 'Code' } } }, async ({ root, folder, rom, load, extract }) => {
+        rom[0x7050] = 0xFF;
+        writeFileSync(join(root, 'local/toy.sfc'), rom);
+        writeJson(root, 'games/toy/regions/us/fileTypes.json', { Assembly: { extension: 'asm', type: 'Assembly', isBlock: true }, Filler: { extension: 'fill', type: 'Filler', pinnedOnly: true } });
+        writeJson(root, 'games/toy/regions/us/files.json', { g: { '': { filler_7000: { start: 0x7000, end: 0x7100, type: 'Filler' } } } });
+        await extract();
+        const before = await measureRegion(await load());
+        assert.deepEqual([before.lists.mixedFillers, before.lists.fillerChecks?.[0].why], [['filler_7000'], 'no note with "Checked filler: <trace>.json ..."']);
+        assert.match(printMetrics(before).join('\n'), /counted as Binary.*\n    filler_7000: no note with/);
+
+        const { crc32 } = await import('node:zlib'), flags = Buffer.alloc(rom.length), path = join(root, 'local/run.cdl'), head = Buffer.alloc(9);
+        flags.fill(1, 0, 0x11);
+        flags.fill(2, 0x7FC0, 0x8000);
+        head.write('CDLv2', 'latin1'); head.writeUInt32LE(crc32(rom), 5);
+        writeFileSync(path, Buffer.concat([head, flags]));
+        assert.equal(quiet(await load().then(p => () => runTrace(p, path, { what: 'the title screen', date: '2026-12-27' }))).value, true);
+        assert.deepEqual(JSON.parse(readFileSync(join(root, 'metrics/toy/traces/us-run.json'), 'utf-8')).read, [[0x7FC0, 0x8000]]);
+        writeJson(root, 'games/toy/notes/us/blockNotes/bank00.json', { filler_7000: 'Bank-end noise. Checked filler: us-run.json shows no run and no read of it.' });
+        const after = await measureRegion(await load());
+        assert.deepEqual([after.mapped.bytes - before.mapped.bytes, after.lists.mixedFillers, after.lists.fillerChecks?.[0].counted], [0x100, [], true]);
+        assert.match(printMetrics(after).join('\n'), /nobody uses, counted as mapped: 1\n    filler_7000: no run and no read in us-run\.json/);
+        assert.deepEqual(mappedOf(folder, 'us', after), { bytes: after.mapped.bytes, binary: after.mapped.binary, of: 0x8000 });
+
+        // the trace read it after all: Binary again
+        flags.fill(2, 0x7040, 0x7041);
+        writeFileSync(path, Buffer.concat([head, flags]));
+        quiet(await load().then(p => () => runTrace(p, path, { what: 'the title screen', date: '2026-12-27' })));
+        const read = await measureRegion(await load());
+        assert.deepEqual([read.mapped.bytes, read.lists.fillerChecks?.[0].why], [before.mapped.bytes, 'us-run.json read it at 007040']);
+    }));
 });
 
 /** Evidence of a LoROM whose NMI vector leads to $8000, offset 0. `asm` has the address tags of an extract */
@@ -143,10 +208,40 @@ describe('Accuracy', () => {
         assert.deepEqual(e.disputed.map(f => f.name), ['words', 'Odd']);
     });
 
+    test('the typed table right after a call to a routine of inlineTables.json is referred to and reached; the call does not go on (robotrek-R8)', () => {
+        const asm = 'Main {\n    JSR $&Jump ; {0}\n}\n\ntable [\n  &A   ;00\n  &B   ;01\n]\n\nJump {\n    RTS ; {16}\n}\n\nA {\n    JSR $&Jump ; {48}\n    RTS ; {51}\n}\n\nB {\n    RTS ; {56}\n}\n';
+        const blocks: Record<string, [number, number, string]> = { Main: [0, 3, 'Code'], table: [3, 7, '&Code'], Jump: [16, 17, 'Code'], A: [48, 52, 'Code'], B: [56, 57, 'Code'] };
+        const bytes = { 0: [0x20, 0x10, 0x80], 16: [0x60], 48: [0x20, 0x10, 0x80], 51: [0x60], 56: [0x60] };
+        const before = evidence(asm, blocks, bytes);
+        assert.deepEqual(before.at(0, 16, 3, 48, 56), [REFERENCE, REFERENCE, NOTHING, NOTHING, NOTHING]);
+        assert.deepEqual(before.unreferenced.map(f => f.name), ['table']);
+        const e = evidence(asm, blocks, bytes, { inlineTables: ['Jump', 'Gone'] });
+        assert.deepEqual(e.at(3, 5, 48, 56), [REFERENCE, REFERENCE, REFERENCE, REFERENCE], 'the table, and the routines it points at');
+        assert.deepEqual(e.at(51), [NOTHING], 'a call to the routine with code right after it: no table, and it does not go on');
+        assert.deepEqual(e.unreferenced, []);
+        assert.deepEqual(e.inline, { calls: 2, tables: 1, unknown: ['Gone'] });
+    });
+
     test('a COP command that ends the script ends the code', () => {
         const asm = 'Main {\n    COP [09] ; {0}\n    NOP ; {2}\n}\n';
         assert.deepEqual(evidence(asm, { Main: [0, 3, 'Code'] }, { 0: [2, 9] }).at(0, 2), [REFERENCE, NOTHING]);
         assert.deepEqual(evidence(asm, { Main: [0, 3, 'Code'] }, { 0: [2, 8] }).at(0, 2), [REFERENCE, REFERENCE]);
+    });
+
+    test('a label that the list or text before it runs on into has a reference; one after an end, an own loop or another part does not (rs1-R25)', () => {
+        const asm = [
+            'Main {\n    LDA $&pool, X ; {0}\n    LDA $&shut_000030, X ; {3}\n    LDA $&spelled_000040, X ; {6}\n    LDA $&runs_000050, X ; {9}\n    RTS ; {12}\n}\n',
+            // pool runs on into loop_000024; loop_000024 refers only to itself and runs on into the next part
+            'pool [\n  ev_set < #01 >   ;00\n]!\n', 'loop_000024 [\n  ev_inc < #00 >   ;00\n  ev_goto < &loop_000024 >   ;01\n]!\n', 'other_part [\n  ev_inc < #00 >   ;00\n]\n',
+            // a list with its delimiter, and an empty list that spells it, end; after_spelled_000041 runs on into spelled_00004A
+            'shut_000030 [\n  ev_set < #01 >   ;00\n]\n', 'after_shut_000034 [\n  ev_goto < &after_shut_000034 >   ;00\n]!\n',
+            'spelled_000040 [ #FF ]!\n', 'after_spelled_000041 [\n  ev_inc < #00 >   ;00\n]!\n', 'spelled_00004A [\n  #FF\n]!\n', 'after_spelled_00004B [\n  ev_inc < #00 >   ;00\n]\n',
+            // text without its end runs on into the next string, not into data
+            'runs_000050 `Hi[>]`\n', 'next_000052 `you`\n', 'lost_000055 `Hi[>]`\n', 'table_000057 [\n  #$0001   ;00\n]\n',
+        ].join('\n');
+        const e = evidence(asm, { Main: [0, 13, 'Code'], pool: [32, 44, 'event_script'], other_part: [44, 48, 'event_script'], shut_000030: [48, 80, 'event_script'], runs_000050: [80, 90, 'Text'] },
+            { 0: [0xBD], 3: [0xBD], 6: [0xBD], 9: [0xBD], 12: [0x60] });
+        assert.deepEqual(e.unreferenced.map(f => f.name).sort(), ['after_shut_000034', 'after_spelled_000041', 'after_spelled_00004B', 'lost_000055', 'other_part', 'table_000057']);
     });
 });
 
@@ -187,6 +282,42 @@ test('packed files: garbage is broken, unused bytes make a file loose, the end o
     assert.deepEqual([[...found.broken.keys()], [...found.loose.keys()].sort()], [['bad'], ['long', 'short']]);
 });
 
+test('packed files: a codec that reads the ROM gets the ROM and the file offset, as extraction gives it', () => {
+    // each byte of a file is doubled or kept, as a table at 0x7000 says for its ROM offset: the bytes alone do not say
+    const table = 0x7000, seen: number[] = [];
+    const lookup = {
+        alwaysPacked: true,
+        expand(src: Uint8Array, at = 0, length = src.length - at) {
+            if (src.length <= table) throw new Error('needs the whole ROM');
+            seen.push(at);
+            const out: number[] = [];
+            for (let p = at; p < at + length; p++) out.push(...(src[table + p] ? [src[p], src[p]] : [src[p]]));
+            return Uint8Array.from(out);
+        },
+        compact(data: Uint8Array) { throw new Error(`no table for ${data.length} bytes`); },
+    };
+    // packs again by the table at its offset, so that a file in one piece round-trips
+    const tablePacked = { ...lookup, compact(data: Uint8Array) { const out: number[] = []; for (let i = 0, p = 0x100; i < data.length; p++) { out.push(data[i]); i += rom[table + p] ? 2 : 1; } return Uint8Array.from(out); } };
+    const rom = new Uint8Array(0x8000);
+    rom.set([1, 2, 3, 4], 0x100); rom.set([1, 1], table + 0x100);
+    rom.set([5, 6, 7, 8], 0x200);
+    const before = rom.slice();
+    const file = (start: number, size: number, type: string) => ({ start, end: start + size, type });
+    const module: any = {
+        addrModes: core.snes.addressingModes, headers: [], names: {}, config: { memoryMode: 'Lo' }, structs: {}, strings: {}, groups: {}, mnemonics: {}, copdef: {}, blocks: {}, labels: {}, overrides: {}, rewrites: {}, types: {}, transforms: {},
+        fileTypes: { T: { extension: 't', type: 'T', compressed: true, compression: 'Table' }, N: { extension: 'n', type: 'N', compressed: true, compression: 'NoCompact' } },
+        compression: { Table: () => tablePacked, NoCompact: () => lookup },
+        files: { g: { '': { tiles: file(0x100, 4, 'T'), other: file(0x200, 4, 'N') } } },
+    };
+    const found = checkFiles(core, module, rom);
+    assert.deepEqual([...found.broken], [['other', 'N: no table for 4 bytes']]);
+    assert.deepEqual([...found.loose], []);
+    assert.ok(seen.includes(0x100) && seen.includes(0x200), 'expand was called at the file offsets in the ROM');
+    assert.ok(same(rom, before), 'the ROM is not changed');
+});
+
+const same = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
+
 /** A game folder with one region, its ROM and its extract */
 async function withGame(blocks: object, fn: (game: { root: string; folder: string; rom: Buffer; load: () => ReturnType<typeof loadGameProject>; extract: (tags?: boolean) => Promise<void> }) => Promise<void>) {
     const root = mkdtempSync(join(tmpdir(), 'gaia-metrics-')), folder = join(root, 'games/toy'), rom = Buffer.alloc(0x8000, 0xEA);
@@ -224,7 +355,7 @@ describe('a whole region', () => {
         const lines = (report: typeof r, top?: number) => { const all = printMetrics(report, top), at = all.findIndex(l => l.startsWith('  Typed data that nothing refers to')), end = all.findIndex((l, i) => i > at && /^  \S/.test(l)); return all.slice(at + 1, end < 0 ? undefined : end); };
         assert.deepEqual(lines(r, 1), ['    rest (000028, 32664 bytes)', '    ... 1 more (--top=N, --json=<path>)']);
         // a count beyond what the report keeps: the line names the limit, not --top
-        assert.deepEqual(lines({ ...r, unreferenced: { ...r.unreferenced, places: 150 } }, 1).at(-1), '    ... 149 more (the report keeps the largest 2; --top=N shows up to those)');
+        assert.deepEqual(lines({ ...r, unreferenced: { ...r.unreferenced, places: 150 } }, 1).at(-1), '    ... 149 more (the report keeps the first 2; --top=N shows up to those)');
     }));
 
     test('one Code part: all mapped, next to nothing verified', () => withGame({ g: { all: { start: 0, end: 0x7FC0, type: 'Code' } } }, async ({ folder, load, extract }) => {
@@ -306,6 +437,7 @@ describe('a whole region', () => {
 });
 
 test('executed ranges', () => assert.deepEqual(executedRanges(Uint8Array.from([1, 0x11, 2, 0, 1])), [[0, 2], [4, 5]]));
+test('read ranges', () => assert.deepEqual(readRanges(Uint8Array.from([2, 3, 1, 0x12, 0])), [[0, 2], [3, 4]]));
 
 describe('Documented', () => {
     const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
@@ -342,19 +474,65 @@ describe('Documented', () => {
             ['Sparse', '1 of 12 instructions have a comment, the floor is 2'], ['code_000020', 'no name of its own'], ['Thin', 'the note has 3 word(s), the floor is 15'], ['Bare', 'no part note'],
         ]);
         assert.deepEqual(d.thinNotes.map(p => p.name), ['Thin']);
+        // brainlord-F3: code_000020 has its note and its comments, a rename documents it
+        assert.deepEqual([d.count.onlyName, d.onlyName.map(p => p.name)], [1, ['code_000020']]);
+        // brainlord-F4: with the references, the most referenced first, then the largest; Documented itself does not change
+        const references = new Map([['Bare', 7], ['Thin', 2], ['code_000020', 2]]);
+        const r = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: { chunk: note }, comments: { every: 8, from: 8 }, references });
+        assert.deepEqual(r.undocumented.map(p => [p.name, p.refs]), [['Bare', 7], ['code_000020', 2], ['Thin', 2], ['Sparse', 0]]);
+        assert.deepEqual([r.count.bytes, r.count.units], [d.count.bytes, d.count.units]);
         assert.deepEqual([d.byte[0], d.byte[16], d.byte[64]], [1, 0, 1]);
         // a block of one part: its block note is the note of the part
         const one = evidence('Only [\n  #$0001   ;00\n]\n', { Only: [0, 16, 'Word'] });
         assert.equal(measureDocumented({ map: one.map, units: one.units, tree: one.tree, partNotes: {}, blockNotes: { chunk: note } }).count.units, 1);
     });
 
+    test('blazer-F4: a leaf of a named, noted data table counts as named through it', () => {
+        const asm = ['Steps [\n  &word_000010   ;00\n]', 'word_000010 [\n  #$0001   ;00\n]', 'Plain [\n  &word_000030   ;00\n]', 'word_000030 [\n  #$0001   ;00\n]',
+            'Thin [\n  &word_000050   ;00\n]', 'word_000050 [\n  #$0001   ;00\n]', 'Main {\n    NOP ; {96}\n}', 'word_000068 [\n  #$0001   ;00\n]', 'code_000070 {\n    NOP ; {112}\n}'].join('\n\n') + '\n';
+        const e = evidence(asm, { Steps: [0, 32, '&Word'], Plain: [32, 64, '&Word'], Thin: [64, 96, '&Word'], Main: [96, 128, 'Code'] });
+        const partNotes = { Steps: note, Thin: 'The steps.', Main: note };
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: {} });
+        assert.deepEqual(['Steps', 'Plain', 'Thin', 'Main', 'word_000010'].map(d.explained), [true, false, false, true, false], 'a name of its own and a note above the floor');
+        // Plain has no note, Thin a thin one, Main is code: a data label in a code part, and a code piece, keep their own test
+        assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], ['chunk\nword_000010']);
+        // and documented through it: Steps, word_000010 and Main pass, and code_000070 in Main's span (blazer-F5); the leaves of Plain and Thin and the data label in Main do not
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'Thin', 'word_000030', 'word_000050', 'word_000068']);
+        assert.deepEqual(d.count.missing.name, 3, 'word_000010 is not missing a name');
+    });
+
+    test('blazer-F5: a code piece of 6 instructions or fewer that only its fully documented parent reaches counts through it', () => {
+        const nops = (from: number, n: number) => Array.from({ length: n }, (_, i) => `    NOP ; {${from + i}}`).join('\n');
+        const asm = ['Script {\n    NOP ; {0}\n    JSR $&code_000010 ; {1}\n}', 'code_000010 {\n    JSR $&code_000018 ; {16}\n}', `code_000018 {\n${nops(24, PIECE_MAX - 1)}\n}`, `Tail {\n${nops(30, 1)}\n}`,
+            `code_000020 {\n${nops(32, PIECE_MAX + 1)}\n}`, `code_000030 {\n${nops(48, 1)}\n}`, `code_000038 {\n${nops(56, 1)}\n}`, 'Other {\n    JSR $&code_000030 ; {64}\n}', `Bare {\n${nops(80, 1)}\n}`, `code_000058 {\n${nops(88, 1)}\n}`].join('\n\n') + '\n';
+        const blocks: Record<string, [number, number, string]> = { Script: [0, 64, 'Code'], Other: [64, 80, 'Code'], Bare: [80, 96, 'Code'] };
+        const e = evidence(asm, blocks, { 1: [0x20], 16: [0x20], 64: [0x20] }, { offsets: new Map([...Object.entries(blocks).map(([n, b]) => [n, b[0]] as [string, number]), ['Tail', 30]]) });
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Script: note, Other: note, Bare: 'Waits.', Tail: 'Ends.' }, blockNotes: {} });
+        // in Script's span: code_000010 (only Script calls it), code_000018 (only a piece of the span calls it), Tail (a name and
+        // a thin note). code_000020 has PIECE_MAX + 1 instructions and ends the span: code_000038 after it has no parent, and
+        // Other calls code_000030. Bare, the parent of code_000058, has a thin note itself
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Bare', 'code_000020', 'code_000030', 'code_000038', 'code_000058']);
+        assert.deepEqual([d.count.units, d.count.ofUnits, d.count.missing.name], [5, 10, 4]);
+    });
+
     test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Byte' } } } } }, async ({ load }) => {
         const r = await measureRegion(await load());
         assert.equal(r.format, 2);
         assert.deepEqual([r.documented.bytes, r.documented.of, r.documented.ofUnits], [0, 0x7FC0, 5]);
-        assert.deepEqual(r.lists.undocumented!.map(p => p.name), ['rest', 'code_000011', 'code_000006', 'Main', 'code_000010'], 'the largest first');
-        assert.match(r.lists.undocumented![1].why, /^no name of its own; no part note$/);
+        // brainlord-F4: the most referenced first; among those referenced as often (here none), the largest (blazer-F2)
+        assert.deepEqual(r.lists.undocumented!.map(p => [p.name, p.refs]), [['code_000010', 1], ['rest', 0], ['code_000011', 0], ['code_000006', 0], ['Main', 0]]);
+        assert.match(r.lists.undocumented![0].why, /^no name of its own; no part note$/);
+        assert.ok(printMetrics(r).includes('  Undocumented, the most referenced first, then the largest: 5'));
+        assert.ok(printMetrics(r).some(l => /^    code_000010 \(000010, \d+ bytes, 1 ref\): /.test(l)));
+        // a report from before the references keeps its old title
+        const old1 = { ...r, lists: { ...r.lists, undocumented: r.lists.undocumented!.map(({ refs: _r, ...p }) => p) } };
+        assert.ok(printMetrics(old1).includes('  Undocumented, the largest first: 5'));
         assert.match(metricsLine(r), /named [\d.]+ %, documented 0\.0 %/);
+        assert.deepEqual([r.documented.onlyName, r.lists.onlyName], [0, []], 'no unit has a note');
+        const named = { ...r, documented: { ...r.documented, onlyName: 1 }, lists: { ...r.lists, onlyName: [{ name: 'code_000011', at: 0x11, bytes: 5, why: 'no name of its own' }] } };
+        const lines = printMetrics(named);
+        assert.ok(lines.some(l => /^ +missing: \d+ a name \(1 of them nothing else\)/.test(l)), lines.join('\n'));
+        assert.deepEqual(lines.slice(lines.findIndex(l => l.startsWith('  Only the name is missing')) + 1), ['    code_000011 (000011, 5 bytes): no name of its own']);
         assert.ok(printMetrics(r).some(l => /^  Documented +0\.0 %/.test(l)));
         // a report of format 1 has no Documented: the line leaves it out
         const { bytes: _b, of: _o, ...old } = r.documented;

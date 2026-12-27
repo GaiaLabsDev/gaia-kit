@@ -26,6 +26,7 @@ import { join } from 'node:path';
 import type { DbGameRomModule } from '@gaialabs/core';
 import type { Project } from '../project.ts';
 import { writeDatabase } from '../lib/json-layout.ts';
+import { labelValueProblem } from './label-reach.ts';
 
 export const DATABASE_OPS = ['types', 'overrides', 'copdef', 'rewrites', 'labels'] as const;
 export type DatabaseFile = (typeof DATABASE_OPS)[number];
@@ -114,7 +115,7 @@ export class DatabaseEdits {
         if (value === null) return null;
         if (name === 'types') return typeof value === 'string' && TYPE_NAME.test(value) ? null : 'must be a type name or null';
         if (name === 'rewrites') return Number.isInteger(value) && (value as number) >= 0 ? (value === Number(key) ? 'must name another offset' : null) : 'must be the decimal file offset of a label, or null';
-        if (name === 'labels') return typeof value === 'string' ? null : 'must be the operand text (a string) or null';
+        if (name === 'labels') return typeof value === 'string' ? labelValueProblem(value) : 'must be the operand text (a string) or null';
         if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) return 'must be an object such as { "M": 1, "X": 1 } or null';
         // recordX / recordY: the record of records.json that the register points at there
         return Object.entries(value as Raw).every(([k, v]) => k === 'recordX' || k === 'recordY' ? typeof v === 'string' && IDENT.test(v) : Number.isInteger(v)) ? null : 'every value must be an integer (recordX and recordY: the name of a record)';

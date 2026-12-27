@@ -847,7 +847,7 @@ JSR $&DmaColumnStrip               ; 2-byte short call (same bank)
 | `&String$*B` | any bank: the handler takes it from the label (`#$*label`). `B` is where the original ROM has it |
 | `&String$$` | the bank of the script, the default data bank, or the bank its file is pinned to |
 
-An operand next to the bank of the same label (`( ^label, &label )`) may be anywhere. For unused code that is not worth fixing, name the label in `"allowCrossBank": ["label"]` in `config.json`.
+An operand of a COP command that also carries the bank of the same label (`( ^label, &label )`, `( *label, &label+430 )`) may be anywhere: the handler gets both halves of one address. With a hex offset on either, both places must be in one bank; the bank of another label, or a bank number, is no guarantee. For unused code that is not worth fixing, name the label in `"allowCrossBank": ["label"]` in `config.json`.
 
 ---
 

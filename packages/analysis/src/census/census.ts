@@ -14,6 +14,11 @@
  *
  * Code that executed code leads to counts as executed too (follow.ts).
  *
+ * A call to a routine of `notes/<region>/inlineTables.json` does not go on into the next byte: there stands the table
+ * that the routine reads through its return address. Following code stops after such a call, the instruction after it
+ * gets no M/X entry, and the "not reached" pass of `--resolve` counts the code that a typed table right after the call
+ * points at as reached from the call.
+ *
  * `--targets=<json>` adds what the log cannot show: `branchTargets` (hex offsets of code reached only by branches not
  * taken: a Code part up to the next part), `pointerTargets` (routines the code points at but never ran: a Code part up to
  * the first RTS, RTL, RTI, JMP, JML, BRA or BRL, with 16-bit M and X), `keepLabels` (hex offsets of data the code refers to
@@ -30,9 +35,10 @@ import { listAsmFiles } from '../lib/notes-common.ts';
 import { planBlocks } from '../blocks/blocks-edit.ts';
 import { moduleOf, quiet } from '../blocks/blocks-verify.ts';
 import type { Project } from '../project.ts';
-import { followCode } from './follow.ts';
-import { opcodeTable, findOverruns } from '../lib/overruns.ts';
-export { opcodeTable, findOverruns } from '../lib/overruns.ts';
+import { callTarget, followCode } from './follow.ts';
+import { inlineTableOffsets, readInlineTables } from '../metrics/inline-tables.ts';
+import { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
+export { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
 
 export interface CensusOptions {
     out: string;
@@ -196,9 +202,11 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
         return 1 + k;
     };
     for (const [a0, b0] of runsOf(log)) for (let a = a0; a < b0;) { starts.add(a); a += instrLen(a, (f[a] & M8) !== 0, (f[a] & X8) !== 0); }
+    const loRom = project.memoryMode === 'Lo', inline = inlineTableOffsets(readInlineTables(project), (db.names ?? {}) as Record<string, string>);
+    const callsInline = (at: number) => inline.offsets.size > 0 && inline.offsets.has(callTarget(rom, at, loRom));
     // from here on, the code that executed code leads to counts as if it had run
     const followed = followCode({
-        rom, flags: log, starts, loRom: project.memoryMode === 'Lo',
+        rom, flags: log, starts, loRom, inlineTables: inline.offsets,
         size: (at, m, x) => OPL[rom[at]] === 'c' && copOperandSize(rom, at + 2, copdef, lists) === null ? null : instrLen(at, m, x),
         halts: id => Object.values(copdef).some(d => d.id === id && d.halt === true),
     });
@@ -329,7 +337,7 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     for (const [a, b] of merged) for (let i = a; i < b; i++) {
         if (!(f[i] & CODE) || !starts.has(i)) continue;
         if (f[i] & (JUMP | ENTRY)) { overrides[i] = mx(i); entries++; }
-        if ([0x20, 0x22, 0xFC].includes(rom[i])) { const n = i + instrLen(i, true, true); if (n < b && (f[n] & CODE) && starts.has(n)) { overrides[n] = mx(n); entries++; } }
+        if ([0x20, 0x22, 0xFC].includes(rom[i]) && !callsInline(i)) { const n = i + instrLen(i, true, true); if (n < b && (f[n] & CODE) && starts.has(n)) { overrides[n] = mx(n); entries++; } }
     }
     const current = (db.overrides ?? {}) as Record<string, unknown>;
     const overrideSet = Object.fromEntries(Object.entries(overrides).filter(([k, v]) => JSON.stringify(current[k]) !== JSON.stringify(v)).sort((x, y) => +x[0] - +y[0]));
@@ -343,6 +351,7 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const coverage = mapCode ? mapCodeRun / mapCode : 1;
     const hints: string[] = [`log: ${logCode} bytes ran; the map types ${mapCode} bytes Code, ${mapCodeRun} of them ran (${(100 * coverage).toFixed(1)} %)`];
     hints.push(`followed: ${followed.count} more instructions that the code which ran leads to (branches not taken, calls and jumps in them)${followed.left.length ? `; ${followed.left.length} path(s) left out: ${followed.left.slice(0, 5).map(p => `${hex(p.at)} ${p.why}`).join('; ')}${followed.left.length > 5 ? '; ...' : ''}` : ''}`);
+    if (inline.unknown.length) hints.push(`inlineTables.json names routines that have no offset here: ${inline.unknown.join(', ')}; a call to them goes on into the next byte`);
     if (inCode > bytes) hints.push(`${inCode} bytes of the runs lie in parts the map already types Code, which census does not cut: if those parts are a skeleton (whole ranges typed Code), retype them Binary first with a blocks spec (\`type\` or \`part\`; also in a region that does not build yet)`);
     if (coverage < 0.5) hints.push('the log covers less than half of the code the map has: --resolve skips the "not reached" pass when it would type more than --unreached-max (25 %) of the labels; prefer --no-unreached until the log is broader');
     return { ops, summary, skipped, flags: log, typeSet, hints, brk: followed.brk };
@@ -370,6 +379,7 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
     const scratch = mkdtempSync(join(tmpdir(), 'gaia-census-'));
     const { DbRootUtils, extractWithSweep, testByteExact } = project.core;
     const romBytes = new Uint8Array(readFileSync(project.romPath())), opcodes = opcodeTable(project.core.snes.addressingModes as any);
+    const loRom = project.memoryMode === 'Lo', inline = inlineTableOffsets(readInlineTables(project), (db.names ?? {}) as Record<string, string>).offsets;
     try {
         for (let pass = 1; pass <= (options.max ?? 30); pass++) {
             const types = { ...(w.database.after('types') ?? db.types ?? {}), ...added } as Record<string, string>;
@@ -384,12 +394,18 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
             const copRefs = new Map<number, { first: number; label: string }[]>();
             for (const file of listAsmFiles(extracted)) {
                 let label: string | null = null, first: number | null = null, rec: typeof labels[number] | null = null;
+                /** A call to a routine of inlineTables.json that ended its unit, and the call whose table is being read */
+                let call: number | null = null, table: number | null = null;
                 for (const line of readFileSync(file, 'utf-8').split(/\r?\n/)) {
                     const l = LABEL.exec(line);
-                    if (l) { label = l[1]; first = null; rec = null; continue; }
+                    if (l) { label = l[1]; first = null; rec = null; call = table = null; continue; }
+                    // the data unit right after the call is its table: what it points at is reached from the call
+                    if (/^\w/.test(line)) { table = call; call = null; }
+                    if (table !== null) for (const m of line.matchAll(FLOWREF)) edges.push({ src: table, dst: parseInt(m[1], 16) });
                     const o = OP.exec(line);
                     if (!o) continue;
                     const at = +o[3];
+                    call = inline.size && inline.has(callTarget(romBytes, at, loRom)) ? at : null;
                     if (first === null) { first = at; if (/^[a-z]+_[0-9A-F]{6}$/.test(label ?? "")) labels.push(rec = { label: label!, first, last: at, file }); }
                     if (rec) rec.last = at;
                     if (/^(JSR|JSL|JMP|JML|BRL|BRA|B[A-Z]{2}|PER)$/.test(o[1])) for (const m of line.matchAll(FLOWREF)) edges.push({ src: at, dst: parseInt(m[1], 16) });
@@ -462,14 +478,14 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                 }
                 // a block that grew: code decoded past the end of its part (a COP list read into the next one); the
                 // never-executed label that holds the last instruction of the block is typed Binary
-                const room = /No bank has room for (\w+) \((\d+) bytes\)/.exec(error);
+                const room = grownChunk(error);
                 if (room) {
                     // first the instructions that need more bytes than their part has: their never-executed label is data
-                    const chunk = listAsmFiles(extracted).filter(p => p.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`));
+                    const chunk = listAsmFiles(extracted).filter(p => p.replace(/\\/g, '/').endsWith(`/${room.name}.asm`));
                     const over = findOverruns(chunk, romBytes, opcodes).filter(o => !(flags[o.first] & CODE) && types[o.first] !== 'Code');
-                    if (over.length) return over.map(o => [o.first, 'Binary', `test: ${room[1]} grew to ${room[2]} bytes; ${o.op} at ${hex(o.at)} in ${o.label} needs ${o.size} bytes, the next line starts after ${o.room}; never executed`]);
-                    const last = labels.filter(r => r.file.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`) && !(flags[r.first] & CODE) && types[r.first] !== 'Code').sort((x, y) => y.last - x.last)[0];
-                    return last ? [[last.first, 'Binary', `test: ${room[1]} grew to ${room[2]} bytes; ${last.label} holds its last instruction, never executed`]] : `${error} (no never-executed label in it: settle by hand)`;
+                    if (over.length) return over.map(o => [o.first, 'Binary', `test: ${room.name} grew to ${room.size} bytes; ${o.op} at ${hex(o.at)} in ${o.label} needs ${o.size} bytes, the next line starts after ${o.room}; never executed`]);
+                    const last = labels.filter(r => r.file.replace(/\\/g, '/').endsWith(`/${room.name}.asm`) && !(flags[r.first] & CODE) && types[r.first] !== 'Code').sort((x, y) => y.last - x.last)[0];
+                    return last ? [[last.first, 'Binary', `test: ${room.name} grew to ${room.size} bytes; ${last.label} holds its last instruction, never executed`]] : `${error} (no never-executed label in it: settle by hand)`;
                 }
                 const dup = /Duplicate label in (\S+): (\S+)/.exec(error);
                 if (dup) {

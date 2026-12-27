@@ -186,19 +186,17 @@ export class Assembler {
   }
 
   private trimComments(sequence: string): void {
-    // Look for the first instance of the comment sequence
-    const index = this.lineBuffer.indexOf(sequence);
-    if (index >= 0) {
-      // Make sure it's not inside a string
-      const strIndex = this.lineBuffer.search(this.strDelimRegex);
-      
-      // This works with line continuations because the string ending will not be on this line yet
-      // If no string, string starts after comment, or last delimiter is before comment, trim it
-      if (strIndex < 0 || 
-          strIndex > index || 
-          this.lineBuffer.lastIndexOf(this.lineBuffer[strIndex] || '') < index) {
-        this.lineBuffer = this.lineBuffer.substring(0, index);
-      }
+    // The first instance of the comment sequence that is not inside a string: a string opens at a delimiter
+    // and closes at the next instance of the same delimiter on the line. Before, a sequence inside the first
+    // string kept the whole line, and with it a comment after the string (`a;b`   ;0A).
+    if (!this.lineBuffer.includes(sequence)) return;
+    let open = '';
+    for (let i = 0; i < this.lineBuffer.length; i++) {
+      const c = this.lineBuffer[i];
+      if (open) { if (c === open) open = ''; continue; }
+      if (this.lineBuffer.startsWith(sequence, i)) { this.lineBuffer = this.lineBuffer.substring(0, i); return; }
+      // A delimiter without its closing one later on the line is no string here (a reference such as ~label), as before
+      if (this.strDelimRegex.test(c) && this.lineBuffer.indexOf(c, i + 1) > i) open = c;
     }
   }
 

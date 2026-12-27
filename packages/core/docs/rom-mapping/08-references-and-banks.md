@@ -27,6 +27,10 @@ audio_service.loc_0201DE: LDA &audio_sequence_pointers is in bank $04, but audio
 
 Keep them together: give the data file `"sameBank": "audio_tables"` in files.json ([10](10-files-graphics-audio.md)), or pin both blocks with `?BANK`. A file the code reads with another data bank (its own, after `PHK`, `PLB`) may also be reported: keeping them together is safe there too, and `allowCrossBank` in `config.json` takes the routine out of the check. A bank loaded as a number (`LDA #$15`) is not checked: name it first ([Bank numbers in code](#bank-numbers-in-code)). A pinned layout never fails this check, since nothing changes bank.
 
+### COP operands with their own bank
+
+A COP operand `&label` must be in the bank of the script, unless its copdef type names a bank (`&Type$8`, `&Type$*8`, [07](07-data-structs.md)). The same command may also carry the bank of the same label, as Terranigma's CopyColors does: `COP [CopyColors] ( ^graphics_31E571, &graphics_31E571+430, ... )`. Then the handler gets both halves of one address, and the 2-byte operand may be in any bank. A hex offset on either operand counts when both places are in one bank. The guarantee holds only within one COP command and for the same label: the bank of another label, a bank number (`#$31`), or a `^label` in an earlier instruction is not one, and a struct member next to a `^label` member is not counted either. So do not use `allowCrossBank` for such a command: give the bank operand its label (`"^31E571"` in labels.json), and the rebuild accepts the pair.
+
 ## labels.json
 
 Tells core how to read **one** operand. The key is the decimal file offset of the **operand**: for `LDA #$8123` at 33882, the key is `33883`.
@@ -42,11 +46,13 @@ Tells core how to read **one** operand. The key is the decimal file offset of th
 | `">0A8000"` | 1 byte | High byte (bits 8-15) of that address |
 | Any other text, such as `"#$0000"` | | Written as it is |
 
-`^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address.
+`^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address. The form also sets the size of the operand: `^`, `<` and `>` write 1 byte, `*`, `""` and `$XX` 2. An immediate of A, X or Y has 2 bytes where M or X is 0, so the bank of a label in a 16-bit `LDA #$00E5` is `"*252DC4"`, not `"^252DC4"` (that one shifts every byte after it). The `blocks` dry run refuses an entry of the wrong size and names the instruction, its operand and the form to write. It also refuses a sigil before a number that is no label name (`"&252DC4"`, which core would write as `#`^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address.252DC4`): `&` takes a label name (`"&part+N"`); for a file offset write `""` or `"$XX"` for the address, `^` or `*` for its bank.
 
 A `PEA` with an entry reads its word as the address itself, as a 16-bit immediate: `""` gives `PEA $&map_layer_palette_init`. Without an entry core reads a `PEA` of a ROM address as a return address that an `RTS` or `RTL` goes on at (`PEA $&label-1`), and notes code there. So give an entry to every `PEA` that pushes the address of data, such as the source of a copy.
 
 A return address pushed another way (`LDA #$^target`, `PHA`, `LDA #$xxxx`, `PHA`, `RTL`) is the address of the target minus 1, and core reads the word as any other number: `"$0"` or `""` prints it as the label before it plus a distance (`&loc_002D13+2`), which the free build sends into the wrong place once the parts move apart. One `rewrites` entry per target fixes every push of it: `{ "op": "rewrites", "set": { "11541": 11542 } }` (the word, `code_002D16` - 1, to `code_002D16`) prints `&code_002D16-1`, which follows the target. For a single place, a labels.json value written as it is does the same: `"&code_002D16-1"`, with no block name. The byte-exact test checks both.
+
+A routine that reads its return address to use the bytes after its `JSR` or `JSL`, such as a list of `&Code` it jumps through, needs no entry here: type the table at the byte after the call, and list the routine in `notes/<region>/inlineTables.json` (gaia-analysis `AGENTS.md`, "Routines that take an inline table"). Core does not read that file; `metrics` and `census` count the table as referred to by the call, and the call as not going on into it.
 
 A pointer that code builds from two numbers needs two entries:
 

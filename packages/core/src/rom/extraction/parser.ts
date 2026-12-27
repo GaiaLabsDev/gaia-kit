@@ -23,7 +23,7 @@ import {
 } from '../../types';
 import type { DbMemberType, DbStringType } from '../../database';
 import type { BlockReader } from './blocks';
-import { resolveCompression } from '../../compression';
+import { CodecResultError, resolveCompression } from '../../compression';
 
 /**
  * Handles parsing of different data types from ROM
@@ -136,6 +136,13 @@ export class TypeParser {
     const discLogic = parentType.discriminatorLogic ?? '=';
     const discSize = parentType.discriminatorSize ?? 1;
     const nullValue = parentType.null;
+
+    // A member list without a delimiter runs to the next label or the end of its part: one that starts where its part
+    // ends is empty, not a record read from the bytes behind the part (`map_args` of a record that has none)
+    if (delimiter === undefined && depth > 0 && !single && maxItems === undefined
+      && this._romDataReader.position >= this._blockReader._partEnd) {
+      return objects;
+    }
 
     if(delimiter === undefined && this._blockReader.delimiterReached(nullValue)) {
       objects.push({ name: parentType.name, parts: [ "null" ]})
@@ -411,7 +418,11 @@ export class TypeParser {
     try {
       plain = codec.expand(rom, start);
       packed = codec.compact(plain);
-    } catch { /* not a string this codec reads: raw bytes */ }
+    } catch (error) {
+      // a codec that returns no bytes is a mistake in the codec, not a string it cannot read
+      if (error instanceof CodecResultError) throw error;
+      /* not a string this codec reads: raw bytes */
+    }
     const same = !!plain && !!packed && packed.length > 0 && start + packed.length <= br._partEnd
       && packed.every((b, i) => rom[start + i] === b);
 

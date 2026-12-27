@@ -241,3 +241,35 @@ export class DbStringType {
     return command ? { command, operands: parts.slice(1) } : undefined;
   }
 }
+
+/**
+ * Whether a map character's text would be read as syntax in a string of this type, so the reader writes its byte as a
+ * value instead (stringByteValue): the type's delimiter ends the string, [ starts a command or a value, { a dictionary
+ * entry, ~ and ^ a reference that the writer replaces by a label. A lone ] or } and a \ are read back as they are.
+ */
+export function stringNeedsEscape(type: { delimiter: string }, text: string): boolean {
+  return /[[{~^]/.test(text) || text.includes(type.delimiter);
+}
+
+/**
+ * A byte as a value in a string's text, `[7E]`: the rebuild writes it as it is. Two hex digits; more (`[07E]`) when a
+ * command or sub-command of the type has the two-digit name, which the rebuild would take first.
+ */
+export function stringByteValue(type: { resolveCommand(parts: string[]): unknown }, byte: number): string {
+  for (let digits = 2; ; digits++) {
+    const hex = byte.toString(16).toUpperCase().padStart(digits, '0');
+    if (!type.resolveCommand([hex])) return `[${hex}]`;
+  }
+}
+
+/** The byte that the first layer holding `ch` gives it (as the rebuild's writeChar), or undefined */
+export function stringCharByte(type: { layers: DbStringLayer[] }, ch: string): number | undefined {
+  const layer = type.layers.find(l => l.map.includes(ch));
+  if (!layer) return undefined;
+  let value = layer.map.indexOf(ch) + (layer.base ?? 0);
+  if (typeof layer.shiftBit === 'number') {
+    const lower = (1 << layer.shiftBit) - 1;
+    value = ((value & ~lower) << 1) | (value & lower);
+  }
+  return value;
+}

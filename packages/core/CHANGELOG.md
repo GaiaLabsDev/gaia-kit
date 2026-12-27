@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.24 (2026-12-27)
+
+- strings: a map character that the asm would read as syntax (the delimiter, [, {, ~, ^) is written as its byte [XX] and builds back; an unclosed { no longer loops (evermore-F3)
+- codecs: a game codec whose expand or compact returns no Uint8Array stops with an error that names it (evermore-F3)
+- Pointer tables and structs stay asm, so that patches can override them
+- metrics, census: routines that take the table after their call
+- metrics: mixed filler counts as mapped once a trace check passes (terranigma-F3)
+- extraction: an empty run-to-end last member reads nothing behind its part
+- Bank check: a COP bank operand of the same label guarantees its 2-byte operand
+- blocks: refuse labels entries of the wrong operand size or with no label
+- metrics: rank undocumented units by references, then by size
+- metrics: list the units that miss only a name
+- audit --sanity: asset-parts says to move tables of numbers to files
+
 ## 1.0.23 (2026-12-27)
 
 - rebuild: a list of plain values in a record keeps the list's delimiter

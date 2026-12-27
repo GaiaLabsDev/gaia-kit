@@ -10,11 +10,16 @@
  *   twin       the region it extends has the same bytes or the same code there, with the same type, and verified (`metrics`
  *              marks these after the others, with `port`'s matching)
  *
+ * A routine of `notes/<region>/inlineTables.json` takes the table that follows its call: a typed data unit that starts at the
+ * byte after a JSR or JSL to it counts as referred to by the call, and is read when the call is reached; the call does not
+ * go on into it.
+ *
  * Disputed is the opposite: the bytes speak against the type. It counts as not verified, and nothing is followed from it.
  */
 import { refsOfLine } from '../lib/asm-index.ts';
 import type { AsmTree, AsmUnit, LabelInfo, RefForm } from '../lib/asm-index.ts';
 import type { MapEntry, RomMap } from './map.ts';
+import { callTarget } from '../census/follow.ts';
 
 export const NOTHING = 0, TRACE = 1, REFERENCE = 2, CHECK = 3, REVIEW = 4, DISPUTED = 5, TWIN = 6;
 
@@ -50,6 +55,8 @@ export interface EvidenceInput {
     brk: boolean;
     /** Parts and files that a reviewer verified */
     reviewed: ReadonlySet<string>;
+    /** Labels of routines that take the table after their call (notes/<region>/inlineTables.json) */
+    inlineTables?: readonly string[];
 }
 
 export interface Evidence {
@@ -62,13 +69,17 @@ export interface Evidence {
     unreferenced: Finding[];
     /** The units of the asm, label to label, with their range; -1 where a label has no offset. Files of files.json are not among them */
     units: EvidenceUnit[];
+    /** Calls to the routines of `inlineTables`, the tables right after them, and the listed labels that are no routine here */
+    inline: { calls: number; tables: number; unknown: string[] };
+    /** Unit or file -> the references to it from other units: instructions and table entries, each one counted */
+    references: Map<string, number>;
 }
 
 export interface EvidenceUnit { label: string; file: string; start: number; end: number; code: boolean }
 
 interface Target { label: string; form: RefForm }
 interface Instruction { at: number; op: number; text: string; refs: Target[]; end: number; unit: number }
-interface Unit { label: string; file: string; start: number; end: number; code: boolean; refs: Target[]; first: number[]; strange: string | null; asset: string | null; text?: boolean }
+interface Unit { label: string; file: string; start: number; end: number; code: boolean; refs: Target[]; first: number[]; strange: string | null; asset: string | null; text?: boolean; runsOn?: boolean }
 
 const TAGGED = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/, SUB = /^\s{2}(\w+):\s*(?:;.*)?$/;
 /** BRA, BRL, JMP, JML, RTI, RTS, RTL, STP */
@@ -99,6 +110,24 @@ export function strangeText(body: readonly string[], strings: EvidenceInput['str
     return null;
 }
 
+/**
+ * Whether a unit's bytes have no end of their own, so that a reader goes on into whatever follows: its last line closes a
+ * list with `]!` on a line of its own (no delimiter written) after a record that is not a bare number, or its text ends in
+ * `[>]`. A list closed with `]`, text with its end, and a list whose last line before `]!` is a number such as `#FF` (core
+ * spells the delimiter as a value there) do not
+ */
+export function runsOn(body: readonly string[], strings: EvidenceInput['strings']): boolean {
+    const lines = body.map((raw, i) => (i === 0 ? raw.slice(raw.search(/\s|$/)) : raw).trim()).map((line, i) => ({ line, i })).filter(({ line }) => line && !line.startsWith(';'));
+    const last = lines.at(-1);
+    if (!last) return false;
+    if (/^\]!(\s*;.*)?$/.test(last.line)) {
+        const before = lines.at(-2);
+        return !!before && before.i > 0 && !/^[#$][\w$]*(\s*;.*)?$/.test(before.line);
+    }
+    const m = /\[>\](.)\s*(;.*)?$/.exec(last.line);
+    return !!m && strings.some(s => s.delimiter === m[1]);
+}
+
 export function collectEvidence(input: EvidenceInput): Evidence {
     const { tree, rom, map, loRom, offsets } = input, size = rom.length;
     const state = new Uint8Array(size), disputed: Finding[] = [], unfit: Finding[] = [], unreferenced: Finding[] = [];
@@ -127,7 +156,7 @@ export function collectEvidence(input: EvidenceInput): Evidence {
             }
         }
         const u: Unit = { label: unit.label, file, start, end: start, code: unit.kind === 'code', refs: [], first: [], strange: strangeText([unit.body[0].slice(unit.label.length), ...unit.body.slice(1)], input.strings), asset,
-            text: input.strings.some(t => unit.body[0].slice(unit.label.length).trimStart().startsWith(t.delimiter)) };
+            text: input.strings.some(t => unit.body[0].slice(unit.label.length).trimStart().startsWith(t.delimiter)), runsOn: runsOn(unit.body, input.strings) };
         const index = units.length, text = unit.body[0].slice(unit.label.length).trimStart().startsWith('`');
         const waiting: string[] = [];
         let after = false;   // the line before was an instruction
@@ -155,6 +184,8 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     const stops = [...new Set([...units.map(u => u.start), ...parts.flatMap(p => [p.start, p.end]), ...[...assets.values()].flatMap(f => f.ranges.map(r => r[0])), size])].filter(at => at >= 0).sort((a, b) => a - b);
     const nextStop = (at: number) => { let lo = 0, hi = stops.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (stops[mid] <= at) lo = mid + 1; else hi = mid; } return stops[lo] ?? size; };
     for (const u of units) if (u.start >= 0) u.end = nextStop(u.start);
+    const dataAt = new Map<number, number>();
+    units.forEach((u, index) => { if (u.start >= 0 && !u.code && !u.asset && !dataAt.has(u.start)) dataAt.set(u.start, index); });
     const starts = [...code.keys()].sort((a, b) => a - b);
     for (const [i, at] of starts.entries()) {
         const known = input.size(at), next = starts[i + 1] ?? size;
@@ -207,6 +238,14 @@ export function collectEvidence(input: EvidenceInput): Evidence {
         return u && code.has(u.start) ? u.start : undefined;
     };
     const pendingData: number[] = [], pendingFiles: string[] = [];
+    // the routines that take an inline table, and for each call to one the typed data unit right after it (or -1)
+    const inlineAt = new Set<number>(), unknownInline: string[] = [];
+    for (const label of input.inlineTables ?? []) { const at = labels.has(label) ? codeAt(label) : undefined; if (at === undefined) unknownInline.push(label); else inlineAt.add(at); }
+    const inlineTable = new Map<number, number>();
+    if (inlineAt.size) for (const i of code.values()) if (inlineAt.has(callTarget(rom, i.at, loRom))) {
+        const index = dataAt.get(i.end);
+        inlineTable.set(i.at, index !== undefined && map.typed[i.end] ? index : -1);
+    }
     const reach = (label: string) => {
         const info = labels.get(label)!, asset = assets.has(info.file) ? info.file : null;
         if (asset) { if (!seenFiles.has(asset)) { seenFiles.add(asset); pendingFiles.push(asset); } return; }
@@ -242,7 +281,9 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     const step = (i: Instruction) => {
         mark(i.at, i.end, ran[i.at] ? TRACE : REFERENCE);
         const ends = ENDS.has(i.op) || (i.op === COP && input.halts(rom[i.at + 1])) || (i.op === BRK && !input.brk);
-        if (!ends) runCode(i.end);
+        const table = inlineTable.get(i.at);
+        if (table !== undefined) { if (table >= 0 && !seenData.has(table)) { seenData.add(table); pendingData.push(table); } }
+        else if (!ends) runCode(i.end);
         const through = /^[(\[]/.test(i.text), pushes = i.op === COP || i.op === PEA || i.op === PEI || i.op === PER || i.text.startsWith('#');
         for (const { label, form } of i.refs) {
             if (form === 'bank') continue;   // a bank byte alone says where, not what
@@ -279,15 +320,25 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     }
 
     // ---- typed data that nothing refers to, not even code that is not reached itself
-    const named = new Set<string>();
-    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) named.add(to); } };
+    const named = new Set<string>(), references = new Map<string, number>();
+    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) { named.add(to); references.set(to, (references.get(to) ?? 0) + 1); } } };
     for (const u of units) note(u.asset ?? u.label, u.refs);
     for (const i of code.values()) note(units[i.unit].asset ?? units[i.unit].label, i.refs);
+    for (const [at, table] of inlineTable) if (table >= 0 && units[table].label !== units[code.get(at)!.unit].label) { const to = units[table].label; named.add(to); references.set(to, (references.get(to) ?? 0) + 1); }
     for (const [first, rest] of input.chains) if (named.has(first)) for (const name of rest) named.add(name);
+    // a list without its delimiter runs on into the label right after it in the same part, and text without its end into
+    // the next string: the reader of the one reads the other (rs1-R25). A reference from inside a label's own range still
+    // names nothing
+    const partStarts = new Set(parts.map(p => p.start));
+    for (const [i, u] of units.entries()) {
+        const before = units[i - 1];
+        if (before?.runsOn && !before.code && !before.asset && !u.asset && (!before.text || u.text) && before.file === u.file && before.start >= 0 && before.end === u.start && !partStarts.has(u.start)) named.add(u.label);
+    }
     const open = (from: number, to: number) => { let n = 0; for (let at = from; at < to; at++) if (map.typed[at] && !isCode[at] && state[at] === NOTHING) n++; return n; };
     for (const u of units) if (u.start >= 0 && !named.has(u.label)) { const bytes = open(u.start, u.end); if (bytes) unreferenced.push({ name: u.label, at: u.start, bytes, why: 'nothing refers to it' }); }
     for (const f of assets.values()) if (!named.has(f.name)) { const bytes = f.ranges.reduce((n, [s, e]) => n + open(s, e), 0); if (bytes) unreferenced.push({ name: f.name, at: f.start, bytes, why: 'nothing refers to it' }); }
     for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
     unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
-    return { state, disputed, unfit, unreferenced, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })) };
+    const inline = { calls: inlineTable.size, tables: new Set([...inlineTable.values()].filter(t => t >= 0)).size, unknown: unknownInline };
+    return { state, disputed, unfit, unreferenced, inline, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
 }
