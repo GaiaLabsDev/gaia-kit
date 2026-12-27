@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · brainlord-F14 · notes
+Rule, core guide 14, Notes: write each note and comment yourself, from the routine you read; never generate them with a script or a filled-in template. A script may list what to read and carry the text you wrote into a spec.
+Run: nothing new. Expect: before a batch of comments, a list of routines to read, and each comment written after reading its routine.
+
 ## 2026-12-27 · harvestmoon-F7 · blocks
 A `to-file` whose range holds types.json entries is checked as if a `types` operation set them to null first: the entries go with the file, and so do their generated labels; code that pointed at them may read differently (`text: N label(s) read differently with the new types`), checked by the byte-exact test. A label with a name of its own that disappears is still refused. The label check also follows a `file` rename later in the same spec: before, it looked for the new files by their old part names and refused their own labels and those inside them as `N label(s) disappear`. The `types` operation in front that you used as a workaround is no longer needed; it does no harm.
 Run: `blocks --dry-run` of `to-file` plus `file` `rename` for parts with types.json entries inside, without a `types` operation. Expect: `labels: N unreferenced generated label(s) inside retyped parts or new files gone`, `files: N part(s) became files, N found as assets`, and no error.

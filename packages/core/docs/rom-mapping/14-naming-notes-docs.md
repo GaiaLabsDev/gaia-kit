@@ -57,6 +57,8 @@ Name what others refer to: entry points, handlers in tables, table starts, RAM. 
 
 Read the whole routine before you write. Quote counts only when you counted.
 
+**Write each note and comment yourself, from the routine you read.** Never generate them with a script, not even from a template you fill in: comments made that way missed what differed between routines and stated one routine wrongly (brainlord-F14). A script may list what to read (the routines that lack comments, the places that reference a table), and may put the text you wrote into a spec; the words come from reading.
+
 **Write only what the reader cannot see.** The extract already shows who calls a routine and which step sets it, so do not repeat that. No fixed template: a line such as "Sees: nothing" helps nobody, leave it out.
 
 **Length:** a part note has up to about 400 characters, a block note up to about 1,200. What needs more goes into a page of `docs/code/`, and the note names that page.
