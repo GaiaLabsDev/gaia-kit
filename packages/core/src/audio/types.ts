@@ -22,10 +22,16 @@ export interface SampleDirEntry {
 }
 
 export type NspcEvent =
+  /**
+   * `duration` is the time until the next event, `gateTime` how long the note sounds. A note
+   * that is held across commands sounds on past them: its `gateTime` is then the longer one.
+   */
   | { kind: 'note'; pitch: number; midiNote: number; duration: number; gateTime: number; velocity: number }
   | { kind: 'rest'; duration: number }
   | { kind: 'setInstrument'; slot: number }
   | { kind: 'tempo'; value: number }
+  /** $E8: the tempo goes to `value` in `time` ticks, one step per tick. */
+  | { kind: 'tempoSlide'; time: number; value: number }
   | { kind: 'mainVolume'; value: number }
   | { kind: 'volume'; value: number }
   | { kind: 'pan'; value: number }
@@ -103,6 +109,12 @@ export interface MidiTempoEvent {
   microsecondsPerQuarter: number;
 }
 
+/** A marker meta event (FF 06). */
+export interface MidiMarkerEvent {
+  tick: number;
+  text: string;
+}
+
 export interface MidiTrackData {
   channel: number;
   name: string;
@@ -111,6 +123,7 @@ export interface MidiTrackData {
   programs: MidiProgramEvent[];
   tempos: MidiTempoEvent[];
   pitchBends: MidiPitchBendEvent[];
+  markers?: MidiMarkerEvent[];
 }
 
 export interface MidiPitchBendEvent {

@@ -744,6 +744,7 @@ type NspcEvent =
   | { kind: 'tie' }
   | { kind: 'setInstrument'; slot: number }
   | { kind: 'tempo'; value: number }
+  | { kind: 'tempoSlide'; time: number; value: number }
   | { kind: 'volume'; value: number }
   | { kind: 'pan'; value: number }
   | { kind: 'end' }
@@ -830,16 +831,15 @@ See [Section 12](#12-midi-conversion-plan).
 
 ### 12.2 Tempo and Timing
 
-**Tempo command:** `$E7 $xx` sets the SPC timer period. IoG uses the standard N-SPC driver.
+**Tempo:** the timer fires 500 times a second and adds the tempo byte (`$53`) to an accumulator; each overflow is a tick, 24 ticks are a quarter note. So a quarter note lasts `12,288,000 / tempo` µs. A song starts at `$20`.
 
-**Recommended approach:**
+**Tempo slide:** `$E8 time target` changes the tempo on every tick by `trunc((target − tempo) × 256 / time)` in 8.8 fixed point (`$52`/`$53`), first on the tick of the command, and sets the exact target with the last step. Only the high byte sets the speed. `expandTempo` works this out.
 
-1. Start with a default tempo constant (e.g. 48 ticks per quarter note at `$E7 $18`).
-2. Calibrate against SPC rips from [SNESmusic.org IoG set](https://snesmusic.org/v2/profile.php?profile=set&selected=1190):
-   - `bgm_lolas_melody` → ~20 seconds
-   - `bgm_lively_city` → ~3:19
-   - `bgm_awakening_the_wind` → ~5:35
-3. Refine formula: `seconds_per_tick = f(tempo_byte, SPC timer register)`
+**Commands within a held note:** a note, a command and a tie (`$C8`) run in that order, so the command comes while the note sounds. The note then has a `gateTime` longer than its `duration`, and the tie follows as a `rest`.
+
+**Loop:** the MIDI file plays the intro and one pass of the loop. The marker events `loopStart` and `loopEnd` in the first track show which part repeats. Jingles have none.
+
+Checked against the running sound program for every song of the US ROM: all notes are within 15 ms of it, over the intro and one pass of the loop.
 
 **MIDI ticks:** Use 480 TPQN (standard). Convert:
 
@@ -933,7 +933,7 @@ For simple export: play intro + one loop iteration.
 | Item | Status | Impact |
 |------|--------|--------|
 | `$1200` driver init script opcode semantics | Partially known | Low for MIDI — sequence in Part 2 is sufficient |
-| Exact tempo byte → BPM formula | Needs SPC calibration | High — affects timing accuracy |
+| Volume, pan and echo slides (`$EE`, `$E6`, `$E2`, `$F8`), pitch envelopes and slides (`$F1`, `$F2`, `$F9`) | Read, not in the MIDI file | Fades and bends are missing |
 | `$F7` after `$F5` echo pattern | Observed but undocumented | Low — MIDI can ignore echo |
 | `bgm_waterfall` instrument ID `$FF` | Unknown semantics | Low — edge case |
 | `bgm_restart` 5-part layout | Documented | Medium — needs separate code path |

@@ -17,17 +17,19 @@ import {
 } from '../constants';
 import { slotToSampleId } from '../parse/sfx-parser';
 import {
-  DEFAULT_TEMPO_BYTE,
+  expandTempo,
   nspcTicksToMidiTicks,
   tempoByteToMicrosecondsPerQuarter,
+  type TempoChange,
 } from './tempo';
 
 /**
  * Lead-in silence (in MIDI ticks) prepended before musical content.
  * Gives FluidSynth / VLC time to initialise the SF2 before the first note.
- * 960 ticks = 2 quarter notes ≈ 1–1.5 s depending on tempo.
+ * 960 ticks = 2 quarter notes = 1.5 s at the tempo of the lead-in.
  */
 const LEAD_IN_TICKS = 960;
+const LEAD_IN_TEMPO_BYTE = 0x10;
 
 interface ChannelState {
   program: number;
@@ -53,7 +55,8 @@ interface EchoChange {
 
 /** Song-wide state that every channel shares in the engine. */
 interface GlobalTimeline {
-  tempos: MidiTempoEvent[];
+  /** `$E7` and `$E8`, at sequence ticks (not MIDI ticks). */
+  tempos: TempoChange[];
   /** `$E5` song volume changes, raw parameter byte. */
   songVolume: TimedValue[];
   echo: EchoChange[];
@@ -113,10 +116,11 @@ function processEvents(
 
     switch (ev.kind) {
       case 'tempo':
-        globals.tempos.push({
-          tick: midiTick,
-          microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(ev.value),
-        });
+        globals.tempos.push({ tick, value: ev.value });
+        break;
+
+      case 'tempoSlide':
+        globals.tempos.push({ tick, value: ev.value, time: ev.time });
         break;
 
       case 'mainVolume':
@@ -264,9 +268,19 @@ function buildEchoControls(channel: number, echo: EchoChange[]): MidiControlEven
   return controls;
 }
 
+/**
+ * Markers around the part of the song that repeats. Players that know these two names
+ * repeat the song there; others ignore them.
+ */
+export const LOOP_START_MARKER = 'loopStart';
+export const LOOP_END_MARKER = 'loopEnd';
+
 export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
   const tracks: MidiTrackData[] = [];
   const globals: GlobalTimeline = { tempos: [], songVolume: [], echo: [] };
+  let introTicks = 0;
+  let songTicks = 0;
+  let songLoops = false;
   const outputs = new Map<number, { out: ChannelOutput; state: ChannelState }>();
 
   for (let ch = 0; ch < 8; ch++) {
@@ -295,9 +309,12 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
     if (hasIntro) {
       endTick = processEvents(track.introEvents, ch, state, decoded, out, globals, 0);
     }
+    introTicks = Math.max(introTicks, endTick);
     if (hasLoop) {
-      processEvents(track.loopEvents, ch, state, decoded, out, globals, endTick);
+      songLoops = true;
+      endTick = processEvents(track.loopEvents, ch, state, decoded, out, globals, endTick);
     }
+    songTicks = Math.max(songTicks, endTick);
 
     // Ensure every channel has at least one program change.
     if (out.programs.length === 0) {
@@ -335,9 +352,12 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
   const globalTempos: MidiTempoEvent[] = [
     {
       tick: 0,
-      microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(DEFAULT_TEMPO_BYTE),
+      microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(LEAD_IN_TEMPO_BYTE),
     },
-    ...globals.tempos.map((t) => ({ ...t, tick: t.tick + LEAD_IN_TICKS })),
+    ...expandTempo(sortedByTick(globals.tempos), songTicks).map((t) => ({
+      tick: nspcTicksToMidiTicks(t.tick) + LEAD_IN_TICKS,
+      microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(t.value),
+    })),
   ];
   globalTempos.sort((a, b) => a.tick - b.tick);
   const dedupedTempos: MidiTempoEvent[] = [];
@@ -357,6 +377,12 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
     programs: [],
     tempos: dedupedTempos,
     pitchBends: [],
+    markers: songLoops && songTicks > introTicks
+      ? [
+          { tick: nspcTicksToMidiTicks(introTicks) + LEAD_IN_TICKS, text: LOOP_START_MARKER },
+          { tick: nspcTicksToMidiTicks(songTicks) + LEAD_IN_TICKS, text: LOOP_END_MARKER },
+        ]
+      : [],
   });
 
   return tracks;
