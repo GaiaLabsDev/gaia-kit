@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · harvestmoon-F7 · blocks
+A `to-file` whose range holds types.json entries is checked as if a `types` operation set them to null first: the entries go with the file, and so do their generated labels; code that pointed at them may read differently (`text: N label(s) read differently with the new types`), checked by the byte-exact test. A label with a name of its own that disappears is still refused. The label check also follows a `file` rename later in the same spec: before, it looked for the new files by their old part names and refused their own labels and those inside them as `N label(s) disappear`. The `types` operation in front that you used as a workaround is no longer needed; it does no harm.
+Run: `blocks --dry-run` of `to-file` plus `file` `rename` for parts with types.json entries inside, without a `types` operation. Expect: `labels: N unreferenced generated label(s) inside retyped parts or new files gone`, `files: N part(s) became files, N found as assets`, and no error.
+
 ## 2026-12-27 · brainlord-F11 · blocks
 A `to-file` that takes the last part of a block removes the block and now moves its block note to the new file, so `merge --check` and the commit gate no longer fail on an orphaned block note, and no `merge --prune` is needed. A `file` rename later in the spec takes the note along. When the file has a note already (its part note became one), the block note is dropped and the dry run prints its text to fold in.
 Run: `blocks --dry-run` of a `to-file` of the only part of a block with a block note. Expect: `note     the block note of <block>, now empty and removed, becomes the block note of the file <part>`, and the bank file of blockNotes among the files that change.

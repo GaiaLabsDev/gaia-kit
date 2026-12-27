@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { writeCopdef } from '../src/lib/json-layout.ts';
 import { normalizeBlocks, planBlocks, applyBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors, mentionRewrites, labelRenames, renamedLabelValues } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
+import { goneIntoNewFiles } from '../src/blocks/blocks-verify.ts';
 import { makeProject, writeJson } from './helpers.ts';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -171,6 +172,22 @@ describe('blocks: file and add-block', () => {
         assert.equal(dropped.notes.has('raw_013880'), false);
         assert.equal(dropped.notes.get('diary_tiles'), 'Tiles of the diary.');
         assert.match(dropped.log.join('\n'), /!note {4}the block note of raw_013880, now empty and removed, is dropped: the file blob_013880 has a note already\. Fold in what it still says: "Raw bytes, no reader known\."/);
+    });
+
+    test('labels of parts that became files and were renamed in the same spec do not count as lost (harvestmoon-F7)', () => {
+        const before = ['binary_140000', 'binary_14026B', 'binary_140100', 'palette_lookup', 'code_008000'];
+        const after = new Set(['code_008000']);
+        const referenced = new Set(['binary_140000', 'binary_140100']);
+        const files = { system: { '': { palette_08: { start: 0x140000, end: 0x140200 }, palette_09: { start: 0x140200, end: 0x140400 } } } };
+        const toFiles = new Set(['binary_140000', 'binary_140200']), renames = new Map([['binary_140000', 'palette_08'], ['binary_140200', 'palette_09']]);
+        const r = goneIntoNewFiles(before, after, referenced, new Set(['palette_08', 'palette_09']), files, toFiles, renames);
+        assert.deepEqual([...r.newFiles], ['palette_08', 'palette_09']);
+        assert.deepEqual([...r.becameFiles], ['binary_140000']);
+        // a generated label inside a renamed file that nothing reaches goes; one that a reference reaches, or a name of its own, still counts
+        assert.deepEqual(r.dropped, ['binary_14026B']);
+        const unrenamed = goneIntoNewFiles(before, after, referenced, new Set(['palette_08', 'palette_09']), files, toFiles, new Map());
+        assert.deepEqual([...unrenamed.becameFiles], []);
+        assert.deepEqual(unrenamed.dropped, []);
     });
 
     test('the file op sets and removes the base of a file, and refuses a struct of one file (iog-R5)', async () => {
