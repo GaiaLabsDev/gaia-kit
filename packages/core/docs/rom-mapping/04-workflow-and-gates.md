@@ -148,6 +148,8 @@ Watch each command and read its whole output, also when it exits with 0. These a
 
 `npm run gate` in gaia-games shows the warnings of every step, also when it passes, and then ends with "Gate: passed, with warnings". For the full output of a step, run it alone (`npm test <game> <region>`, `npm run rebuild <game> <region>`).
 
+The gate, `npm run commit`, `npm test` and `npm run snapshot` also record how long each step took, in `local/<game>/timings/`; they print nothing more. `npm run timings <game>` shows the slowest steps of the last runs. You need not read them: they are for the work on the tools ([13](13-core-changes-and-regression.md#timings)).
+
 Look first whether your expectation was wrong: read the section of the command again, and the raw bytes. If the tool was right, correct the plan. Otherwise write a request in `local/<game>/plans/requests.md` with the command, the spec, what you expected and what happened. **Do not work around it.** Park what depends on it and go on with the rest. Stop only if nothing is left, or if data was lost.
 
 ## Standard gate

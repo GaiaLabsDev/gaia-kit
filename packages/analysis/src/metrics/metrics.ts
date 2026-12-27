@@ -30,6 +30,7 @@ import { currentReviews, readReviews } from './review.ts';
 import { inlineTablesPath, readInlineTables } from './inline-tables.ts';
 import { readTraces, traceFiles, tracesDir } from './trace.ts';
 import { checkFillers } from './filler-check.ts';
+import { span } from '../lib/timing.ts';
 import type { FillerCheck } from './filler-check.ts';
 
 export const METRICS_FORMAT = 2;
@@ -219,14 +220,14 @@ export interface MeasureOptions {
 
 /** The map of a region with what supports it. Needs its ROM and a complete extract that is as new as the map. */
 export async function evidenceOf(project: Project, options: Pick<MeasureOptions, 'traces'> = {}) {
-    const { core } = project, rom = new Uint8Array(readFileSync(project.romPath())), sha1 = createHash('sha1').update(rom).digest('hex');
+    const { core } = project, rom = span('read ROM', () => new Uint8Array(readFileSync(project.romPath()))), sha1 = createHash('sha1').update(rom).digest('hex');
     const state = core.readExtractState(project.extractedDir);
     if (state?.status !== 'complete') throw new Error(`${project.extracted}/ is ${state ? 'incomplete' : 'missing'}: run ${project.commands.extractTagged}`);
-    const tree = loadAsmTree(project.extractedDir), module: DbGameRomModule = await project.loadDb();
+    const tree = loadAsmTree(project.extractedDir), module: DbGameRomModule = await span('load game', () => project.loadDb());
     // the evidence goes by address: without the tags every routine would count as not reached
     const lines = [...tree.files.values()].flatMap(f => f.units).filter(u => u.instructions > 0);
     if (lines.length && !lines.some(u => u.body.some(l => /;\s*\{\d+\}/.test(l)))) throw new Error(`${project.extracted}/ has no address tags: run ${project.commands.extractTagged}`);
-    const map = mapOf(project, rom, rom.length, options), loRom = project.memoryMode === 'Lo';
+    const map = span('build map', () => mapOf(project, rom, rom.length, options)), loRom = project.memoryMode === 'Lo';
 
     const offsets = new Map<string, number>();
     for (const e of map.entries) if (e.source === 'part') offsets.set(e.name, e.start);
@@ -242,7 +243,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     const brkRuns = handlesBrk(rom, loRom), impossible = new Map(dataAsCode(tree, { brkRuns }).map(s => [s.label, `${s.reason}, which no game runs`]));
     const traces = readTraces(project, sha1, options.traces === undefined ? undefined : resolve(options.traces));
     const reviews = currentReviews(readReviews(project), map.entries);
-    const evidence = collectEvidence({
+    const evidence = span('collect evidence', () => collectEvidence({
         tree, rom, map, loRom, offsets, impossible, brk: brkRuns, strings, chains, files: checkFiles(core, module, rom), executed: traces.executed, reads: traces.reads,
         entryPoints: (module.config.entryPoints ?? []).map(e => e.location),
         size(at) {
@@ -256,7 +257,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
         typeSize: typeSizer((project.structs ?? module.structs ?? {}) as Record<string, any>, module.memberTypes ?? {}, module.strings ?? {}),
         reviewed: new Set([...reviews].filter(([, r]) => r.verified).map(([name]) => name)),
         inlineTables: Object.keys(readInlineTables(project)),
-    });
+    }));
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
     return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, textDelimiters: strings.map(s => s.delimiter) };
@@ -297,8 +298,8 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters } = await evidenceOf(project, options);
-    const twin = options.twin === false ? null : await twinEvidence(project, map, evidence.state);
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters } = await span('evidence', () => evidenceOf(project, options));
+    const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
 
     // ---- bytes, by evidence and by group
     const by = [0, 0, 0, 0, 0, 0, 0], groups: Record<string, GroupMetrics> = {};

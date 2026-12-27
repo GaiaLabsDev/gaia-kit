@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · timings
+The gate, `npm run commit`, `npm test` and `npm run snapshot` now record how long each step took (wall time, CPU time, memory peak), with the steps inside core and analysis, in one file per run in `local/<game>/timings/`. Nothing new is printed and nothing that a command writes or prints changes; the files are never committed. Core guide 13, "Timings".
+Run: `npm run gate <game> <region>`, then `npm run timings <game>`. Expect: the gate as before; then a table of the slowest steps with their seconds, share, CPU against wall, and the work that ran twice in one command.
+
 ## 2026-12-27 · views, sprites
 New view codec `sprite-frames` for files of type Spritemap in the Quintet games: which tiles make up each figure, and with which palette rows. Its parameters are in core guide 10, "Views". `Board` of @gaialabs/view colors a sprite sheet with it as the game does, tile by tile. `render` does not draw it. Do not add it to a game's files yet: the published checks of gaia-games use a core without it, until the next release.
 Run: `npm run render -- <a Spritemap file> --codec=sprite-frames --game=robotrek --region=us`. Expect: `sprite-frames gives a sprites, which render cannot draw`; a file that does not fit says `Are "base" and "step" right?` instead.
