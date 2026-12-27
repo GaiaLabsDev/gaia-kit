@@ -274,7 +274,7 @@ When a change makes a block grow, the error says where: "No bank has room for ch
 
 To see why a verified state fails, run `blocks` with `GAIA_BLOCKS_KEEP=1`: it keeps the scratch folder (it prints the path), with the extracts, the ROMs and the logs of the tools (`extract.log`, `rebuild.log`, `byte-exact.log`: which files the pinned layout could not keep in place).
 
-`blocks.json` keeps its form: a block of one part written without `parts` (`"b": { "start": 1, "end": 2, "type": "Code" }`) stays so. `blocks` writes blocks.json in the canonical layout (4-space indent, one line per part and per one-part block), files.json with one line per file (4-space indent, `"name": {"start":1,"end":2,"type":"Bitmap"}`) and copdef.json with one line per command (2-space indent, `"Name": {"id":0,"parts":["Byte"]}`, and the `conditions` of a command one per line under it), as iog us has them; keys keep the order of the file. A file in another layout gets a warning, and a spec of no operations (`[]`) rewrites the three in that layout and changes nothing else (the dry run says "layout only, nothing else changed"). `json` adds a key next to one-line objects on one line too. `to-file` leaves the block's other parts in the block, on both sides of the hole.
+`blocks.json` keeps its form: a block of one part written without `parts` (`"b": { "start": 1, "end": 2, "type": "Code" }`) stays so. `blocks` writes blocks.json in the canonical layout (4-space indent, one line per part and per one-part block), files.json with one line per file (4-space indent, `"name": {"start":1,"end":2,"type":"Bitmap"}`) and copdef.json with one line per command (2-space indent, `"Name": {"id":0,"parts":["Byte"]}`, and the `conditions` of a command one per line under it), as iog us has them; keys keep the order of the file. A file in another layout gets a warning, and a spec of no operations (`[]`) rewrites the three in that layout and changes nothing else (the dry run says "layout only, nothing else changed"); `json --format` does it for every database file. The `types`, `overrides`, `rewrites`, `labels` and `copdef` operations write their file in its layout too (one entry per line, `json`, "The layout of the database files"). `json` adds a key next to one-line objects on one line too. `to-file` leaves the block's other parts in the block, on both sides of the hole.
 
 Five operations change how the extractor reads the ROM instead of the blocks: never write `types.json`, `overrides.json`, `copdef.json`, `rewrites.json` or `labels.json` with a script.
 
@@ -309,7 +309,7 @@ The spec is an array of operations, applied in order:
 
 - `file`: the name without `.json` or folder. It must be the region's own file; a region that takes the file from the region it extends edits it there.
 - `path`: object keys, and array indexes as numbers, decimal strings or `$hex` strings (`"$69"` is 105).
-- `set`: the new value; it replaces the old text where it stands, and the rest of the file keeps its layout. A new key goes at the end of its object, a new array element only at the end of the array. In an object laid out one key per line (and in a new file) a new key's value is written the same way, in the file's indentation (4 spaces in a new file); in an object on one line it stays on that line. `remove: true` removes an object key; array elements cannot be removed (their index is their meaning), set them to `null`.
+- `set`: the new value. A file in the layout of its name (see "The layout of the database files" below) stays in that layout: a new struct, file type or record goes on one line, a new scene of `groups.json` on one line under its group. A file in another layout keeps it: the value replaces the old text where it stands, a new key goes at the end of its object, a new array element only at the end of the array, and the value goes on one line where the layout has it. `stringTypes.json` keeps its own layout. `remove: true` removes an object key; array elements cannot be removed (their index is their meaning), set them to `null`.
 - `note`: printed with the change.
 
 Only these five files. Every other file of a region has a command that checks what its values mean, and an edit by path would skip those checks, so `json` refuses it and names the command: `blocks` for blocks, files, transforms, types, overrides, copdef, rewrites and labels; `names` for names and aliases; `merge` for notes and comments. `config.json` is edited by hand.
@@ -320,6 +320,29 @@ Checks, before anything is written:
 - In `stringTypes.json`, a character slot (`layers[n].map[i]`, `dictionaries.<name>.entries[i]`) must exist: its index is the byte, so slots are not added here. It takes a non-empty string without the type's delimiter, or `null` for a byte that is not a character. A dictionary entry may be several characters (`"the "`).
 - No string may be mapped to two slots of one string type: the extractor reads both, and the rebuild writes one back as the other, so the byte-exact test fails. A duplicate that was there before is a warning.
 - Then the region is extracted and rebuilt in a scratch folder before and after, as in `blocks`: the new state must rebuild and pass the byte-exact test.
+
+### The layout of the database files
+
+Every command writes a database file of a region in one layout per file name, so that a diff shows one line per changed entry:
+
+| Layout | Files | A line |
+|---|---|---|
+| One entry per line, sorted by number where the keys are offsets | overrides, types, labels, rewrites, structs, fileTypes, records | `"32768": { "M": 1, "X": 1 },` `"dma-channel": { "types": [ "Byte", "Byte" ], "delimiter": 0 },` |
+| One part per line | blocks | as `blocks` writes it (above) |
+| One file per line, under group and scene | files | `"logo": {"start":1,"end":2,"type":"Bitmap"},` |
+| One command per line | copdef | `"Cop09": {"id":9,"parts":["Word","&Code"]},` |
+| One scene per line, under its group | groups | `"title_screen": { "id": 252, "description": "Title Screen" },` |
+| Sorted names, 4 spaces | mnemonics, names/, notes | `"54": "frameCounter",` |
+| Nested: one key per line, a list of plain values or a flat element on one line | config, byteExact, aliases, transforms, others | `[34145, 34181, "&Code"]` |
+| Its own, by hand | stringTypes | 16 character slots to a line |
+
+Keys keep the order they have in the file; new keys follow (in order of number in a file keyed by offsets). The file's own indent and line ends stay.
+
+```
+npm run json -- --format [<file>] --game=<id> --region=<region> [--dry-run]
+```
+
+puts the region's database files (or one, `overrides`) into their layout. It checks that the JSON value of each file stays the same, so there is nothing to rebuild; the dry run prints `format   overrides.json: 50226 -> 12568 lines` per file and the total. `npm start <game>` in gaia-games names the files of the game that are not in their layout. Run it on a clean tree and commit the layout alone (`npm run commit <game> -- "<game> <region>: database files in their layout (json --format)"`), before other changes, so that the diff of a real change stays small.
 
 While the region does not pass its byte-exact test yet, `json` writes nothing: put the operations into the `blocks` spec that fixes the region, as `{ "op": "json", "file": ..., "path": ..., "set": ... }`. There they are checked together with the rest of the spec. A file type that a `json` operation adds or changes counts for the `to-file` and `file` operations after it in the same spec, so a new type and the files that use it can go in one step. `--dry-run` prints the changed lines.
 

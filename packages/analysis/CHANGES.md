@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · json --format, blocks, json
+Every database file of a region is written in one layout per file name (analysis AGENTS.md, json, "The layout of the database files"): overrides, types, labels, rewrites, structs, fileTypes and records one entry per line (`"32768": { "M": 1, "X": 1 },`), groups one scene per line. `blocks` (types, overrides, rewrites, labels) and `json` write that layout; before, `blocks` wrote 4 lines per override and `json` a new struct over several lines. The first `blocks` operation on overrides.json of a file in the old layout rewrites the whole file, so put the file into its layout first: `json --format` does that and checks that the JSON values stay the same, no rebuild needed. `npm start <game>` names the files that are not in their layout.
+Run: `npm run json -- --format --game=<id> --region=<r> --dry-run`, then without `--dry-run`, then `npm run commit <game>` with the layout alone. Expect: `format   overrides.json: 50226 -> 12568 lines` (terranigma eu), and `0 file(s) would change` when run again.
+
 ## 2026-12-26 · rs1-R17 · audit --sanity, blocks
 A reference to the first byte of a part that prints as the part before it plus a distance (`field_tile_atlas_descriptors+2000, X`) comes from a rewrites.json entry at that offset, mostly one from before a `split-part` cut there. `audit --sanity` lists them as `rewrite-at-part`, and `split-part` at such an offset warns with the operation that removes it.
 Run: `npm run audit rs1 -- --sanity`. Expect: `rewrite-at-part` 3 (field_tile_attributes, scene_object_templates, ...). A `blocks` spec `[{ "op": "rewrites", "set": { "837632": null, "111037": null } }]` as a dry run: byte-exact, 10 labels read with the part's own name.

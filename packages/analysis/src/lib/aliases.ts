@@ -3,6 +3,7 @@
  * a rename. Renames since the last version are under `unreleased`; a release moves them to its version.
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { writeDatabase } from './json-layout.ts';
 
 const UNRELEASED = 'unreleased';
 
@@ -26,6 +27,5 @@ export function addAliases(path: string, renames: ReadonlyMap<string, string>): 
 
     const { [UNRELEASED]: _, ...released } = all;
     const sorted = Object.fromEntries(Object.entries(next).sort(([a], [b]) => (a < b ? -1 : 1)));
-    const out = JSON.stringify(Object.keys(next).length > 0 ? { [UNRELEASED]: sorted, ...released } : released, null, 2) + '\n';
-    return text.includes('\r\n') ? out.replace(/\n/g, '\r\n') : out;
+    return writeDatabase('aliases', Object.keys(next).length > 0 ? { [UNRELEASED]: sorted, ...released } : released, text);
 }

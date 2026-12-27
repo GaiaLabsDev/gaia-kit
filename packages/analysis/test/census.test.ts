@@ -117,7 +117,7 @@ describe('blocks: types, overrides and copdef', () => {
             assert.deepEqual(edits.after('types'), { 50: 'Code', 300: 'Binary' });
             const writes = edits.writes();
             assert.equal(writes.get(join(p.project.dbDir, 'types.json')), '{\r\n    "50": "Code",\r\n    "300": "Binary"\r\n}\r\n');
-            assert.equal(writes.get(join(p.project.dbDir, 'overrides.json')), '{\n  "10": {\n    "M": 0,\n    "X": 0\n  }\n}\n');   // no file yet: the module's entries stay where they are
+            assert.equal(writes.get(join(p.project.dbDir, 'overrides.json')), '{\n  "10": { "M": 0, "X": 0 }\n}\n');   // one line per entry (lib/json-layout.ts); no file yet: the module's entries stay where they are
         } finally { p.cleanup(); }
     });
 

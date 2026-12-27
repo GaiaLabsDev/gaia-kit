@@ -13,6 +13,7 @@ import { retiredAuditOptions, runAudit } from './audit/audit.ts';
 import { applyBlocks } from './blocks/blocks-edit.ts';
 import { runCensus } from './census/census.ts';
 import { applyJson } from './json/json-edit.ts';
+import { formatDatabase } from './json/json-format.ts';
 import { runMetrics } from './metrics/metrics.ts';
 import { runReview } from './metrics/review.ts';
 import { runTrace } from './metrics/trace.ts';
@@ -73,10 +74,11 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     json: {
-        usage: 'json <spec.json> [--dry-run]',
-        summary: 'set or remove values in stringTypes.json, structs.json, fileTypes.json, groups.json, verified by a scratch rebuild',
-        options: { 'dry-run': flag },
+        usage: 'json <spec.json> [--dry-run] | json --format [<file>] [--dry-run]',
+        summary: 'set or remove values in stringTypes.json, structs.json, fileTypes.json, groups.json, verified by a scratch rebuild; --format puts the database files into their layout',
+        options: { 'dry-run': flag, format: flag },
         async run(project, args, v) {
+            if (v.format) return args.length > 1 ? null : formatDatabase(project, { file: args[0], dryRun: v['dry-run'] === true });
             return args.length !== 1 ? null : (await applyJson(project, args[0], { dryRun: v['dry-run'] === true })).ok;
         },
     },
