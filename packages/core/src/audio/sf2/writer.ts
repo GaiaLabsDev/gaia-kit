@@ -24,11 +24,11 @@ function dspPitchAtC4(instPitch: number): number {
 }
 import {
   decodeBrr,
+  decodeBrrLooped,
   pcmToWav,
 } from '../brr/decode';
 import {
   extractBrrFromSfx,
-  loopStartOffsetToSampleIndex,
   resolveSfxPath,
 } from '../parse/sfx-parser';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -289,18 +289,26 @@ function writeSampleHeader(
 }
 
 export function loadSamplesFromSfxDir(sfxDir: string): DecodedSample[] {
+  return instrumentSamples((id) => {
+    const path = resolveSfxPath(sfxDir, id);
+    return path ? readFileSync(path) : undefined;
+  });
+}
+
+/**
+ * The samples of Illusion of Gaia with loop, root key and envelope, for `buildSoundFont`.
+ * @param brrOf BRR data of a sample number, without the size word the ROM has in front of it
+ */
+export function instrumentSamples(brrOf: (id: number) => Uint8Array | undefined): DecodedSample[] {
   const samples: DecodedSample[] = [];
   for (const entry of SAMPLE_TABLE) {
-    const path = resolveSfxPath(sfxDir, entry.id);
-    if (!path) continue;
+    const file = brrOf(entry.id);
+    if (!file) continue;
 
-    const file = readFileSync(path);
     const brr = extractBrrFromSfx(file, entry.sampleLength);
-    const { pcm } = decodeBrr(brr);
-
-    const loopStartSample = loopStartOffsetToSampleIndex(entry.loopStartOffset);
-    const loopStart =
-      loopStartSample > 0 && loopStartSample < pcm.length ? loopStartSample : 0;
+    const once = decodeBrr(brr);
+    // With its passes written out, because the second one sounds different from the first on the chip.
+    const { pcm, loopStart } = once.looped ? decodeBrrLooped(brr, entry.loopStartOffset) : { pcm: once.pcm, loopStart: 0 };
 
     /*
      * PCM is decoded at BRR_SAMPLE_RATE (32 kHz). The SF2 sampleRate MUST match

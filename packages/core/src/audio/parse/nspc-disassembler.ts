@@ -105,7 +105,7 @@ export function disassembleTrack(
   }
 
   /** Most recent sounding note that a following tie ($C8) may extend. */
-  const tie: { target: Extract<NspcEvent, { kind: 'note' }> | null } = { target: null };
+  const tie: { target: Extract<NspcEvent, { kind: 'note' }> | null; start: number } = { target: null, start: 0 };
 
   const emitNote = (pitchByte: number): void => {
     const note: Extract<NspcEvent, { kind: 'note' }> = {
@@ -118,6 +118,7 @@ export function disassembleTrack(
     };
     events.push(note);
     tie.target = note;
+    tie.start = ticks;
     ticks += st.currentDuration;
   };
 
@@ -156,8 +157,12 @@ export function disassembleTrack(
       // LAST segment, so total sounding time = earlier segments + this gate.
       if (tie.target) {
         tie.target.gateTime =
-          tie.target.duration + keyOnTicks(st.currentDuration, st.currentGateFraction);
-        tie.target.duration += st.currentDuration;
+          ticks - tie.start + keyOnTicks(st.currentDuration, st.currentGateFraction);
+        (tie.target.ties ??= []).push(ticks - tie.start);
+        // Commands between the note and its tie run while it sounds. They keep their place:
+        // the note sounds on (gateTime), and the time of the tie follows them.
+        if (events[events.length - 1] === tie.target) tie.target.duration += st.currentDuration;
+        else events.push({ kind: 'rest', duration: st.currentDuration });
       } else {
         // Nothing sounding to extend (after a rest or at a pattern start).
         events.push({ kind: 'rest', duration: st.currentDuration });
@@ -195,7 +200,8 @@ export function disassembleTrack(
         events.push({ kind: 'pan', value: data[offset + 1]! & 0x1f });
         offset += 2;
         break;
-      case 0xe2: // pan slide (time, target)
+      case 0xe2:
+        events.push({ kind: 'panSlide', time: data[offset + 1]!, value: data[offset + 2]! });
         offset += 3;
         break;
       case 0xe3:
@@ -215,14 +221,16 @@ export function disassembleTrack(
         events.push({ kind: 'mainVolume', value: data[offset + 1]! });
         offset += 2;
         break;
-      case 0xe6: // song volume slide (time, target)
+      case 0xe6:
+        events.push({ kind: 'mainVolumeSlide', time: data[offset + 1]!, value: data[offset + 2]! });
         offset += 3;
         break;
       case 0xe7:
         events.push({ kind: 'tempo', value: data[offset + 1]! });
         offset += 2;
         break;
-      case 0xe8: // tempo slide (time, target)
+      case 0xe8:
+        events.push({ kind: 'tempoSlide', time: data[offset + 1]!, value: data[offset + 2]! });
         offset += 3;
         break;
       case 0xe9: // global transpose ($50) — shared by all channels
@@ -243,7 +251,8 @@ export function disassembleTrack(
         events.push({ kind: 'volume', value: data[offset + 1]! });
         offset += 2;
         break;
-      case 0xee: // channel volume slide (time, target)
+      case 0xee:
+        events.push({ kind: 'volumeSlide', time: data[offset + 1]!, value: data[offset + 2]! });
         offset += 3;
         break;
       case 0xef: // call subroutine (addr lo, addr hi, count) — unused by every song
@@ -252,13 +261,19 @@ export function disassembleTrack(
       case 0xf0: // vibrato fade-in
         offset += 2;
         break;
-      case 0xf1: // pitch envelope to (delay, length, semitones)
+      case 0xf1:
+      case 0xf2:
+        events.push({
+          kind: 'pitchEnvelope',
+          to: byte === 0xf1,
+          delay: data[offset + 1]!,
+          length: data[offset + 2]!,
+          semitones: toSigned8(data[offset + 3]!),
+        });
         offset += 4;
         break;
-      case 0xf2: // pitch envelope from (delay, length, semitones)
-        offset += 4;
-        break;
-      case 0xf3: // pitch envelope off
+      case 0xf3:
+        events.push({ kind: 'pitchEnvelopeOff' });
         offset += 1;
         break;
       case 0xf4:
@@ -322,10 +337,8 @@ function trimToTicks(events: NspcEvent[], limit: number): void {
       events.length = i;
       return;
     }
-    if (acc + ev.duration > limit) {
-      ev.duration = limit - acc;
-      if (ev.kind === 'note') ev.gateTime = Math.min(ev.gateTime, ev.duration);
-    }
+    ev.duration = Math.min(ev.duration, limit - acc);
+    if (ev.kind === 'note') ev.gateTime = Math.min(ev.gateTime, limit - acc);
     acc += ev.duration;
   }
 }
@@ -361,24 +374,31 @@ function disassemblePatternSequence(
     // Probe pass: how long does each active channel run?
     const probeShared = { ...shared };
     let cut = Infinity;
+    let endsAt = -1;
     for (let ch = 0; ch < 8; ch++) {
       if (!ptrs[ch]) continue;
       const probe = disassembleTrack(
         sequenceData, baseAddr, ptrs[ch]!, velocityTable, states[ch], probeShared,
       );
-      cut = Math.min(cut, probe.ticks);
+      if (probe.ticks < cut) {
+        cut = probe.ticks;
+        endsAt = ch;
+      }
     }
     if (cut === Infinity) continue;
 
-    // Real pass, stopping every channel at the first channel's end.
+    // Real pass, stopping every channel at the first channel's end. That channel still
+    // runs the commands in front of its $00: a pattern may have nothing else (bgm_waterfall).
     for (let ch = 0; ch < 8; ch++) {
       const out = channelEvents[ch]!;
+      out.push({ kind: 'pattern' });
       if (!ptrs[ch]) {
         if (cut > 0) out.push({ kind: 'rest', duration: cut });
         continue;
       }
       const r = disassembleTrack(
-        sequenceData, baseAddr, ptrs[ch]!, velocityTable, states[ch], shared, cut,
+        sequenceData, baseAddr, ptrs[ch]!, velocityTable, states[ch], shared,
+        ch === endsAt ? undefined : cut,
       );
       trimToTicks(r.events, cut);
       for (const ev of r.events) {

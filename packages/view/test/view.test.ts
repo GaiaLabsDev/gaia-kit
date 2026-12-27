@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { decodeView, type IndexedImageView, type TilemapView, type View } from '@gaialabs/core';
-import { Board, dictionaryOf, greys, numberColor, paintNumbers, paintTiles, tileRows, toFloats, tokens, waveform, type Scene } from '../src/index.ts';
+import { decodeView, type IndexedImageView, type SampleView, type SpritePiece, type SpritesView, type TilemapView, type View } from '@gaialabs/core';
+import { Board, dictionaryOf, greys, numberColor, paintNumbers, paintSample, paintTiles, extended, seasoned, tilesOf, tileRows, toFloats, tokens, waveform, type Colors, type Scene } from '../src/index.ts';
 
 const decoded = (bytes: Uint8Array, spec: any): { view: View } => ({ view: decodeView(bytes, spec) });
 /** Two 4bpp tiles: the first is all color 1, but for its top left pixel, which is 3; the second is all color 2 */
@@ -107,4 +107,70 @@ test('a picture becomes a PNG that zlib reads back, scaled when asked', async ()
     const length = v.getUint32(33), raw = inflateSync(png.subarray(41, 41 + length));
     assert.deepEqual([raw.length, raw[0], ...raw.subarray(5, 9)], [2 * 13, 0, 255, 0, 0, 255]);
     await assert.rejects(encodePng(blank(0, 1)), /at least one pixel/);
+});
+test('a sample that repeats is made longer from its loop, one that stops ends in silence', () => {
+    const view: SampleView = { format: 'sample', pcm: Int16Array.of(1, 2, 3), rate: 32000, repeats: true, loopStart: 1 };
+    assert.deepEqual([...extended(view, 8)], [1, 2, 3, 2, 3, 2, 3, 2]);
+    assert.deepEqual([...extended({ ...view, played: { pcm: Int16Array.of(1, 2, 3, 4), loopStart: 3 } }, 7)], [1, 2, 3, 4, 4, 4, 4]);
+    assert.deepEqual([...extended({ ...view, repeats: false }, 5)], [1, 2, 3, 0, 0]);
+    assert.deepEqual([...extended({ ...view, loopStart: undefined }, 5)], [1, 2, 3, 0, 0]);
+    assert.deepEqual([...extended(view, 2)], [1, 2]);
+});
+test('a sample as a picture: its outline, and a line where it repeats', () => {
+    const view: SampleView = { format: 'sample', pcm: Int16Array.of(32767, 0, 0, -32768), rate: 32000, repeats: true, loopStart: 2 }, out = paintSample(view, 4, 8);
+    const lit = (x: number, y: number) => pixel(out, x, y)[0] === 122;
+    assert.deepEqual([out.width, out.height, lit(0, 0), lit(1, 0), lit(3, 7), lit(0, 7)], [4, 8, true, false, true, false]);
+    assert.deepEqual(pixel(out, 2, 0), [240, 180, 80, 255]);
+});
+
+const piece = (p: Partial<SpritePiece>): SpritePiece => ({ size: 8, x: 0, y: 0, tile: 0, palette: 0, priority: 0, flags: 0, ...p });
+const sprites = (...drawings: SpritePiece[][]): SpritesView => ({ format: 'sprites', drawings: drawings.map((pieces, at) => ({ at, pieces })), animations: [] });
+/** 256 colors: color 1 and 2 of row n are n * 10 and n * 10 + 1 in red */
+const rows = { format: 'palette', colors: new Uint16Array(256), rgb: new Uint8Array(768) } satisfies View;
+for (let row = 0; row < 16; row++) { rows.rgb[(row * 16 + 1) * 3] = row * 10; rows.rgb[(row * 16 + 2) * 3] = row * 10 + 1; }
+const tilesAt = (file: number, dest = 0) => ({ kind: 'tiles', file, from: 0, to: 2, dest, layers: 0, aside: true }) as const;
+const allColors = { kind: 'palette', file: 2, from: 0, to: 256, dest: 0, layers: 0 } as const, framesAt = (dest: number, more = {}) => ({ kind: 'sprites', file: 3, from: 0, to: 0, dest, layers: 0, ...more }) as const;
+
+test('the tiles of a piece: a big one takes four, and stays in its row and page', () => {
+    assert.deepEqual(tilesOf({ tile: 5, size: 8 }), [5]);
+    assert.deepEqual(tilesOf({ tile: 0x22, size: 16 }), [0x22, 0x23, 0x32, 0x33]);
+    assert.deepEqual(tilesOf({ tile: 0x1FF, size: 16 }), [0x1FF, 0x1F0, 0x10F, 0x100]);
+});
+
+test('seasoning: sprite frames give their tiles a palette row, the most used one', () => {
+    const view = sprites([piece({ tile: 0, palette: 3 }), piece({ tile: 1, palette: 4 })], [piece({ tile: 1, palette: 5 })], [piece({ tile: 1, palette: 5 })]);
+    const views = new Map<number, { view: View }>([[1, image], [2, { view: rows }], [3, { view }]]);
+    const of = (...loads: Scene['loads']) => new Board({ shifted: false, loads }, views).seasoning(1), { rows: found, several } = of(tilesAt(1), allColors, framesAt(0));
+    assert.deepEqual([found, several], [[11, 13], 1]);
+    assert.deepEqual(of(tilesAt(1, 16), allColors, framesAt(256)).rows, [11, 13]);                    // the second page
+    assert.deepEqual(of(tilesAt(1, 16), allColors, framesAt(0)).rows, []);
+    assert.deepEqual(of(tilesAt(1), allColors, framesAt(0, { rows: { to: 5 } })).rows, [13, 15]);      // from the row of the first piece
+    assert.deepEqual(of(tilesAt(1), allColors, framesAt(0, { rows: { from: 5, to: 4 } })).rows, [10, 12]);
+    assert.deepEqual(of(tilesAt(1), { ...allColors, from: 0, to: 192 }, framesAt(0)).rows, [11]);      // rows 12 and 13 are not loaded
+});
+
+test('seasoned: the first scene that knows a tile wins, and the rest take the nearest', () => {
+    const a: Colors = { rgb: new Uint8Array(3) }, b: Colors = { rgb: new Uint8Array(3) };
+    const rule = seasoned([{ colors: a, rows: [1], several: 0 }, { colors: b, rows: [2, undefined, undefined, 4], several: 0 }], 4, 8)!;
+    assert.deepEqual([rule.known, rule.isKnown(3), rule.isKnown(7)], [2, true, false]);
+    assert.deepEqual([0, 1, 2, 3, 4, 7].map(t => { const p = rule.palette(t) as { colors: Colors; row: number }; return [p.colors === a ? 'a' : 'b', p.row]; }), [['a', 1], ['a', 1], ['b', 4], ['b', 4], ['a', 1], ['b', 4]]);
+    assert.equal(seasoned([{ colors: a, rows: [], several: 0 }], 4, 8), undefined);
+});
+
+test('painting: a rule gives a tile a row, or colors of its own', () => {
+    const own = new Uint8Array(48); own[6] = 77;
+    const out = paintTiles(image.view as IndexedImageView, rows, t => t ? { colors: { rgb: own }, row: 0 } : 9);
+    assert.deepEqual([pixel(out, 1, 0)[0], pixel(out, 8, 0)[0]], [90, 77]);
+});
+
+test('drawings: the first piece lies in front, a big piece is flipped as a whole', () => {
+    const view = sprites([piece({ tile: 1, palette: 2 }), piece({ tile: 0, palette: 1 })], [piece({ tile: 0, size: 16, flags: 1 })]);
+    const board = new Board({ shifted: false, loads: [tilesAt(1), allColors, framesAt(0)] }, new Map<number, { view: View }>([[1, image], [2, { view: rows }], [3, { view }]]));
+    assert.equal(pixel(board.paintDrawing(view.drawings[0]), 4, 4)[0], 101);
+    const big = board.paintDrawing(view.drawings[1]);
+    assert.deepEqual([big.width, pixel(big, 4, 4)[0], pixel(big, 12, 4)[0]], [16, 81, 80]);
+    assert.deepEqual([...board.missing], [16, 17]);
+    const { picture, places } = board.paintDrawings(3, view, 20, 2);
+    assert.deepEqual([picture.width, picture.height, places.map(p => [p.x, p.y])], [16, 26, [[0, 0], [0, 10]]]);
+    assert.equal(pixel(picture, 4, 14)[0], 81);
 });

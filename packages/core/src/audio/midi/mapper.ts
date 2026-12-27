@@ -11,36 +11,45 @@ import type {
 import {
   getSampleName,
   nspcPanToMidi,
-  nspcTuningToPitchBend,
   sampleIdToMidiProgram,
   SPC_SLOT_BASE,
 } from '../constants';
 import { slotToSampleId } from '../parse/sfx-parser';
 import {
-  DEFAULT_TEMPO_BYTE,
+  expandTempo,
   nspcTicksToMidiTicks,
   tempoByteToMicrosecondsPerQuarter,
+  type TempoChange,
 } from './tempo';
+import { pitchCurve, type PitchChange } from './pitch';
+import { expandSlides, type ValueChange } from './slides';
 
 /**
  * Lead-in silence (in MIDI ticks) prepended before musical content.
  * Gives FluidSynth / VLC time to initialise the SF2 before the first note.
- * 960 ticks = 2 quarter notes ≈ 1–1.5 s depending on tempo.
+ * 960 ticks = 2 quarter notes = 1.5 s at the tempo of the lead-in.
  */
 const LEAD_IN_TICKS = 960;
+const LEAD_IN_TEMPO_BYTE = 0x10;
+
+export interface MidiOptions {
+  /**
+   * Sound program the song runs on. `jp` differs from `us` (the default) in two things: $E5 sets
+   * the song volume as it is, and a finished pitch slide loses the fine tuning.
+   */
+  engine?: 'us' | 'jp';
+}
 
 interface ChannelState {
   program: number;
   sampleId: number;
   currentSlot: number;
-  pitchBend: number;
 }
 
-/** A value that changes at a MIDI tick (before the lead-in is added). */
-interface TimedValue {
-  tick: number;
-  value: number;
-}
+/** Volume and pan of a channel, and the song volume, when a song starts ($0707). */
+const DEFAULT_CHANNEL_VOLUME = 0;
+const DEFAULT_SONG_VOLUME = 0;
+const DEFAULT_PAN = 10;
 
 /** A change to the song-wide echo state ($F5 / $F6). */
 interface EchoChange {
@@ -53,9 +62,12 @@ interface EchoChange {
 
 /** Song-wide state that every channel shares in the engine. */
 interface GlobalTimeline {
-  tempos: MidiTempoEvent[];
-  /** `$E5` song volume changes, raw parameter byte. */
-  songVolume: TimedValue[];
+  /** What $E5 takes off its value. */
+  songVolumeOffset: number;
+  /** `$E7` and `$E8`, at sequence ticks (not MIDI ticks). */
+  tempos: TempoChange[];
+  /** `$E5` and `$E6`, as the engine keeps the song volume (`$59`), at sequence ticks. */
+  songVolume: ValueChange[];
   echo: EchoChange[];
 }
 
@@ -63,19 +75,12 @@ interface ChannelOutput {
   notes: MidiNoteEvent[];
   controls: MidiControlEvent[];
   programs: MidiProgramEvent[];
-  pitchBends: MidiPitchBendEvent[];
-  /** `$ED` channel volume changes, raw parameter byte. */
-  channelVolume: TimedValue[];
-}
-
-/**
- * Song volume factor from the `$E5` parameter.
- *
- * The engine stores `param − $1E` as the high byte of the song-volume word, so
- * the usable range is `(param − 30) / 255`.
- */
-function songVolumeFactor(param: number): number {
-  return ((param - 0x1e) & 0xff) / 255;
+  /** Notes and all that moves their pitch, at sequence ticks. */
+  pitch: PitchChange[];
+  /** `$ED` and `$EE`, at sequence ticks. */
+  channelVolume: ValueChange[];
+  /** `$E1` and `$E2`, at sequence ticks. */
+  pan: ValueChange[];
 }
 
 /**
@@ -112,55 +117,51 @@ function processEvents(
     const midiTick = nspcTicksToMidiTicks(tick);
 
     switch (ev.kind) {
+      case 'pattern':
+        // $07A9: the counters of both slides are set to 0; the values stay.
+        out.channelVolume.push({ tick, value: 0, time: 0 });
+        out.pan.push({ tick, value: 0, time: 0 });
+        break;
+
       case 'tempo':
-        globals.tempos.push({
-          tick: midiTick,
-          microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(ev.value),
-        });
+        globals.tempos.push({ tick, value: ev.value });
+        break;
+
+      case 'tempoSlide':
+        globals.tempos.push({ tick, value: ev.value, time: ev.time });
         break;
 
       case 'mainVolume':
-        globals.songVolume.push({ tick: midiTick, value: ev.value });
+        // The engine stores `param − $1E`, the Japanese one `param`.
+        globals.songVolume.push({ tick, value: (ev.value - globals.songVolumeOffset) & 0xff });
+        break;
+
+      case 'mainVolumeSlide':
+        globals.songVolume.push({ tick, value: ev.value, time: ev.time });
         break;
 
       case 'volume':
-        out.channelVolume.push({ tick: midiTick, value: ev.value });
+        out.channelVolume.push({ tick, value: ev.value });
+        break;
+
+      case 'volumeSlide':
+        out.channelVolume.push({ tick, value: ev.value, time: ev.time });
         break;
 
       case 'pan':
-        out.controls.push({
-          tick: midiTick,
-          channel: channelIndex,
-          controller: 10,
-          value: nspcPanToMidi(ev.value),
-        });
+        out.pan.push({ tick, value: ev.value });
+        break;
+
+      case 'panSlide':
+        out.pan.push({ tick, value: ev.value, time: ev.time });
         break;
 
       case 'tuning':
-        state.pitchBend = nspcTuningToPitchBend(ev.value);
-        out.pitchBends.push({
-          tick: midiTick,
-          channel: channelIndex,
-          value: state.pitchBend,
-        });
-        break;
-
+      case 'pitchEnvelope':
+      case 'pitchEnvelopeOff':
       case 'vibrato':
-        out.controls.push({
-          tick: midiTick,
-          channel: channelIndex,
-          controller: 1,
-          value: Math.min(127, Math.round((ev.depth / 255) * 127)),
-        });
-        break;
-
       case 'vibratoOff':
-        out.controls.push({
-          tick: midiTick,
-          channel: channelIndex,
-          controller: 1,
-          value: 0,
-        });
+        out.pitch.push({ ...ev, tick });
         break;
 
       case 'echo':
@@ -198,6 +199,7 @@ function processEvents(
           duration: nspcTicksToMidiTicks(ev.gateTime),
           channel: channelIndex,
         });
+        out.pitch.push({ kind: 'note', tick, length: ev.gateTime, ties: ev.ties });
         tick += ev.duration;
         break;
 
@@ -210,16 +212,6 @@ function processEvents(
   return tick;
 }
 
-/** Latest value at or before `tick` (list is in time order), or `fallback`. */
-function valueAt(changes: TimedValue[], tick: number, fallback: number): number {
-  let value = fallback;
-  for (const c of changes) {
-    if (c.tick > tick) break;
-    value = c.value;
-  }
-  return value;
-}
-
 function sortedByTick<T extends { tick: number }>(items: T[]): T[] {
   return items
     .map((item, index) => ({ item, index }))
@@ -227,27 +219,58 @@ function sortedByTick<T extends { tick: number }>(items: T[]): T[] {
     .map((x) => x.item);
 }
 
-/** Emit CC7 whenever the channel volume or the song volume changes. */
+/** Emit CC7 whenever the channel volume or the song volume changes, within slides too. */
 function buildVolumeControls(
   channel: number,
-  channelVolume: TimedValue[],
-  songVolume: TimedValue[],
+  channelVolume: ValueChange[],
+  songVolume: { tick: number; value: number }[],
+  endTick: number,
 ): MidiControlEvent[] {
-  const chVol = sortedByTick(channelVolume);
-  const songVol = sortedByTick(songVolume);
-  const ticks = [...new Set([...chVol, ...songVol].map((c) => c.tick))].sort((a, b) => a - b);
+  const chVol = expandSlides(channelVolume, endTick, DEFAULT_CHANNEL_VOLUME);
+  const ticks = [...new Set([...chVol, ...songVolume].map((c) => c.tick))].sort((a, b) => a - b);
   const controls: MidiControlEvent[] = [];
+  let atCh = 0;
+  let atSong = 0;
   let last = -1;
   for (const tick of ticks) {
-    const ch = valueAt(chVol, tick, 255);
-    const songParam = valueAt(songVol, tick, -1);
-    const song = songParam < 0 ? 1 : songVolumeFactor(songParam);
-    const value = combinedVolumeToCc7(ch, song);
+    while (chVol[atCh + 1] && chVol[atCh + 1]!.tick <= tick) atCh++;
+    while (songVolume[atSong + 1] && songVolume[atSong + 1]!.tick <= tick) atSong++;
+    // The engine multiplies the whole parts only.
+    const value = combinedVolumeToCc7(Math.floor(chVol[atCh]!.value), Math.floor(songVolume[atSong]!.value) / 255);
     if (value === last) continue;
     last = value;
-    controls.push({ tick, channel, controller: 7, value });
+    controls.push({ tick: nspcTicksToMidiTicks(tick), channel, controller: 7, value });
   }
   return controls;
+}
+
+/** Emit CC10 whenever the pan changes. */
+function buildPanControls(channel: number, pan: ValueChange[], endTick: number): MidiControlEvent[] {
+  const controls: MidiControlEvent[] = [];
+  let last = -1;
+  for (const { tick, value: raw } of expandSlides(pan, endTick, DEFAULT_PAN)) {
+    const value = nspcPanToMidi(raw);
+    if (value === last) continue;
+    last = value;
+    controls.push({ tick: nspcTicksToMidiTicks(tick), channel, controller: 10, value });
+  }
+  return controls;
+}
+
+/**
+ * Tuning, pitch envelopes and vibrato as pitch bends. The range is 2 semitones, as players have it
+ * from the start, or as much more as the channel needs.
+ */
+function buildPitchBends(channel: number, changes: PitchChange[], exactEnd: boolean): { pitchBends: MidiPitchBendEvent[]; bendRange: number } {
+  const curve = pitchCurve(changes, exactEnd);
+  const furthest = curve.reduce((most, c) => Math.max(most, Math.abs(c.value)), 0) / 256;
+  const bendRange = Math.max(2, Math.ceil(furthest));
+  const pitchBends = curve.map((c) => ({
+    tick: nspcTicksToMidiTicks(c.tick) + LEAD_IN_TICKS,
+    channel,
+    value: Math.max(0, Math.min(16383, 8192 + Math.round((c.value / 256 / bendRange) * 8192))),
+  }));
+  return { pitchBends, bendRange };
 }
 
 /** Emit CC91 (reverb send) for a channel from the song-wide echo state. */
@@ -264,23 +287,36 @@ function buildEchoControls(channel: number, echo: EchoChange[]): MidiControlEven
   return controls;
 }
 
-export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
+/**
+ * Markers around the part of the song that repeats. Players that know these two names
+ * repeat the song there; others ignore them.
+ */
+export const LOOP_START_MARKER = 'loopStart';
+export const LOOP_END_MARKER = 'loopEnd';
+
+export function buildMidiTracks(decoded: DecodedBgm, options: MidiOptions = {}): MidiTrackData[] {
+  const japanese = options.engine === 'jp';
   const tracks: MidiTrackData[] = [];
-  const globals: GlobalTimeline = { tempos: [], songVolume: [], echo: [] };
+  const globals: GlobalTimeline = { tempos: [], songVolume: [], songVolumeOffset: japanese ? 0 : 0x1e, echo: [] };
+  let introTicks = 0;
+  let songTicks = 0;
+  let songLoops = false;
   const outputs = new Map<number, { out: ChannelOutput; state: ChannelState }>();
 
   for (let ch = 0; ch < 8; ch++) {
     const track = decoded.song.channels[ch]!;
-    const hasIntro = track.introEvents.some((e) => e.kind !== 'end');
-    const hasLoop = track.loopEvents.some((e) => e.kind !== 'end');
+    const hasIntro = track.introEvents.length > 0;
+    const hasLoop = track.loopEvents.length > 0;
     if (!hasIntro && !hasLoop) continue;
+
 
     const out: ChannelOutput = {
       notes: [],
       controls: [],
       programs: [],
-      pitchBends: [],
+      pitch: [],
       channelVolume: [],
+      pan: [],
     };
 
     const defaultSampleId = decoded.sampleIds[0] ?? 0x0f;
@@ -288,16 +324,18 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
       program: sampleIdToMidiProgram(defaultSampleId),
       sampleId: defaultSampleId,
       currentSlot: SPC_SLOT_BASE,
-      pitchBend: 8192,
     };
 
     let endTick = 0;
     if (hasIntro) {
       endTick = processEvents(track.introEvents, ch, state, decoded, out, globals, 0);
     }
+    introTicks = Math.max(introTicks, endTick);
     if (hasLoop) {
-      processEvents(track.loopEvents, ch, state, decoded, out, globals, endTick);
+      songLoops = true;
+      endTick = processEvents(track.loopEvents, ch, state, decoded, out, globals, endTick);
     }
+    songTicks = Math.max(songTicks, endTick);
 
     // Ensure every channel has at least one program change.
     if (out.programs.length === 0) {
@@ -307,11 +345,12 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
     outputs.set(ch, { out, state });
   }
 
-  const songVolumeChanges = globals.songVolume;
+  const songVolume = expandSlides(sortedByTick(globals.songVolume), songTicks, DEFAULT_SONG_VOLUME);
   for (const [ch, { out, state }] of outputs) {
     const controls = [
       ...out.controls,
-      ...buildVolumeControls(ch, out.channelVolume, songVolumeChanges),
+      ...buildVolumeControls(ch, out.channelVolume, songVolume, songTicks),
+      ...buildPanControls(ch, out.pan, songTicks),
       ...buildEchoControls(ch, globals.echo),
     ];
 
@@ -319,7 +358,7 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
     for (const n of notes) n.tick += LEAD_IN_TICKS;
     for (const c of controls) c.tick += LEAD_IN_TICKS;
     for (const p of out.programs) p.tick += LEAD_IN_TICKS;
-    for (const b of out.pitchBends) b.tick += LEAD_IN_TICKS;
+    const { pitchBends, bendRange } = buildPitchBends(ch, out.pitch, japanese);
 
     tracks.push({
       channel: ch,
@@ -328,16 +367,20 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
       controls,
       programs: out.programs,
       tempos: [],
-      pitchBends: out.pitchBends,
+      pitchBends,
+      bendRange,
     });
   }
 
   const globalTempos: MidiTempoEvent[] = [
     {
       tick: 0,
-      microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(DEFAULT_TEMPO_BYTE),
+      microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(LEAD_IN_TEMPO_BYTE),
     },
-    ...globals.tempos.map((t) => ({ ...t, tick: t.tick + LEAD_IN_TICKS })),
+    ...expandTempo(sortedByTick(globals.tempos), songTicks).map((t) => ({
+      tick: nspcTicksToMidiTicks(t.tick) + LEAD_IN_TICKS,
+      microsecondsPerQuarter: tempoByteToMicrosecondsPerQuarter(t.value),
+    })),
   ];
   globalTempos.sort((a, b) => a.tick - b.tick);
   const dedupedTempos: MidiTempoEvent[] = [];
@@ -357,6 +400,12 @@ export function buildMidiTracks(decoded: DecodedBgm): MidiTrackData[] {
     programs: [],
     tempos: dedupedTempos,
     pitchBends: [],
+    markers: songLoops && songTicks > introTicks
+      ? [
+          { tick: nspcTicksToMidiTicks(introTicks) + LEAD_IN_TICKS, text: LOOP_START_MARKER },
+          { tick: nspcTicksToMidiTicks(songTicks) + LEAD_IN_TICKS, text: LOOP_END_MARKER },
+        ]
+      : [],
   });
 
   return tracks;

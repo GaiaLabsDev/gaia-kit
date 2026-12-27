@@ -67,6 +67,7 @@ import { addAliases } from '../lib/aliases.ts';
 import { renamedReviews } from '../metrics/review.ts';
 import { renamedInlineTables } from '../metrics/inline-tables.ts';
 import { relPath } from '../project.ts';
+import { newAssetPartWarnings, partsOfBlocks } from '../audit/assets.ts';
 import type { Project } from '../project.ts';
 
 export interface NamesOptions {
@@ -431,6 +432,16 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         byOld.set(derivedOld, derivedNew);
     }
 
+    // a part of blocks.json whose new name puts it on the asset-parts list of audit --sanity: said now, not at the commit (rs1-F5)
+    if (byOld.size > 0 && existsSync(blocksPath)) {
+        try {
+            const before = partsOfBlocks(JSON.parse(readFileSync(blocksPath, 'utf-8')));
+            const structsPath = join(project.dbDir, 'structs.json');
+            const structs = (project.structs ?? (existsSync(structsPath) ? loadJsonFile(structsPath) : {})) as Record<string, unknown>;
+            result.warnings.push(...newAssetPartWarnings(before, before.map(q => ({ ...q, name: byOld.get(q.name) ?? q.name })), structs, structs));
+        } catch { /* blocks.json that does not parse is reported by the commands that read it */ }
+    }
+
     // ---------------------------------------------------------------- plan: names files
     const writes = new Map<string, string>();       // absolute path -> content
     const newBanks: number[] = [];
@@ -586,7 +597,11 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
     const counts = { add: 0, rename: 0, unchanged: 0, remove: 0 };
     for (const o of ops) counts[o.kind]++;
     for (const o of ramOps) counts[o.kind]++;
-    console.log(`Names: ${entries.length} entries: +${counts.add} added, ~${counts.rename} renamed, -${counts.remove} dropped, =${counts.unchanged} unchanged`);
+    // refused: the summary says so first, so that a filter on the Names: line does not read the plan as done (robotrek-F5)
+    const refused = result.errors.length > 0;
+    console.log(refused
+        ? `Names: REFUSED, nothing written (${result.errors.length} error(s), listed at the end). ${entries.length} entries planned: +${counts.add} add, ~${counts.rename} rename, -${counts.remove} drop, =${counts.unchanged} unchanged`
+        : `Names: ${entries.length} entries: +${counts.add} added, ~${counts.rename} renamed, -${counts.remove} dropped, =${counts.unchanged} unchanged`);
     for (const o of ramOps) {
         if (o.kind === 'unchanged') continue;
         console.log(`  ${o.kind.padEnd(6)} RAM ${hexRam(o.address).padStart(9)}  ${o.old ?? '(new)'} -> ${o.name}`);

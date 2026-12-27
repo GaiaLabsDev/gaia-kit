@@ -84,6 +84,19 @@ Record a table in the plan: region, old SHA-1, new SHA-1, explanation. Boot-test
 
 A change reaches users through the published version. User decides on version and release: `npm run release core` in gaia-kit, see its README. A game that needs the new feature then raises `minCore` in its `game.json`.
 
+## Timings
+
+To find out where a command spends its time, core and analysis record **spans**: wall time, CPU time and the memory peak of each step, nested. They are off unless the variable `GAIA_TIMINGS` is set, print nothing, and change no output. gaia-games sets it for `npm run gate`, `npm run commit`, `npm test` and `npm run snapshot`, and writes one file per run to `local/<game>/timings/` (never committed). `npm run timings <game>` there shows the slowest steps, CPU against wall time, and work that ran twice in one command.
+
+| Where | Spans |
+|---|---|
+| core | `load game folder`; `extract` (`read ROM`, `analyze`, `generate asm` and `write files`, each a tally of all files, then `sweep stale files`); `pinned rebuild` and `rebuild` (`read sources`, `repack` with `assemble`, `compress`, `link and lay out` and `place files` (into the ROM image), then `write ROM`; the pinned one also `SHA-1 compare`) |
+| analysis | `analysis <command>`: `parse arguments`, `load project`, `run <command>`; inside, `read extract` (`list files`, `read files`, `parse files`, `index labels and references`), `sanity checks`, and for `metrics` `evidence` and `twin evidence` |
+
+To add one, wrap the step: `span('name', () => step())` returns what the step returns, also a promise, and lets an error through; `tally('name')` adds up many small passes (one per file) into one span with a `count`. Both come from `@gaialabs/core` (`utils/timing.ts`); analysis takes them through `src/lib/timing.ts`, which loads core only when `GAIA_TIMINGS` is set. A span name says what the step does, so the same name in two places means the same work: `npm run timings` counts a name that runs twice in one command and region as repeated work.
+
+A child process adds its spans to the run of its parent: the parent passes `GAIA_TIMINGS_FILE` and the id of its current span (`timingEnv()`), and the child appends its tree to `<file>.parts` when it exits. Test a change with `GAIA_TIMINGS=1` against the same run without it: the output must be the same.
+
 ## Verification tools
 
 The checks in `packages/analysis` (`src/blocks/blocks-verify.ts`, `src/notes/`) protect the work. They serve every game, so change them only with User's yes, and with a test. **When one fails, first assume that it is right.**

@@ -1,21 +1,24 @@
 /**
  * SNES BRR → 16-bit PCM decoder.
  *
- * Matches snes2asm/brr.py — standard SPC700 BRR (clamp + int16 wrap).
+ * Bit-exact with the S-DSP: the value is clamped to 16 bits, doubled and wrapped to
+ * 16 bits, and the filters go on from the wrapped value (as in Mesen, DspVoice.cpp).
  */
 import { BRR_SAMPLE_RATE, WAV_EXPORT_SAMPLE_RATE } from '../constants';
 
 export interface BrrDecodeResult {
   pcm: Int16Array;
-  loopSample: number;
+  /** The last block tells the chip to repeat rather than to stop. */
+  looped: boolean;
+  /**
+   * PCM index where the repeat begins, when the caller gave the loop offset. The sample
+   * itself does not hold it: it is the second word of its entry in the sample directory.
+   */
+  loopSample?: number;
 }
 
-const CLAMP_MASK = ~0x7ff;
-
-function clamp15(value: number): number {
-  if (value > 0x7fff) return 0x7fff;
-  if (value < -0x7fff) return -0x7fff;
-  return value;
+function clamp16(value: number): number {
+  return Math.max(-0x8000, Math.min(0x7fff, value));
 }
 
 function toInt16(value: number): number {
@@ -32,7 +35,7 @@ function sampleFilter(
     case 0:
       return sample;
     case 1:
-      return sample + last2 - (last2 >> 4);
+      return sample + last2 + (-last2 >> 4);
     case 2:
       return (
         sample +
@@ -63,18 +66,18 @@ function decodeNibble(
   let sample = nibble >= 8 ? nibble - 16 : nibble;
 
   if (shift > 12) {
-    sample = sample & CLAMP_MASK;
+    sample = sample < 0 ? -0x800 : 0;
   } else {
     sample = (sample << shift) >> 1;
   }
 
   sample = sampleFilter(sample, filter, state.last1, state.last2);
-  sample = clamp15(sample);
+  const output = toInt16(clamp16(sample) * 2);
 
   state.last1 = state.last2;
-  state.last2 = sample;
+  state.last2 = output >> 1;
 
-  return toInt16(sample * 2);
+  return output;
 }
 
 /** Convert a byte offset within BRR data to a PCM sample index. */
@@ -83,23 +86,27 @@ export function brrByteOffsetToSampleIndex(byteOffset: number): number {
   return Math.floor(byteOffset / 9) * 16;
 }
 
-export function decodeBrr(brrData: Uint8Array): BrrDecodeResult {
+/**
+ * @param loopOffset bytes from the start of the sample to its loop block: loop word minus
+ *   start word of its sample directory entry
+ */
+export function decodeBrr(brrData: Uint8Array, loopOffset?: number): BrrDecodeResult {
   const trimmed = brrData.subarray(0, Math.floor(brrData.length / 9) * 9);
-  const samples: number[] = [];
-  const state = { last1: 0, last2: 0 };
-  let loopSample = 0;
-  let sawLoopFlag = false;
+  const samples = decodeBlocks(trimmed, { last1: 0, last2: 0 });
 
+  const looped = trimmed.length > 0 && (trimmed[trimmed.length - 9]! & 0x02) !== 0;
+  const result: BrrDecodeResult = { pcm: new Int16Array(samples), looped };
+  if (looped && loopOffset !== undefined) result.loopSample = brrByteOffsetToSampleIndex(loopOffset);
+  return result;
+}
+
+/** Whole blocks to 16-bit values. `state` is what the filters go on from, and is moved on. */
+function decodeBlocks(trimmed: Uint8Array, state: { last1: number; last2: number }): number[] {
+  const samples: number[] = [];
   for (let blockOffset = 0; blockOffset < trimmed.length; blockOffset += 9) {
     const header = trimmed[blockOffset]!;
     const filter = (header & 0x0c) >> 2;
     const shift = header >> 4;
-    const loopFlag = (header & 0x02) !== 0;
-
-    if (loopFlag && !sawLoopFlag) {
-      loopSample = samples.length;
-      sawLoopFlag = true;
-    }
 
     for (let i = 0; i < 8; i++) {
       const byte = trimmed[blockOffset + 1 + i]!;
@@ -107,8 +114,44 @@ export function decodeBrr(brrData: Uint8Array): BrrDecodeResult {
       samples.push(decodeNibble(byte & 0x0f, shift, filter, state));
     }
   }
+  return samples;
+}
 
-  return { pcm: new Int16Array(samples), loopSample };
+/** More passes than this are not written out: a sound that has not settled by then is noise. */
+const MOST_PASSES = 32;
+
+/**
+ * A sample that repeats, as the chip plays it. The filters go on from the last values of the sample, so the
+ * repeated part sounds a little different on its second pass, and often on a few more. This writes the
+ * passes out until one comes again, and gives the start of that one: repeated from there to the end, the sound
+ * is what the chip plays without end. After `MOST_PASSES` passes without one, it repeats all but the first.
+ *
+ * @param loopOffset as for `decodeBrr`
+ */
+export function decodeBrrLooped(brrData: Uint8Array, loopOffset: number): { pcm: Int16Array; loopStart: number } {
+  const blocks = brrData.subarray(0, Math.floor(brrData.length / 9) * 9);
+  const loop = blocks.subarray(Math.floor(loopOffset / 9) * 9);
+  if (loopOffset < 0 || !loop.length) throw new Error(`The loop at ${loopOffset} is not within the ${blocks.length} bytes of the sample`);
+  const state = { last1: 0, last2: 0 };
+  const samples = decodeBlocks(blocks.subarray(0, blocks.length - loop.length), state);
+  /** What the filters go on from decides how a pass sounds: the same state gives the same pass. */
+  const seen = new Map<string, number>();
+  for (let pass = 0; pass < MOST_PASSES; pass++) {
+    const key = `${state.last1},${state.last2}`;
+    let from = seen.get(key);
+    if (from !== undefined) {
+      // The pass before may sound the same already, though the filters came to it from other values
+      const start = samples.length - (pass * loop.length / 9) * 16, size = loop.length / 9 * 16;
+      while (from > start && samples.slice(from - size, from).every((v, i) => v === samples[samples.length - size + i])) {
+        samples.length -= size;
+        from -= size;
+      }
+      return { pcm: new Int16Array(samples), loopStart: from };
+    }
+    seen.set(key, samples.length);
+    for (const value of decodeBlocks(loop, state)) samples.push(value);
+  }
+  return { pcm: new Int16Array(samples), loopStart: samples.length - (MOST_PASSES - 1) * (loop.length / 9) * 16 };
 }
 
 /** SNES Gaussian interpolation (BRRtools apply_gauss_filter / -g flag). */
@@ -144,9 +187,16 @@ export function resampleLinear(pcm: Int16Array, fromRate: number, toRate: number
   return out;
 }
 
-export function pcmToWav(pcm: Int16Array, sampleRate: number): Uint8Array {
+/**
+ * A mono WAV file of 16 bits.
+ * @param loopStart index of the sample where the repeat begins; it runs to the end. Written as a
+ *   `smpl` chunk, which samplers and editors read
+ */
+export function pcmToWav(pcm: Int16Array, sampleRate: number, loopStart?: number): Uint8Array {
   const dataSize = pcm.length * 2;
-  const buffer = new ArrayBuffer(44 + dataSize);
+  const loops = loopStart !== undefined && loopStart >= 0 && loopStart < pcm.length;
+  const loopSize = loops ? 8 + 36 + 24 : 0;
+  const buffer = new ArrayBuffer(44 + dataSize + loopSize);
   const view = new DataView(buffer);
 
   const writeStr = (offset: number, str: string) => {
@@ -154,7 +204,7 @@ export function pcmToWav(pcm: Int16Array, sampleRate: number): Uint8Array {
   };
 
   writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + dataSize, true);
+  view.setUint32(4, 36 + dataSize + loopSize, true);
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   view.setUint32(16, 16, true);
@@ -171,6 +221,16 @@ export function pcmToWav(pcm: Int16Array, sampleRate: number): Uint8Array {
   for (let i = 0; i < pcm.length; i++) {
     view.setInt16(offset, pcm[i]!, true);
     offset += 2;
+  }
+
+  if (loops) {
+    writeStr(offset, 'smpl');
+    view.setUint32(offset + 4, 36 + 24, true);
+    view.setUint32(offset + 16, Math.round(1e9 / sampleRate), true); // ns for each sample
+    view.setUint32(offset + 20, 60, true); // root key
+    view.setUint32(offset + 36, 1, true); // one loop, forward and without end
+    view.setUint32(offset + 52, loopStart!, true);
+    view.setUint32(offset + 56, pcm.length - 1, true); // the last sample that is played
   }
 
   return new Uint8Array(buffer);

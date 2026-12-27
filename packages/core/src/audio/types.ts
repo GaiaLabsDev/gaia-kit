@@ -22,20 +22,47 @@ export interface SampleDirEntry {
 }
 
 export type NspcEvent =
-  | { kind: 'note'; pitch: number; midiNote: number; duration: number; gateTime: number; velocity: number }
+  /**
+   * `duration` is the time until the next event, `gateTime` how long the note sounds. A note
+   * that is held across commands sounds on past them: its `gateTime` is then the longer one.
+   */
+  | {
+      kind: 'note';
+      pitch: number;
+      midiNote: number;
+      duration: number;
+      gateTime: number;
+      velocity: number;
+      /** Ticks after the start where a tie ($C8) prolongs the note, if any does. */
+      ties?: number[];
+    }
   | { kind: 'rest'; duration: number }
   | { kind: 'setInstrument'; slot: number }
   | { kind: 'tempo'; value: number }
+  /** $E8: the tempo goes to `value` in `time` ticks, one step per tick. */
+  | { kind: 'tempoSlide'; time: number; value: number }
   | { kind: 'mainVolume'; value: number }
+  /** $E6: the song volume goes to `value` in `time` ticks. Unlike $E5, no engine takes $1E off here. */
+  | { kind: 'mainVolumeSlide'; time: number; value: number }
   | { kind: 'volume'; value: number }
+  /** $EE */
+  | { kind: 'volumeSlide'; time: number; value: number }
   | { kind: 'pan'; value: number }
+  /** $E2 */
+  | { kind: 'panSlide'; time: number; value: number }
   | { kind: 'tuning'; value: number }
   | { kind: 'vibrato'; delay: number; rate: number; depth: number }
   | { kind: 'vibratoOff' }
+  /** $F1 (`to`): notes slide `semitones` away from their pitch. $F2: they come in from there. */
+  | { kind: 'pitchEnvelope'; to: boolean; delay: number; length: number; semitones: number }
+  /** $F3 */
+  | { kind: 'pitchEnvelopeOff' }
   /** $F5: voice bitmask (EON) plus echo volume left/right (EVOL). Applies to the whole song. */
   | { kind: 'echo'; voiceMask: number; volumeLeft: number; volumeRight: number }
   /** $F6: echo output off (EVOL = 0). */
   | { kind: 'echoOff' }
+  /** A pattern starts. The engine stops volume and pan slides here, wherever they are. */
+  | { kind: 'pattern' }
   | { kind: 'end' };
 
 export interface NspcTrack {
@@ -103,6 +130,12 @@ export interface MidiTempoEvent {
   microsecondsPerQuarter: number;
 }
 
+/** A marker meta event (FF 06). */
+export interface MidiMarkerEvent {
+  tick: number;
+  text: string;
+}
+
 export interface MidiTrackData {
   channel: number;
   name: string;
@@ -111,6 +144,9 @@ export interface MidiTrackData {
   programs: MidiProgramEvent[];
   tempos: MidiTempoEvent[];
   pitchBends: MidiPitchBendEvent[];
+  /** Semitones that the pitch bend reaches up and down (2 when not given). */
+  bendRange?: number;
+  markers?: MidiMarkerEvent[];
 }
 
 export interface MidiPitchBendEvent {

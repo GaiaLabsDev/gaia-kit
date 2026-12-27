@@ -4,6 +4,82 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · timings
+The gate, `npm run commit`, `npm test` and `npm run snapshot` now record how long each step took (wall time, CPU time, memory peak), with the steps inside core and analysis, in one file per run in `local/<game>/timings/`. Nothing new is printed and nothing that a command writes or prints changes; the files are never committed. They are timings of the tools, not the metrics of the map. When a gate feels slow, or `npm start <game>` says the last gate took much longer than those before it, run `npm run timings <game>` and write a `friction` entry with the slowest steps (gaia-games AGENTS.md, "Slow tools"). The compare step of the gate now reuses the extract and builds of its byte-exact test and normal build when the map did not change between them, and is much faster. Core guide 13, "Timings".
+Run: `npm run gate <game> <region>`, then `npm run timings <game>`. Expect: the gate as before; then a table of the slowest steps with their seconds, share, CPU against wall, and the work that ran twice in one command.
+
+## 2026-12-27 · views, sprites
+New view codec `sprite-frames` for files of type Spritemap in the Quintet games: which tiles make up each figure, and with which palette rows. Its parameters are in core guide 10, "Views". `Board` of @gaialabs/view colors a sprite sheet with it as the game does, tile by tile. `render` does not draw it. Do not add it to a game's files yet: the published checks of gaia-games use a core without it, until the next release.
+Run: `npm run render -- <a Spritemap file> --codec=sprite-frames --game=robotrek --region=us`. Expect: `sprite-frames gives a sprites, which render cannot draw`; a file that does not fit says `Are "base" and "step" right?` instead.
+
+## 2026-12-27 · plans, lock
+`request`, `feedback` and the other commands that change one entry of a plan file no longer fail now and then on Windows with `EPERM: operation not permitted` when two agents write at the same time. They wait, as they do for any lock.
+Run: the command that failed. Expect: it works.
+
+## 2026-12-27 · views, samples
+New view codec `snes-brr`: a file that is one BRR sample, with `"skip": 2` when the file keeps a size word in front (not with `"header": -2`). `render` draws it, `audio` writes it as WAV, `npm test` checks its bytes. Do not add it to a game's files yet: the published checks of gaia-games use a core without it, until the next release.
+Run: `npm run render -- sample_00 --codec=snes-brr --game=brainlord --region=us` (its samples have no size word). Expect: `sample_00: snes-brr, ... values, ... s at 32000 Hz` and a PNG with the outline of the sound.
+
+## 2026-12-27 · audio, pitch
+The MIDI files of `audio` have the pitch slides and the vibrato of the songs, as pitch bends. The songs of the Japanese version were too quiet, because its sound program sets the song volume without taking 30 off; repaired. MIDI files of iog jp from before are to be written again.
+Run: `npm run audio -- --game=iog --region=jp`. Expect: `28 songs as MIDI`.
+
+## 2026-12-27 · audio
+New command `audio`: every `Sound` file that is one BRR sample as WAV, and for Illusion of Gaia the songs as MIDI with a SoundFont. Use it to hear what a sample is before you name it, and to check its start and end: a file it leaves out as "not single BRR samples" has no end mark in its last block, or one before it. It replaces `export-audio.mjs` of the old baserom folder.
+Run: `npm run audio -- --game=<game> --region=<region>` (or with file names). Expect: `60 samples as WAV, 32000 Hz` and the folder, `local/<game>/reports/audio/<region>/`.
+
+## 2026-12-27 · rs1-R30 · direct-page
+After `BRA` or `BRL`, a label that no forward branch reaches and that is no routine entry (no hard `Code` there) now keeps the D from before the branch: it is a loop head that a branch back from below reaches (`LDX #$1F00`, `PHX`, `PLD`, `BRA` to the test). Before, it started with D of the part, and its direct page operands took the names of the wrong page. After `JMP` and `RTS` nothing changes. A branch back that arrives with another D warns: `Warning: <offset> keeps D $1F00 from before the BRA above it, but the branch back at <offset> arrives with D ...; give it a D override in overrides.json` (no game has one today). The bytes do not change; only rs1 jp changes, 2 lines. Core guide 06, "Direct page names".
+Run: `npm run extract rs1 jp`. Expect: in SoundSampleSlotsUpdate the loops at loc_020501 and loc_020523 print `LDY $40, X` and `LDY $C0, X` (were `$D_sampleSlotIds`, `$D_sampleDirList`), and no such warning.
+
+## 2026-12-27 · rs1-R29 · mnemonics
+An absolute operand below `$2000` under data bank `$7E` (not a jump) now takes the mnemonics.json name of that address, as under bank `$00`: `$7E:0000-$1FFF` is the same low WRAM. Before, it kept its number (the lookup used `$7E100B`, but mnemonics.json keys low RAM by its offset). Every game: the extract shows names where it showed numbers, the bytes do not change (rs1 jp 36 lines, blazer jp 89, blazer us 6, evermore us 73, iog jp 20, iog us 18, robotrek jp 1). Core guide 06, "Data bank".
+Run: `npm run extract rs1 jp`. Expect: `FieldSub_Vehicle` shows `STA $vehicleRidden` (was `STA $10FC`); `npm test rs1` byte-exact as before.
+
+## 2026-12-27 · metrics, Documented
+A leaf, record or text that has a part note of its own which fails the test (a placeholder such as "not known", too few words) no longer counts as documented through its table or its routine: it stays in the undocumented and thin-note lists, so that the note gets repaired. Before, the table's note hid it. Units with no note of their own count through their table as before.
+Run: `npm run metrics <game> <region>`. Expect: such units under the thin notes (evermore us: `armor_data`, `goat_taunt_lines`); repair or remove their note and they count again.
+
+## 2026-12-27 · blazer-F9 · copdef, guide 06
+The key of a copdef.json entry is the name every `COP` of that id prints in the asm (`COP [SetEntryHere]`), so the meaning of a command shows beside it in each routine body; a key that is the hex id (`"91"`, blazer us, robotrek jp) prints `COP [91]`. Core guide 06, "COP commands", now says so and how to rename an entry. No tool changed.
+Run: `npm run blocks -- <spec> --game=<game> --region=<region> --dry-run` with `[{ "op": "copdef", "set": { "<HandlerName>": <the entry as it is>, "<hex id>": null } }]`. Expect: "identical to the current build", and the routines that use the command listed as read differently: they print `COP [<HandlerName>]`.
+
+## 2026-12-27 · harvestmoon-F5 · census
+A path that executed code leads to and that runs into known code in another M/X state is now taken over where that code reads the same in both states (each instruction the same size up to where it sets M/X or ends, an `RTS` alone too); the join keeps the state the log saw with an M/X entry. Before, it was left out as "meets known code in another M/X state", and called code between runs stayed Binary. `--log=<file.md>` now also lists every path still left out, with the M/X it is reached with, why, and the instructions that lead there; it works without `--resolve` too. harvestmoon us, us-play-warp1.cdl on the map of 2026-12-27: 66 paths left out before (43 different ones, 42 of them joining code that reads the same), 1 now (6 more Code parts; the dry run byte-exact, no new M/X warning).
+Run: `npm run census -- <log.cdl> --out=<spec.json> --log=<file.md> --game=<game> --region=<region>`, then `blocks <spec.json> --dry-run`. Expect: fewer "path(s) left out" in the summary, the rest under "Paths left out" in the log file with their callers; the dry run passes.
+
+## 2026-12-27 · rs1-F5 · names, blocks, audit asset-parts
+The dry run of `names` and of `blocks` now warns when a new name, type or struct puts a data part on the `asset-parts` list of `audit --sanity`, by the same rule: `! opening_fade_colors goes on the asset-parts list of audit --sanity (40 bytes, Palette data by its name, Byte). ...`. A part that was on the list before is not named again. Nothing else changes; the warning does not refuse the spec.
+Run: a `names` dry run that gives a `Byte` part of 16 bytes or more a name with colors, palette, song or sprite in it. Expect: that `!` line; with a name for what the table holds (`..._ids`, `..._numbers`) no line.
+
+## 2026-12-27 · blazer-F8 · merge
+`merge --add-only` writes a spec that can only add: a stored block note, part note or comment may stay or grow at its end (`{ "add": ... }`); an entry that would replace or remove one is refused (`comment {59011} would replace the stored text '...' (--add-only: ...)`), and nothing is written. Without the option merge works as before.
+Run: `npm run merge -- <comments spec> --add-only --dry-run`. Expect: no `~` or `-` in the counts; an entry that changes a stored comment is listed under Errors and the exit code is 1.
+
+## 2026-12-27 · robotrek-F5 · names
+A `names` spec that is refused now says so on its summary line: `Names: REFUSED, nothing written (N error(s), listed at the end). 3 entries planned: +3 add, ...`. Before, the line read `Names: 3 entries: +3 added` and only the end said "Nothing written", so a filter on the Names: line took the plan for done.
+Run: a `names` dry run of a spec with a name already used elsewhere. Expect: the first line `Names: REFUSED, nothing written (1 error(s), ...)`, the error at the end, and exit code 1.
+
+## 2026-12-27 · blazer-F10 · metrics
+Documented: a text (a data unit whose label line opens a string) that has no name or note of its own counts once a routine that passes the full test on its own (name, note above the floor, comments) refers to it. One such routine is enough. Its own words never count, and a routine that counts only through a parent shows nothing. Named does not change. Core guide 04, Documented, "Texts a routine shows".
+Run: `npm run metrics <game> <region>`. Expect: under Documented, `through a parent: ... N texts a routine shows`; the dialogue strings of documented routines leave the undocumented list.
+
+## 2026-12-27 · terranigma-F6 · metrics
+Documented: a data unit that fails its own test counts when every reference to it comes from data in one part of blocks.json that is no `Code` part and whose own label has a name of its own and a note above the floor: the records of a pointer table rest on the table's note. Nothing refers to it, or one reference from code or another part: it needs its own name and note. Struct types have no notes, so only the table form applies. No chains: a unit that counts through a parent is never the parent of another. Named does not change. The report gains `documented.through` (units per rule: pieces, leaves, records, texts). Core guide 04, Documented, "Records of one table".
+Run: `npm run metrics <game> <region>`. Expect: under Documented, `through a parent: ... N records of one table ...`; a table's records leave the undocumented list once the table has a name and a note above the floor.
+
+## 2026-12-27 · rs1-R28 · metrics
+Accuracy counts data that a trace read, byte by byte, "by a trace": only the bytes in its `read` ranges, only in a data unit or file whose range fits its type, and only from a trace that ran no byte the map does not have as code. A read leads nowhere further. A new `Reads` line names the bytes each trace adds and each trace left out, with why. Measured: rs1 jp 85.1 % to 89.4 %, terranigma eu 93.5 % to 94.1 %; blazer us and harvestmoon us stay (blazer moves 1,581 bytes from "by review" to "by a trace"); regions without traces with reads do not change. A unit a trace read whose range does not fit its type is now listed under "Does not fit". Ranges of trace files are end-exclusive (core guide 03).
+Run: `npm run metrics <game> <region>`. Expect: a `Reads` line under Accuracy where a trace has `read` ranges, "by a trace" up by its bytes; the bytes read leave the unsupported count, also where no pointer names the data.
+
+## 2026-12-27 · rs1-R27 · audit --overrides --state
+An M/X entry at an instruction that a later reference reaches with another M or X (where the size matters) is now `needed` or `partly` for that key, not `redundant`: it keeps the extraction's `is read with ..., but the reference near ... reaches it with ...` warning out, so the clean-up spec (`--spec`) keeps or trims it instead of removing it. Before, a clean-up could leave the gate with such warnings although its dry run was identical (rs1 jp: 12 after 245f36e). Entries a clean-up already removed come back with an `overrides` spec that sets them again.
+Run: `npm run audit -- --game=<game> --region=<region> --overrides --state --spec=<path>`, apply the spec, `npm run extract <game> <region>`. Expect: no new `is read with` warning. rs1 jp: set `{ "M": 1 }` again at the 12 offsets of the warnings; audit then lists them as needed.
+
+## 2026-12-27 · terranigma-R18 · blocks
+A `file` rename now also gives the values of labels.json that name the file (`&old+2420`, `^old`, `*old`) the new name, in the verification of the dry run and in the labels.json it writes. Before, the dry run checked with the old values and stopped with "Invalid operand '<old>' ... there is no such label". rewrites.json holds file offsets only and does not change.
+Run: the dry run of the rename (`npm run blocks -- <spec> --dry-run`). Expect: rebuild OK and byte-exact, and `1 note/text  .../labels.json` among the files that change.
+
 ## 2026-12-27 · rebuild, strings
 A text that holds `;`, `--` or `//` builds back also when a comment follows it on the line (the index comment `;0A` of a list). Before, the rebuild kept the comment and stopped with "Unknown instruction ';0A'". No game had such a text yet.
 Run: `npm test <game>`. Expect: PASS as before.

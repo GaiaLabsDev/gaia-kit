@@ -76,6 +76,10 @@ export class BlockReader {
   private _directPending = new Map<number, DirectState>();
   /** The instruction before ended the flow (BRA, JMP, RTS...): only branches reach the next one */
   private _directFlowEnds = false;
+  /** The flow ended with BRA or BRL: a label right after it that no forward branch reaches is a loop head of the routine */
+  private _directFlowBra = false;
+  /** Loop heads after BRA/BRL that kept the D from before the branch (file offset -> D), checked by the branches back */
+  private _directKept = new Map<number, number | undefined>();
   /** What `trackDirect` knows of A, X and Y (see DirectRegs) */
   private _regs: DirectRegs = {};
   
@@ -314,7 +318,19 @@ export class BlockReader {
   private reportEntryDisagreement(loc: number, stored: number, other: number): void {
     const mask = StatusFlags.AccumulatorMode | StatusFlags.IndexMode;
     const differ = (stored ^ other) & mask;
-    if (!differ || this._stateManager.flagOverrides.has(loc) || BlockReader._entryReported.has(loc)) return;
+    if (!differ) return;
+    const o = this._stateManager.flagOverrides.get(loc);
+    if (o) {
+      // the override settles it: for the diagnostic, its keys are needed here (without it this would warn)
+      const probe = this._stateManager.probe;
+      if (probe && this.sizeMatters(loc, stored, differ)) {
+        const keys = ([['M', StatusFlags.AccumulatorMode], ['X', StatusFlags.IndexMode]] as const).filter(([, bit]) => o.mask & bit);
+        const named = keys.filter(([, bit]) => differ & bit);
+        for (const [key, bit] of named.length ? named : keys) probe.note(loc, key, other & bit, o.value & bit, true);
+      }
+      return;
+    }
+    if (BlockReader._entryReported.has(loc)) return;
     if (!this.sizeMatters(loc, stored, differ)) return;
     BlockReader._entryReported.add(loc);
     const f = (p: number) => `M=${p & StatusFlags.AccumulatorMode ? 1 : 0} X=${p & StatusFlags.IndexMode ? 1 : 0}`;
@@ -771,8 +787,10 @@ export class BlockReader {
     this._regs = { XD: 0, YD: 0 };
     this._directPending = new Map();
     this._directFlowEnds = false;
+    this._directFlowBra = false;
     this._directStart = this._romDataReader.position;
     this._directSeen = new Map();
+    this._directKept = new Map();
   }
 
   /** The state that `trackDirect` follows, copied (for a branch target). */
@@ -795,8 +813,13 @@ export class BlockReader {
       this._directFlowEnds = false;
       if (pending) { this._direct = pending.direct; this._regs = pending.regs; this._directStack = pending.stack; }
       else {
-        // reached from elsewhere (a call or a jump table): it starts like a routine, keeping only the widths
-        this._direct = this._currentAsmBlock.direct;
+        // reached from elsewhere (a call or a jump table): it starts like a routine, keeping only the widths; after BRA or
+        // BRL, a label that is no routine entry (no hard Code there) is a loop head that only a later branch back reaches:
+        // it keeps the D from before the branch (rs1-R30), and each branch back checks that it arrives with that D
+        const entry = this._referenceManager?.tryGetStruct(position);
+        const loopHead = this._directFlowBra && !(entry?.found && !entry.isSoft && entry.chunkType !== 'Branch');
+        if (loopHead) this._directKept.set(position, this._direct);
+        else this._direct = this._currentAsmBlock.direct;
         this._directStack = [];
         this._regs = { M: this._regs.M, XW: this._regs.XW, XD: 0, YD: 0 };
       }
@@ -950,15 +973,20 @@ export class BlockReader {
         } else if (target !== undefined && target >= this._directStart) {
           // back inside the routine: a loop; a register its turns change is not known after it (a branch to code before
           // the routine leaves it)
+          if (this._directKept.has(target) && this._directKept.get(target) !== this._direct) {
+            const hex = (v: number | undefined) => v === undefined ? 'unknown' : '$' + v.toString(16).toUpperCase().padStart(4, '0');
+            console.warn(`Warning: ${target} keeps D ${hex(this._directKept.get(target))} from before the BRA above it, but the branch back at ${here} arrives with D ${hex(this._direct)}; give it a D override in overrides.json`);
+          }
           const seen = this._directSeen.get(target);
           const rr = r as Record<string, number | undefined>;
           if (seen) { const o = seen as Record<string, number | undefined>; for (const k of ['A', 'X', 'Y', 'XD', 'YD']) if (rr[k] !== o[k]) rr[k] = undefined; }
           else r.A = r.X = r.Y = r.XD = r.YD = undefined;
         }
         if (mnem === 'BRA' || mnem === 'BRL' || mnem === 'JMP') this._directFlowEnds = true;
+        this._directFlowBra = mnem === 'BRA' || mnem === 'BRL';
         break;
       case 'JML': case 'RTS': case 'RTL': case 'RTI':
-        this._directFlowEnds = true; break;
+        this._directFlowEnds = true; this._directFlowBra = false; break;
     }
   }
 

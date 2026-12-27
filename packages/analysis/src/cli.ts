@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import type { ParseArgsConfig } from 'node:util';
 import { CONFIG_FILES, findGameFolder, findProjectRoot, loadGameProject, loadProject } from './project.ts';
 import type { Project } from './project.ts';
+import { loadTiming, span } from './lib/timing.ts';
 import { merge } from './notes/merge.ts';
 import { mergeCheckCli, pruneNotes } from './notes/merge-check.ts';
 import { applyNames, checkNames } from './notes/names.ts';
@@ -19,6 +20,7 @@ import { runMetrics } from './metrics/metrics.ts';
 import { runReview } from './metrics/review.ts';
 import { runTrace } from './metrics/trace.ts';
 import { runPort } from './port/port.ts';
+import { runAudio } from './audio/audio.ts';
 import { runRender } from './render/render.ts';
 
 type Values = Record<string, string | boolean | undefined>;
@@ -58,13 +60,13 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     merge: {
-        usage: 'merge <spec.json> [--dry-run] | merge --check [--bank NN] | merge --prune <orphans.json> [--dry-run]',
+        usage: 'merge <spec.json> [--dry-run] [--add-only] | merge --check [--bank NN] | merge --prune <orphans.json> [--dry-run]',
         summary: 'write block notes, part notes and comments; check or prune the stored ones',
-        options: { check: flag, bank: text, prune: flag, 'dry-run': flag },
+        options: { check: flag, bank: text, prune: flag, 'dry-run': flag, 'add-only': flag },
         run(project, args, v) {
-            if (v.check) return args.length > 0 || v.prune ? null : mergeCheckCli(project, str(v.bank));
-            if (args.length !== 1 || v.bank !== undefined) return null;
-            const options = { dryRun: v['dry-run'] === true };
+            if (v.check) return args.length > 0 || v.prune || v['add-only'] ? null : mergeCheckCli(project, str(v.bank));
+            if (args.length !== 1 || v.bank !== undefined || (v.prune && v['add-only'])) return null;
+            const options = { dryRun: v['dry-run'] === true, addOnly: v['add-only'] === true };
             return (v.prune ? pruneNotes(project, args[0], options) : merge(project, args[0], options)).ok;
         },
     },
@@ -86,7 +88,7 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     census: {
-        usage: 'census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>] [--log=<file.md>]]',
+        usage: 'census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--log=<file.md>] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>]]',
         summary: 'turn a Mesen2 code/data log into a blocks spec: Code parts, M/X overrides, label types',
         options: { out: text, gap: text, targets: text, resolve: flag, max: text, 'no-unreached': flag, 'unreached-max': text, log: text },
         async run(project, args, v) {
@@ -137,6 +139,12 @@ const COMMANDS: Record<string, Command> = {
             return runPort({ from: base, to: project, out: str(v.out), names: str(v.names), diff: str(v.diff), top });
         },
     },
+    audio: {
+        usage: 'audio [<file>...] [--out=<folder>]',
+        summary: 'write samples as WAV, and the songs of Illusion of Gaia as MIDI with a SoundFont (writes only those files)',
+        options: { out: text },
+        run(project, args, v) { return runAudio(project, args, { out: str(v.out) }); },
+    },
     render: {
         usage: 'render <file>... | render --range=<start>-<end> [--codec=<codec>] [--bpp=N] [--width=<tiles>] [--palette=<file> [--row=N]] [--scale=N] [--out=<folder or .png>]',
         summary: 'draw files or ROM ranges as PNG, with their view or the one given (writes only PNG files)',
@@ -166,6 +174,11 @@ function printHelp(name?: string): boolean {
 }
 
 async function main(argv: string[]): Promise<boolean> {
+    await loadTiming();
+    return span(`analysis ${argv[0] ?? ''}`.trim(), () => run(argv));
+}
+
+async function run(argv: string[]): Promise<boolean> {
     const [name, ...rest] = argv;
     if (name === undefined || name === '--help' || name === '-h') return printHelp();
     if (name === 'help') return printHelp(rest[0]);
@@ -174,7 +187,7 @@ async function main(argv: string[]): Promise<boolean> {
 
     const usage = (message?: string) => { console.error(`${message ? `${message}\n` : ''}Usage: ${command.usage}\nDetails: help ${name}`); return false; };
     let parsed;
-    try { parsed = parseArgs({ args: rest, options: { ...COMMON, ...command.options }, allowPositionals: true }); } catch (e) { return usage((e as Error).message); }
+    try { parsed = span('parse arguments', () => parseArgs({ args: rest, options: { ...COMMON, ...command.options }, allowPositionals: true })); } catch (e) { return usage((e as Error).message); }
     const values = parsed.values as Values;
     if (values.help) return printHelp(name);
 
@@ -182,11 +195,11 @@ async function main(argv: string[]): Promise<boolean> {
     let project: Project;
     const root = id === undefined ? str(values.project) ?? findProjectRoot(from) : null;
     const game = id !== undefined || root === null || !CONFIG_FILES.some(f => existsSync(join(root, f))) ? findGameFolder(from, id) : null;
-    if (game !== null) project = await loadGameProject(game, { region });
+    if (game !== null) project = await span('load project', () => loadGameProject(game, { region }));
     else if (id !== undefined) { console.error(`There is no games/${id}/game.json in this folder or above it.`); return false; }
     else if (root === null) { console.error('No gaia.config.ts in this folder or above it; use --project=<dir>, or --game=<id> in a repository with game folders.'); return false; }
     else project = await loadProject(root, region);
-    const ok = await command.run(project, parsed.positionals, values);
+    const ok = await span(`run ${name}`, () => command.run(project, parsed.positionals, values));
     return ok ?? usage();
 }
 

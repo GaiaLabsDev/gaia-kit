@@ -27,6 +27,7 @@ import { RomWriter } from '../rom/rebuild/writer';
 import { DbHeader } from './header';
 import { AsmBlock } from '../types/assembly';
 import { decodeBase64 } from '../utils/base64';
+import { span, tally } from '../utils/timing';
 
 /** config.json `bankMirror`: the hex digits of the `.bXX` suffix ("C0"). */
 export function parseBankMirror(value: unknown): number | undefined {
@@ -471,40 +472,45 @@ export class DbRootUtils {
 
   
   public static async extractAllContent(root: DbRoot, romPath: string, outPath: string) : Promise<void> {
-    const romData = await readFileAsBinary(romPath);
+    return span('extract', async () => {
+    const romData = await span('read ROM', () => readFileAsBinary(romPath));
     const reader = new BlockReader(romData, root);
-    const chunkFiles = reader.analyzeAndResolve();
+    const chunkFiles = span('analyze', () => reader.analyzeAndResolve());
     const writer = new BlockWriter(reader);
+    const generate = tally('generate asm'), write = tally('write files');
 
     for(const block of chunkFiles) {
       const ext = block.type.extension;
       const filePath = `${outPath}/${block.group ? (block.group + '/') : ''}${block.scene ? (block.scene + '/') : ''}${block.name}${ext ? '.' + ext : ''}`;
       if(block.parts?.length) {
-        block.textData = writer.generateAsm(block);
-        await saveFileAsText(filePath, block.textData);
+        block.textData = generate.run(() => writer.generateAsm(block));
+        await write.run(() => saveFileAsText(filePath, block.textData!));
       } else {
         if (!block.rawData) continue;
-        await saveFileAsBinary(filePath, block.rawData);
+        await write.run(() => saveFileAsBinary(filePath, block.rawData!));
       }
       if (root.config.keepPacked && block.packedData) {
-        await saveFileAsBinary(`${filePath}.packed`, block.packedData);
+        await write.run(() => saveFileAsBinary(`${filePath}.packed`, block.packedData!));
       }
     }
 
     writer.reportTransformWarnings();
+    });
   }
 
   public static async rebuildAllContent(root: DbRoot, inPath: string[], outPath: string, modules?: string[]) 
   : Promise<{ masterLookup: Record<string, AsmBlock>, files: ChunkFile[], header: any, romData: Uint8Array, moved: MovedBlock[] }> {
+    return span('rebuild', async () => {
     var sourceFiles: ChunkFile[] = [];
 
-    for(const path of inPath) sourceFiles = await this.applyFolder(root, path, sourceFiles);
+    await span('read sources', async () => { for(const path of inPath) sourceFiles = await this.applyFolder(root, path, sourceFiles); });
 
     const romWriter = new RomWriter(root);
-    const outData = await romWriter.repack(sourceFiles, modules);
-    await saveFileAsBinary(outPath, outData.romData);
+    const outData = await span('repack', () => romWriter.repack(sourceFiles, modules));
+    await span('write ROM', () => saveFileAsBinary(outPath, outData.romData));
 
     return outData;
+    });
   }
 
 

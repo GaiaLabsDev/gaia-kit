@@ -13,6 +13,7 @@ import type { AsmBlock } from '../types/assembly';
 import { ChunkFile } from '../types/files';
 import { saveFileAsBinary } from '../utils/file';
 import { assertExtractComplete } from './extract-state';
+import { span } from '../utils/timing';
 
 /** File type given to files that the copy of the mapping takes with their header */
 const RAW_FILE_TYPE = 'ByteExactRaw';
@@ -64,16 +65,23 @@ export interface ByteExactResult {
  * keeps those of config.json, and nothing is written but the ROM.
  */
 export async function testByteExact(module: DbGameRomModule, options: ByteExactTestOptions): Promise<ByteExactResult> {
+    return span('pinned rebuild', () => testByteExactSpans(module, options));
+}
+
+async function testByteExactSpans(module: DbGameRomModule, options: ByteExactTestOptions): Promise<ByteExactResult> {
     const { romPath, outPath = './rebuilt/pinned-test.smc' } = options;
-    const { original, root, sources } = await pinnedSources(module, options, { pinnedLayout: true });
+    const { original, root, sources } = await span('read sources', () => pinnedSources(module, options, { pinnedLayout: true }));
 
-    const { romData, files, masterLookup } = await new RomWriter(root).repack(sources);
-    await saveFileAsBinary(outPath, romData);
+    const { romData, files, masterLookup } = await span('repack', () => new RomWriter(root).repack(sources));
+    await span('write ROM', () => saveFileAsBinary(outPath, romData));
 
-    const sha1 = createHash('sha1').update(romData).digest('hex');
-    const expectedSha1 = createHash('sha1').update(original).digest('hex');
-    let differing = Math.abs(original.length - romData.length);
-    for (let i = 0; i < Math.min(original.length, romData.length); i++) if (original[i] !== romData[i]) differing++;
+    const { sha1, expectedSha1, differing } = span('SHA-1 compare', () => {
+        const sha1 = createHash('sha1').update(romData).digest('hex');
+        const expectedSha1 = createHash('sha1').update(original).digest('hex');
+        let differing = Math.abs(original.length - romData.length);
+        for (let i = 0; i < Math.min(original.length, romData.length); i++) if (original[i] !== romData[i]) differing++;
+        return { sha1, expectedSha1, differing };
+    });
 
     const passed = sha1 === expectedSha1;
     const differences = passed ? [] : describeDifferences(original, romData, files, masterLookup);
@@ -121,7 +129,7 @@ async function pinnedSources(module: DbGameRomModule, options: ByteExactTestOpti
     let sources = await DbRootUtils.applyFolder(root, extractedPath);
     if (mapping) {
         console.log('Byte-exact test: reads the asm from the ROM a second time, in memory. The extracted asm is made for reading, and leaves out what byteExact.json lists');
-        const fromRom = readExactSources(original, pinnedRoot(), root);
+        const fromRom = span('extract again in memory', () => readExactSources(original, pinnedRoot(), root));
         const names = new Set(fromRom.map(file => file.name));
         sources = [...sources.filter(file => !file.textData && !names.has(file.name)), ...fromRom];
     }

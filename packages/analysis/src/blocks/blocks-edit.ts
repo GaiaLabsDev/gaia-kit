@@ -153,6 +153,7 @@ import type { BlocksFile, Snapshot } from './blocks-verify.ts';
 import { renamedReviews } from '../metrics/review.ts';
 import { renamedInlineTables } from '../metrics/inline-tables.ts';
 import { relPath } from '../project.ts';
+import { newAssetPartWarnings, partsOfBlocks } from '../audit/assets.ts';
 import type { Project } from '../project.ts';
 
 import { bankOfStart, check, eolOf, groupOf, isSorted, loadNoteBanks, minStart, partOwner, validateStructure, walk, withEol, writeBlocks } from './blocks-work.ts';
@@ -307,6 +308,31 @@ export function mentionRewrites(paths: readonly string[], textMap: ReadonlyMap<s
     return changed;
 }
 
+/** The renames whose old name a labels.json value can hold: renamed files and renamed generated parts (the labels they start with). */
+export function labelRenames(w: Work): Map<string, string> {
+    const m = new Map<string, string>();
+    for (const [o, n] of w.renames) if (w.renamedFiles.has(n)) m.set(o, n);
+    for (const [o, n] of w.partRenames) m.set(o, n);
+    return m;
+}
+
+/**
+ * labels.json values that name a renamed file or part (`&name+N`, `^name`, `*name`) with the new name (terranigma-R18), or
+ * null when none does. The written labels.json gets the same text from the mention rewrite of the database folder; this
+ * is the module the verification extracts and rebuilds with. rewrites.json holds file offsets only, so no name.
+ */
+export function renamedLabelValues(labels: Record<string, any>, renames: ReadonlyMap<string, string>): Record<string, any> | null {
+    if (renames.size === 0) return null;
+    let changed = false;
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(labels)) {
+        const nv = typeof v === 'string' ? replaceWords(v, renames) : v;
+        if (nv !== v) changed = true;
+        out[k] = nv;
+    }
+    return changed ? out : null;
+}
+
 /**
  * Puts the name of each joined data part that a reference reaches into names/ at its first byte (in `nameWrites`, from
  * the text planned there or on disk), unless names/ has another name there. A bank file that is not there yet is left
@@ -411,7 +437,12 @@ export async function applyBlocks(project: Project, specPath: string, options: B
     if (w.joined.size) for (const [, data] of loadNoteBanks(project, 'partNotes')) for (const j of w.joined) if (j in data && !w.partRenames.has(j)) warnings.push(`partNotes has a note for ${j}, which was joined or removed: fold it into the note of the part that holds its bytes now`);
     const moduleAfter = w.json.module(db);
     if (droppedNames.size) (moduleAfter as any).names = Object.fromEntries(Object.entries((db as any).names ?? {}).filter(([k]) => !droppedNames.has(k)));
-    const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels'), module: moduleAfter };
+    const after: Snapshot = { ...snap(w.blocks, w.transforms, w.notes, w.files), types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: renamedLabelValues(w.database.now('labels'), labelRenames(w)) ?? w.database.after('labels'), module: moduleAfter };
+    // a part that the spec names, retypes or adds so that it goes on the asset-parts list of audit --sanity (rs1-F5)
+    {
+        const structsBefore = ((db as any).structs ?? {}) as Record<string, unknown>;
+        warnings.push(...newAssetPartWarnings(partsOfBlocks(current), partsOfBlocks(w.blocks), structsBefore, ((moduleAfter as any).structs ?? structsBefore) as Record<string, unknown>));
+    }
     const runVerify = () => verifyRegroup(project, db, snap(current, currentTransforms, noteText, currentFiles), after, w.binarySplits, w.retyped, w.labelsMayAppear, w.toFiles, w.joined, w.database.size > w.database.idle || w.json.size > 0 || w.filesEdited.size > 0 || w.addedParts.size > 0 || w.partsEdited.size > 0, w.partRenames);
     let verify = await runVerify();
     // a joined data part that a reference reaches: the new extract labels its first byte (a typed pointer), so a names/

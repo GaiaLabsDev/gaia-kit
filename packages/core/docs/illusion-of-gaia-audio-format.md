@@ -744,6 +744,7 @@ type NspcEvent =
   | { kind: 'tie' }
   | { kind: 'setInstrument'; slot: number }
   | { kind: 'tempo'; value: number }
+  | { kind: 'tempoSlide'; time: number; value: number }
   | { kind: 'volume'; value: number }
   | { kind: 'pan'; value: number }
   | { kind: 'end' }
@@ -830,16 +831,22 @@ See [Section 12](#12-midi-conversion-plan).
 
 ### 12.2 Tempo and Timing
 
-**Tempo command:** `$E7 $xx` sets the SPC timer period. IoG uses the standard N-SPC driver.
+**Tempo:** the timer fires 500 times a second and adds the tempo byte (`$53`) to an accumulator; each overflow is a tick, 24 ticks are a quarter note. So a quarter note lasts `12,288,000 / tempo` µs. A song starts at `$20`.
 
-**Recommended approach:**
+**Tempo slide:** `$E8 time target` changes the tempo on every tick by `trunc((target − tempo) × 256 / time)` in 8.8 fixed point (`$52`/`$53`), first on the tick of the command, and sets the exact target with the last step. Only the high byte sets the speed. `expandTempo` works this out.
 
-1. Start with a default tempo constant (e.g. 48 ticks per quarter note at `$E7 $18`).
-2. Calibrate against SPC rips from [SNESmusic.org IoG set](https://snesmusic.org/v2/profile.php?profile=set&selected=1190):
-   - `bgm_lolas_melody` → ~20 seconds
-   - `bgm_lively_city` → ~3:19
-   - `bgm_awakening_the_wind` → ~5:35
-3. Refine formula: `seconds_per_tick = f(tempo_byte, SPC timer register)`
+**Volume and pan slides:** `$EE` (channel volume), `$E6` (song volume) and `$E2` (pan) take `time target` and step like the tempo slide. `expandSlides` works them out. Two differences:
+
+- A new pattern stops the volume and pan slides of all channels where they are (`$84`/`$85` are set to 0). Tempo and song volume slides go on. A decoded song has a `pattern` event at each of these places.
+- `$E5` stores its parameter minus `$1E`; `$E6` slides to its target as it is.
+
+The song volume and all channel volumes are 0 when a song starts, the pan is 10 (middle).
+
+**Commands within a held note:** a note, a command and a tie (`$C8`) run in that order, so the command comes while the note sounds. The note then has a `gateTime` longer than its `duration`, and the tie follows as a `rest`.
+
+**Loop:** the MIDI file plays the intro and one pass of the loop. The marker events `loopStart` and `loopEnd` in the first track show which part repeats. Jingles have none.
+
+Checked against the running sound program for every song of the US ROM: all notes are within 15 ms of it, over the intro and one pass of the loop, and volume and pan are the same but for at most 0.3% of the time.
 
 **MIDI ticks:** Use 480 TPQN (standard). Convert:
 
@@ -895,7 +902,11 @@ For simple export: play intro + one loop iteration.
 | `$E1` Pan `$0A` center | CC 10 = 64 |
 | `$E1` Pan `$00` right | CC 10 = 127 |
 | `$E1` Pan `$14` left | CC 10 = 0 |
-| `$F4` Tuning | pitch bend (small range) |
+| `$F4` Tuning, `$F1`/`$F2` pitch envelopes, `$E3` vibrato | pitch bend (`midi/pitch.ts`). The range is 2 semitones, more where a slide needs it |
+
+**Pitch.** Every note starts with the tuning. `$F1` and `$F2` apply to all notes that follow until `$F3`: after `delay` ticks the pitch goes `semitones` away (`$F1`) or comes in from there (`$F2`), `trunc(semitones × 256 / length)` a tick. Vibrato is a triangle: from `delay` ticks after the start its phase grows by `rate` a tick, and one swing is 256; it reaches `depth` / 256 semitone up and down. A tie stops both for one tick. Checked against the running program every 5 ms: within 20 cents nearly everywhere; very low notes are up to about 40 cents off, because the chip reaches them only in coarse steps.
+
+**The Japanese sound program** (`{ engine: 'jp' }` of `bgmToMidi`) differs in two things that a song file shows: `$E5` sets the song volume as it is, without taking `$1E` off, and a finished pitch slide loses the tuning.
 
 ### 12.7 Testing Strategy
 
@@ -933,7 +944,7 @@ For simple export: play intro + one loop iteration.
 | Item | Status | Impact |
 |------|--------|--------|
 | `$1200` driver init script opcode semantics | Partially known | Low for MIDI — sequence in Part 2 is sufficient |
-| Exact tempo byte → BPM formula | Needs SPC calibration | High — affects timing accuracy |
+| Echo slide (`$F8`), pitch slide (`$F9`), tremolo (`$EB`), vibrato fade (`$F0`) | Read, not in the MIDI file | No song uses them, but for one `$F0` in `bgm_restart`, which has no notes |
 | `$F7` after `$F5` echo pattern | Observed but undocumented | Low — MIDI can ignore echo |
 | `bgm_waterfall` instrument ID `$FF` | Unknown semantics | Low — edge case |
 | `bgm_restart` 5-part layout | Documented | Medium — needs separate code path |

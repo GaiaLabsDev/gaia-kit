@@ -72,7 +72,7 @@ Core warns when a region is loaded with a `type` that is not in this table, `Unk
 
 ## Views
 
-A view says how to read the bytes of a file as pixels, colours or map cells, so that the ROM explorer or an editor can show it. It names a codec and its parameters. Extraction and rebuild ignore it: it never changes a byte of a build.
+A view says how to read the bytes of a file as pixels, colours, map cells, sprite figures or a sampled sound, so that the ROM explorer or an editor can show it. It names a codec and its parameters. Extraction and rebuild ignore it: it never changes a byte of a build.
 
 ```json
 "Bitmap": { "extension": "bin", "type": "Bitmap", "compressed": true, "view": { "codec": "snes-planar", "bpp": 4 } }
@@ -85,16 +85,20 @@ A view says how to read the bytes of a file as pixels, colours or map cells, so 
 | `mode7-map` | Map of Mode 7, a byte per cell | `width` in cells (128), `block` |
 | `bgr555` | Colours of 2 bytes | |
 | `snes-tilemap` | Tile map entries of the PPU, 2 bytes: tile, palette, flips, priority | `width` in cells (32), `block` |
+| `snes-brr` | One sample of the sound chip | `loop`: bytes from the start of the sample to the block where it repeats; `rate`: values a second (32000) |
+| `sprite-frames` | Which tiles make up the figures of a sprite sheet, as the Quintet games store it. It only reads | `base`: added to all offsets (0); `step`: bytes in a step of an animation (4); `head`: bytes of a frame in front of the count (12); `count`: bytes of the count (1); `piece`: 7 or 5 bytes (7) |
 
 - `block`, such as `[2, 2]`: that many tiles or cells in a row of the file make a block, filled row by row, and the blocks fill the sheet. `{ "codec": "snes-tilemap", "width": 32, "block": [2, 2] }` is a table of 16 x 16 metatiles; `"block": [32, 32], "width": 64` are screens that follow each other.
 - `skip`, for every codec: bytes in front of the data, such as a size the file keeps (`header` of its type).
 - The codec gets the file as it is extracted: unpacked.
+- `snes-brr` needs `"skip": 2` when the file keeps a size word in front. A type with `"header": -2` does not keep it, and needs none. The codec refuses a file whose end mark is not in its last block: the `skip` is wrong, or the file is not one sample. `loop` is for a single file: the second word minus the first word of its entry in the sample directory, always a multiple of 9. Without it a program knows that the sample repeats, but not from where. The view then also holds the sound as the console plays it: on the chip the repeated part sounds different on its first passes, in 31 of 38 samples of Illusion of Gaia.
+- `sprite-frames`: the file starts with a table of words, one for each animation. The first word minus the size of the table is `base`. An animation is a list of steps up to `$FFFF`; the last word of a step leads to a frame. Illusion of Gaia: `"base": 16384`; Soul Blazer: `"base": 14336, "step": 8, "count": 2`; Robotrek: no parameters. With a wrong one it says at which offset it got lost.
 - 3 `bpp` is 16 bytes of planes 0 and 1, then 8 bytes of plane 2, as games store tiles that they widen to 4.
 - Find the number of bits with your eyes: with the wrong one, letters come out doubled or in stripes. Vertical stripes in every setting mean Mode 7 pixels.
 
-**Look at it** with `npm run render -- --game=<game> --region=<region> <file>` ([analysis AGENTS.md](../../../analysis/AGENTS.md#render)): a PNG of the file with its view, in `local/<game>/reports/render/<region>/`. Open the PNG with your file reader. Try a setting before you write it: `--bpp=2`, `--codec=mode7-tiles`, `--width=32`. Bytes that no file holds yet: `--range=074000-074800 --bpp=2`. Colors: `--palette=<palette file> --row=N`, else greys. A format of the game's own codec (metatiles, a room map) needs `Board` of `@gaialabs/view` in a script of `local/<game>/scripts/`.
+**Look at it** with `npm run render -- --game=<game> --region=<region> <file>` ([analysis AGENTS.md](../../../analysis/AGENTS.md#render)): a PNG of the file with its view (a sample as the outline of its sound), in `local/<game>/reports/render/<region>/`. Open the PNG with your file reader. Try a setting before you write it: `--bpp=2`, `--codec=mode7-tiles`, `--width=32`. Bytes that no file holds yet: `--range=074000-074800 --bpp=2`. Colors: `--palette=<palette file> --row=N`, else greys. A format of the game's own codec (metatiles, a room map) needs `Board` of `@gaialabs/view` in a script of `local/<game>/scripts/`.
 
-A format that only this game has is a codec in its code module, exported as `codecs` ([17](17-game-folders.md#code)), never in gaia-kit. `npm test` reads every file that has a view and writes it back: the bytes must be the same. A codec only turns bytes into a view and back: let it give one of the view formats above (`indexed-image`, `palette`, `tilemap`) wherever the data allows, and `@gaialabs/view` draws it with no code of yours. Drawing, playing and other display belongs in `@gaialabs/view`, which the code module never imports.
+A format that only this game has is a codec in its code module, exported as `codecs` ([17](17-game-folders.md#code)), never in gaia-kit. `npm test` reads every file that has a view and writes it back: the bytes must be the same. A codec only turns bytes into a view and back: let it give one of the view formats above (`indexed-image`, `palette`, `tilemap`, `sprites`, `sample`) wherever the data allows, and `@gaialabs/view` draws it with no code of yours. Drawing, playing and other display belongs in `@gaialabs/view`, which the code module never imports.
 
 **Check a codec of your own with your eyes**, not only with the byte test: a codec that gives the bytes back can still read them wrong.
 

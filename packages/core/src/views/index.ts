@@ -1,17 +1,21 @@
 import type { View, ViewCodec, ViewSpec } from './types';
 import { bgr555 } from './palette';
+import { snesBrr } from './sample';
+import { spriteFrames } from './sprites';
 import { mode7Map, snesTilemap } from './tilemap';
 import { mode7Tiles, snesPlanar } from './tiles';
 
 export * from './types';
 
-/** The formats of the SNES itself. What only one game does is a codec in the code of that game (`codecs`). */
+/** The formats of the SNES itself, and `sprite-frames`, which several games of one maker share. What only one game does is a codec in the code of that game (`codecs`). */
 export const ViewCodecs: Record<string, ViewCodec> = {
   'snes-planar': snesPlanar,
   'mode7-tiles': mode7Tiles,
   'mode7-map': mode7Map,
   'bgr555': bgr555,
   'snes-tilemap': snesTilemap,
+  'snes-brr': snesBrr,
+  'sprite-frames': spriteFrames,
 };
 
 /** The codec of a view spec: one of the game itself (its code module, `codecs`) before the built-in ones. */

@@ -16,7 +16,7 @@ import type { CopLists } from '../census/census.ts';
 import { AUTO_LABEL, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import { opcodeTable } from '../lib/overruns.ts';
-import { collectEvidence, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE, TWIN } from './evidence.ts';
+import { collectEvidence, type TraceReadResult, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE, TWIN } from './evidence.ts';
 import { matchUnits, portSide } from '../port/port.ts';
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
@@ -30,6 +30,7 @@ import { currentReviews, readReviews } from './review.ts';
 import { inlineTablesPath, readInlineTables } from './inline-tables.ts';
 import { readTraces, traceFiles, tracesDir } from './trace.ts';
 import { checkFillers } from './filler-check.ts';
+import { span } from '../lib/timing.ts';
 import type { FillerCheck } from './filler-check.ts';
 
 export const METRICS_FORMAT = 2;
@@ -98,6 +99,8 @@ export interface MetricsReport {
     };
     unreferenced: { places: number; bytes: number };
     traces: string[];
+    /** Each trace with read ranges: whether its reads count (it ran no code the map does not know), and the data bytes that only its reads support */
+    reads?: TraceReadResult[];
     /** One line for each 64 KiB, one letter for each 512 bytes: `v` verified, `t` typed, `d` disputed, `.` not mapped */
     cells: string[];
 }
@@ -217,14 +220,14 @@ export interface MeasureOptions {
 
 /** The map of a region with what supports it. Needs its ROM and a complete extract that is as new as the map. */
 export async function evidenceOf(project: Project, options: Pick<MeasureOptions, 'traces'> = {}) {
-    const { core } = project, rom = new Uint8Array(readFileSync(project.romPath())), sha1 = createHash('sha1').update(rom).digest('hex');
+    const { core } = project, rom = span('read ROM', () => new Uint8Array(readFileSync(project.romPath()))), sha1 = createHash('sha1').update(rom).digest('hex');
     const state = core.readExtractState(project.extractedDir);
     if (state?.status !== 'complete') throw new Error(`${project.extracted}/ is ${state ? 'incomplete' : 'missing'}: run ${project.commands.extractTagged}`);
-    const tree = loadAsmTree(project.extractedDir), module: DbGameRomModule = await project.loadDb();
+    const tree = loadAsmTree(project.extractedDir), module: DbGameRomModule = await span('load game', () => project.loadDb());
     // the evidence goes by address: without the tags every routine would count as not reached
     const lines = [...tree.files.values()].flatMap(f => f.units).filter(u => u.instructions > 0);
     if (lines.length && !lines.some(u => u.body.some(l => /;\s*\{\d+\}/.test(l)))) throw new Error(`${project.extracted}/ has no address tags: run ${project.commands.extractTagged}`);
-    const map = mapOf(project, rom, rom.length, options), loRom = project.memoryMode === 'Lo';
+    const map = span('build map', () => mapOf(project, rom, rom.length, options)), loRom = project.memoryMode === 'Lo';
 
     const offsets = new Map<string, number>();
     for (const e of map.entries) if (e.source === 'part') offsets.set(e.name, e.start);
@@ -240,8 +243,8 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     const brkRuns = handlesBrk(rom, loRom), impossible = new Map(dataAsCode(tree, { brkRuns }).map(s => [s.label, `${s.reason}, which no game runs`]));
     const traces = readTraces(project, sha1, options.traces === undefined ? undefined : resolve(options.traces));
     const reviews = currentReviews(readReviews(project), map.entries);
-    const evidence = collectEvidence({
-        tree, rom, map, loRom, offsets, impossible, brk: brkRuns, strings, chains, files: checkFiles(core, module, rom), executed: traces.executed,
+    const evidence = span('collect evidence', () => collectEvidence({
+        tree, rom, map, loRom, offsets, impossible, brk: brkRuns, strings, chains, files: checkFiles(core, module, rom), executed: traces.executed, reads: traces.reads,
         entryPoints: (module.config.entryPoints ?? []).map(e => e.location),
         size(at) {
             const n = opcodes[rom[at]];
@@ -254,10 +257,10 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
         typeSize: typeSizer((project.structs ?? module.structs ?? {}) as Record<string, any>, module.memberTypes ?? {}, module.strings ?? {}),
         reviewed: new Set([...reviews].filter(([, r]) => r.verified).map(([name]) => name)),
         inlineTables: Object.keys(readInlineTables(project)),
-    });
+    }));
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files };
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, textDelimiters: strings.map(s => s.delimiter) };
 }
 
 /**
@@ -295,15 +298,15 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces } = await evidenceOf(project, options);
-    const twin = options.twin === false ? null : await twinEvidence(project, map, evidence.state);
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters } = await span('evidence', () => evidenceOf(project, options));
+    const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
 
     // ---- bytes, by evidence and by group
     const by = [0, 0, 0, 0, 0, 0, 0], groups: Record<string, GroupMetrics> = {};
     const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0, documented: 0 };
     const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
     const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
-    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references });
+    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters });
     const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
     // a types entry inside a part belongs to the review of the part
     const partOf = map.entries.map(e => e.source === 'types' ? map.entries.find(p => p.source === 'part' && p.start <= e.start && e.start < p.end)?.name ?? '' : e.name);
@@ -373,7 +376,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             undocumented: documented.undocumented, thinNotes: documented.thinNotes, onlyName: documented.onlyName,
         },
         unreferenced: { places: evidence.unreferenced.length, bytes: evidence.unreferenced.reduce((n, f) => n + f.bytes, 0) },
-        traces, cells,
+        traces, ...(evidence.reads.length ? { reads: evidence.reads } : {}), cells,
     };
 }
 
@@ -406,7 +409,13 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     if (d.of && d.missing && d.rule) {
         const m = d.missing;
         out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`,
+            ...(d.through && Object.values(d.through).some(n => n) ? [`             through a parent: ${d.through.pieces} code pieces, ${d.through.leaves} table leaves, ${d.through.records} records of one table, ${d.through.texts} texts a routine shows`] : []),
             `             missing: ${m.name} a name${d.onlyName ? ` (${d.onlyName} of them nothing else)` : ''}, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
+    }
+    if (r.reads?.length) {
+        const counted = r.reads.filter(t => t.counted), left = r.reads.filter(t => !t.counted);
+        out.push(`  Reads      ${counted.reduce((n, t) => n + t.bytes, 0)} bytes of data that nothing else reaches count "by a trace", because it read them; from ${counted.length} of ${r.reads.length} traces with reads${counted.length ? `: ${counted.map(t => `${t.trace} ${t.bytes}`).join(', ')}` : ''}`);
+        for (const t of left) out.push(`    left out: ${t.trace}: ${t.why}`);
     }
     if (r.twin && 'skipped' in r.twin) out.push(`  By twin: not counted, ${r.twin.skipped}`);
     if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there`);

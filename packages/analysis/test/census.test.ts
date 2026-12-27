@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, grownChunk, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
+import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, grownChunk, labelsAtOffsets, leftOutTable, opcodeTable, readCdl } from '../src/census/census.ts';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { CopLists } from '../src/census/census.ts';
@@ -241,6 +241,21 @@ describe('census: code that executed code leads to', () => {
         assert.match(at2([0xEA, 0x02, 0x09]), /unknown COP/);
         assert.match(at2([0xEA, 0xEA, 0x60], (_, flags) => { flags[3] = 0x02; }), /runs into data/);
         assert.match(at2([0xEA, 0x80, 0xFC]), /goes into an instruction of known code/);   // BRA to 1, inside the BNE
+    });
+
+    test('a path joins known code in another state where that code reads the same in both (harvestmoon-F5)', () => {
+        // 0 BNE 5 (always taken); 2 REP #$20; 4 NOP; 5 RTS, run with M = 1: the path from 2 runs into it with M = 0
+        const r = follow([0xD0, 0x03, 0xC2, 0x20, 0xEA, 0x60], { 0: 2, 5: 1 });
+        assert.deepEqual(r.left, []);
+        assert.deepEqual([...r.starts].sort((a, b) => a - b), [0, 2, 4, 5]);
+        assert.equal(r.flags[5] & 0x04, 0x04, 'the join gets the entry of a jump target: it keeps the state the log saw');
+        assert.equal(r.flags[5] & M, M);
+        // 5 LDA #$12, RTS: with M = 0 the LDA takes 3 bytes, so the path stays out, listed once with both branches that lead there
+        const out = follow([0xD0, 0x03, 0xC2, 0x20, 0xEA, 0xA9, 0x12, 0x60], { 0: 2, 5: 3, 0x10: 2, 0x12: 1 }, rom => { rom.set([0xF0, 0xF0, 0x60], 0x10); });
+        assert.deepEqual(out.left.map(l => [l.at, [...l.by].sort((a, b) => a - b)]), [[2, [0, 0x10]]]);
+        assert.match(out.left[0].why, /another M\/X state \(000005\)/);
+        assert.equal(out.count, 0);
+        assert.match(leftOutTable('C:/logs/us-play.cdl', out.left), /## Paths left out \(us-play\.cdl, 1\)[\s\S]*\| 000002 \| M=1 X=0 \| meets known code in another M\/X state \(000005\) \| 000000, 000010 \|/);
     });
 
     test('a call to a routine that takes an inline table does not go on into the table (robotrek-R8)', () => {

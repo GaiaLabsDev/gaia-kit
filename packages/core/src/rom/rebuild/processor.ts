@@ -10,6 +10,7 @@ import { AsmBlock } from '../../types/assembly';
 import type { TypedNumber } from '../../types/operands';
 import type { ICompressionProvider } from '../../types/compression';
 import { MemoryMapMode } from '../../types/addressing';
+import { span } from '../../utils/timing';
 
 /** Per part, the changes of its size that patches have made, in offsets of the part as it was before them */
 type ResizedParts = Map<AsmBlock, { offset: number; removed: number; added: number }[]>;
@@ -38,7 +39,7 @@ export class RomProcessor {
     if(modules) conditionFiles.push(...modules);
     
     const errors = new BuildErrors();
-    for (const file of allFiles) errors.try(() => {
+    span('assemble', () => { for (const file of allFiles) errors.try(() => {
       if (file.type.isPatch) { patches.push(file); asmFiles.push(file);} 
       else if (file.type.isBlock) asmFiles.push(file);
       else if (!file.struct) return;
@@ -59,10 +60,10 @@ export class RomProcessor {
         file.rawData = new Uint8Array(ChunkFileUtils.calculateSize(file));
         RomWriter.parseAssembly(this.writer.root, file.parts, {}, file.includeLookup!, file.rawData!, file.base);
       }
-    });
+    }); });
     errors.throwIfAny();
 
-    for(const file of allFiles) {
+    span('compress', () => { for(const file of allFiles) {
       const compression = file.compressed === true ? resolveCompression(file.compression, defaultCompression, this.writer.root.codecs) : undefined;
       if(compression) {
         if(this.writer.root.config.uncompress && !compression.alwaysPacked){
@@ -78,7 +79,7 @@ export class RomProcessor {
           file.size = newData.length;
         }
       }
-    }
+    } });
 
     // const patches = allFiles.filter(x => x.type.type === 'Patch');
     // const asmFiles = allFiles.filter(x => !!x.parts);
@@ -98,6 +99,7 @@ export class RomProcessor {
     // This provides comprehensive cross-referencing and object graph generation
 
     const masterLookup: Record<string, AsmBlock> = {};
+    const linked = span('link and lay out', () => {
 
     // Build include lookup map per asm file
     for (const f of asmFiles) {
@@ -153,17 +155,19 @@ export class RomProcessor {
       fileSizes[f.name.toUpperCase()] = f.size;
     }
     
+    return { pages, fileLookup, fileSizes, layout };
+    });
+    const { pages, fileLookup, fileSizes, layout } = linked;
     //Allocate memory for the ROM
     this.writer.allocate(pages);
 
-    // Write all files
-    for (const file of allFiles) {
+    await span('place files', async () => { for (const file of allFiles) {
       try {
         await this.writer.writeFile(file, fileLookup, fileSizes, errors);
       } catch (error) {
         errors.add(error);
       }
-    }
+    } });
     errors.throwIfAny();
     this.writer.crossBank.throwIfAny();
 

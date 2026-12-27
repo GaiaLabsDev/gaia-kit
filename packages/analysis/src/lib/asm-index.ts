@@ -26,6 +26,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { labelOpeners, listAsmFiles } from './notes-common.ts';
+import { span, tally } from './timing.ts';
 
 export type LabelKind = 'code' | 'table' | 'data';
 
@@ -234,16 +235,23 @@ export function refsOfLine(line: string, labels: ReadonlyMap<string, LabelInfo>,
 
 /** Parse every `.asm` file under `dir` and resolve the references between labels. */
 export function loadAsmTree(dir: string): AsmTree {
+    return span('read extract', () => loadAsmTreeSpans(dir));
+}
+
+function loadAsmTreeSpans(dir: string): AsmTree {
     const files = new Map<string, AsmFile>();
     const labels = new Map<string, LabelInfo>();
     const duplicates = new Map<string, string[]>();
 
-    for (const path of listAsmFiles(dir)) {
+    const read = tally('read files'), parse = tally('parse files');
+    for (const path of span('list files', () => listAsmFiles(dir))) {
         const rel = relative(dir, path).split(sep).join('/');
         const name = rel.split('/').pop()!.replace(/\..*$/, '');
-        const file = parseAsmFile(readFileSync(path, 'utf-8'), name, rel);
+        const text = read.run(() => readFileSync(path, 'utf-8'));
+        const file = parse.run(() => parseAsmFile(text, name, rel));
         files.set(name, file);
     }
+    return span('index labels and references', () => {
 
     const define = (label: string, info: LabelInfo) => {
         const prev = labels.get(label);
@@ -276,6 +284,7 @@ export function loadAsmTree(dir: string): AsmTree {
         }
     }
     return { root: dir, files, labels, refs, duplicates };
+    });
 }
 
 /** Whole-word replacement map applied to text: every key found as a complete identifier becomes its value. */

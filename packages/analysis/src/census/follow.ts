@@ -5,6 +5,8 @@
  *
  * A path is taken over only as a whole, up to where it ends or meets known code. One that decodes something no game runs,
  * reaches bytes the log saw read as data, or meets known code in another state or inside an instruction, or jumps there, is left out.
+ * Known code in another state is joined where it reads the same in both states (each instruction the same size up to where
+ * it sets the flags that differ, or ends): the join gets the M/X entry of a jump target, so it keeps the state the log saw.
  */
 const CODE = 0x01, DATA = 0x02, JUMP = 0x04, X8 = 0x10, M8 = 0x20;
 const BRANCHES = new Set([0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xD0, 0xF0]);
@@ -62,14 +64,14 @@ export interface Followed {
     starts: Set<number>;
     /** Followed instructions */
     count: number;
-    /** Paths left out: where each begins, and why */
-    left: { at: number; why: string }[];
+    /** Paths left out: where each begins, the M/X it is reached with, why, and the instructions that lead there (once per path) */
+    left: { at: number; mx: number; why: string; by: number[] }[];
     /** The game uses BRK on purpose */
     brk: boolean;
 }
 
 export function followCode({ rom, flags: log, starts: ran, loRom, size, halts, inlineTables }: FollowInput): Followed {
-    const flags = log.slice(), starts = new Set(ran), left: Followed['left'] = [];
+    const flags = log.slice(), starts = new Set(ran), left: Followed['left'] = [], leftAt = new Map<number, Followed['left'][number]>();
     const brk = usesBrk(rom, ran, loRom);
     const state = (at: number) => flags[at] & (M8 | X8);
     const word = (at: number) => rom[at] | (rom[at + 1] << 8);
@@ -84,23 +86,47 @@ export function followCode({ rom, flags: log, starts: ran, loRom, size, halts, i
         return [];
     };
 
-    const queue: { at: number; mx: number }[] = [];
-    const lead = (at: number, mx: number) => { if (at >= 0 && at < rom.length && !(flags[at] & CODE)) queue.push({ at, mx }); };
+    /**
+     * Whether known code read with `known` reads the same with `other`: each instruction has the same size, up to where the
+     * code sets the flags that differ (REP, SEP) or ends (as core's check of a routine reached in another state)
+     */
+    const readsSame = (at: number, other: number, known: number): boolean => {
+        let open = (other ^ known) & (M8 | X8);
+        for (let n = 0; open && at < rom.length && n < 256; n++) {
+            const op = rom[at];
+            if (op === 0xC2 || op === 0xE2) { open &= ~rom[at + 1]; at += 2; continue; }
+            if (ENDS.has(op) || op === 0x28) return true;
+            const a = size(at, (other & M8) !== 0, (other & X8) !== 0), b = size(at, (known & M8) !== 0, (known & X8) !== 0);
+            if (a === null || a !== b) return false;
+            at += a;
+        }
+        return open === 0;
+    };
+
+    const queue: { at: number; mx: number; by: number }[] = [];
+    const lead = (at: number, mx: number, by: number) => { if (at >= 0 && at < rom.length && !(flags[at] & CODE)) queue.push({ at, mx, by }); };
     for (const at of ran) {
-        for (const target of targets(at)) lead(target, state(at));
-        if (BRANCHES.has(rom[at])) lead(at + 2, state(at));
+        for (const target of targets(at)) lead(target, state(at), at);
+        if (BRANCHES.has(rom[at])) lead(at + 2, state(at), at);
     }
     let count = 0;
     while (queue.length) {
-        const { at: from, mx } = queue.pop()!;
+        const { at: from, mx, by } = queue.pop()!;
         if (flags[from] & CODE) continue;
+        const known = leftAt.get(from);
+        if (known && known.mx === mx) { if (!known.by.includes(by)) known.by.push(by); continue; }
         const path: { at: number; mx: number; size: number }[] = [];
-        let why = '';
+        let why = '', join = -1;
         for (let at = from, now = mx; ;) {
             if (at >= rom.length) { why = 'runs off the end of the ROM'; break; }
             if (flags[at] & CODE) {
                 if (!starts.has(at)) why = `meets known code inside an instruction (${hex(at)})`;
-                else if (state(at) !== now) why = `meets known code in another M/X state (${hex(at)})`;
+                else if (state(at) !== now) {
+                    // the known code reads the same in both states up to where it sets M/X or ends: the path joins it there,
+                    // and the join keeps its own state (an M/X entry, as at a jump target)
+                    if (readsSame(at, now, state(at))) join = at;
+                    else why = `meets known code in another M/X state (${hex(at)})`;
+                }
                 break;
             }
             if (flags[at] & DATA) { why = `runs into data (${hex(at)})`; break; }
@@ -118,18 +144,20 @@ export function followCode({ rom, flags: log, starts: ran, loRom, size, halts, i
             if (op === 0xE2) now |= rom[at + 1] & (M8 | X8);
             at += n;
         }
-        if (why) { left.push({ at: from, why }); continue; }
+        if (why) { const l = { at: from, mx, why, by: [by] }; left.push(l); leftAt.set(from, l); continue; }
         for (const step of path) {
             starts.add(step.at);
             count++;
             for (let i = step.at; i < step.at + step.size; i++) flags[i] |= CODE | step.mx;
         }
         flags[from] |= JUMP;
+        if (join >= 0) flags[join] |= JUMP;
         for (const step of path) {
-            for (const target of targets(step.at)) lead(target, step.mx);
+            for (const target of targets(step.at)) lead(target, step.mx, step.at);
         }
     }
-    return { flags, starts, count, left, brk };
+    // a start that a later path took over in another state is code after all
+    return { flags, starts, count, left: left.filter(l => !(flags[l.at] & CODE)), brk };
 }
 
 const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');

@@ -16,5 +16,7 @@ test('a palette is drawn 16 colors to a row, tiles in greys or the colors given,
     assert.deepEqual([...pictureOf(view, { rgb: colors }, 1)!.data.subarray(0, 4)], [0, 0, 255, 255]);
     const map = decodeView(new Uint8Array(8), { codec: 'snes-tilemap', width: 2 });
     assert.deepEqual([pictureOf(map, null, 0)!.width, pictureOf(map, null, 0)!.height], [8, 8]);
+    const sound = decodeView(Uint8Array.of(0x41, 1, 1, 1, 1, 1, 1, 1, 1), { codec: 'snes-brr' });
+    assert.deepEqual([pictureOf(sound, null, 0)!.width, pictureOf(sound, null, 0)!.height], [512, 128]);
     assert.equal(pictureOf({ format: 'metatiles' } as never, null, 0), null);
 });

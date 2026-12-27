@@ -55,17 +55,24 @@ export function traceFiles(dir: string | null): Map<string, TraceFile> {
     return traces;
 }
 
-/** The executed ranges of all traces of a region. A trace of another ROM is left out: its offsets mean something else. */
-export function readTraces(project: Project, sha1: string, dir = tracesDir(project)): { files: string[]; executed: [number, number][] } {
-    const files: string[] = [], executed: [number, number][] = [];
+/**
+ * The executed ranges of all traces of a region, and each trace that has `read` ranges with its own executed and read
+ * ranges. A trace of another ROM is left out: its offsets mean something else.
+ */
+export function readTraces(project: Project, sha1: string, dir = tracesDir(project)): { files: string[]; executed: [number, number][]; reads: TraceReads[] } {
+    const files: string[] = [], executed: [number, number][] = [], reads: TraceReads[] = [];
     for (const [name, trace] of traceFiles(dir)) {
         if (trace.region !== project.region) continue;
         if (trace.rom !== sha1) { console.error(`Warning: ${join(dir!, name)} is left out: it was made with another ROM (SHA-1 ${trace.rom}). Remove it, or make it again with the ROM of ${project.region}`); continue; }
         files.push(name);
         executed.push(...trace.executed);
+        if (Array.isArray(trace.read)) reads.push({ name, executed: trace.executed, read: trace.read });
     }
-    return { files, executed };
+    return { files, executed, reads };
 }
+
+/** A trace with its read ranges, for `metrics`: ranges are [first byte, byte after the last one] */
+export interface TraceReads { name: string; executed: readonly (readonly [number, number])[]; read: readonly (readonly [number, number])[] }
 
 export function runTrace(project: Project, cdlPath: string, options: { what?: string; name?: string; out?: string; date?: string; unchecked?: boolean }): boolean {
     if (project.game === null) { console.error('Error: traces belong to a game folder (--game=<id>)'); return false; }

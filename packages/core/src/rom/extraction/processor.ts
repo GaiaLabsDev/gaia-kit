@@ -43,12 +43,16 @@ export interface OverrideKeyArrivals {
 export class OverrideProbe {
   public readonly entries = new Map<number, Record<string, OverrideKeyArrivals>>();
 
-  /** One arrival at `location` for `key`: `arrived` is the value the state had without the override (undefined: not known) */
-  public note(location: number, key: string, arrived: unknown, value: unknown): void {
+  /**
+   * One arrival at `location` for `key`: `arrived` is the value the state had without the override (undefined: not
+   * known). `settles`: a later reference that reaches the read instruction with other M/X than the first way in; the
+   * entry keeps the warning about it out, so it counts as needed even where its value is the one the first way in had.
+   */
+  public note(location: number, key: string, arrived: unknown, value: unknown, settles = false): void {
     const e = this.entries.get(location) ?? this.entries.set(location, {}).get(location)!;
     const k = e[key] ?? (e[key] = { reads: 0, differs: 0 });
     k.reads++;
-    if (arrived === undefined || arrived === null || arrived !== value) k.differs++;
+    if (settles || arrived === undefined || arrived === null || arrived !== value) k.differs++;
   }
 }
 
