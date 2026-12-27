@@ -121,6 +121,7 @@ A black screen: check the vectors first, see [12](12-header-and-checksum.md#vect
 How to read it:
 
 - Executed bytes are a **lower bound** for code. Branches not taken stay unmarked.
+- `npm run trace` keeps the executed ranges and, since 2026-12-27, the ranges read as data (`read`). Those show that filler with more than one value is unused ([04](04-workflow-and-gates.md#mapped-accuracy-named)); a trace made before then has no `read`: make it again from its log.
 - Do not join executed runs across a gap. The gap may be data, and the decoder then loses its place. Leave a hole and trace it later.
 - The M/X flags of the log give the first `overrides.json`. Check them: in Brain Lord they were wrong in one range of one log.
 - Warping does not set story flags, so rooms load in their early state.

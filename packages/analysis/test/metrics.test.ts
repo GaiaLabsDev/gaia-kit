@@ -17,7 +17,9 @@ import type { MapInput } from '../src/metrics/map.ts';
 import { mappedOf, measureRegion, metricsLine, mixedFillers, percent, printMetrics, regionConflicts, typeSizer } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
 import { applyNames } from '../src/notes/names.ts';
-import { executedRanges, runTrace } from '../src/metrics/trace.ts';
+import { executedRanges, readRanges, runTrace } from '../src/metrics/trace.ts';
+import type { TraceFile } from '../src/metrics/trace.ts';
+import { checkFillers, namedTraces } from '../src/metrics/filler-check.ts';
 import { loadGameProject } from '../src/project.ts';
 import { quiet, writeJson } from './helpers.ts';
 
@@ -56,6 +58,69 @@ describe('Mapped', () => {
         assert.deepEqual(mixedFillers(map, rom), ['junk']);
         assert.equal(buildMap(input({ size: 0x20000, memoryMode: 'Hi', files, mixedFillers: new Set(['junk']) })).binary, 16);
     });
+});
+
+describe('filler with more than one value (terranigma-F3)', () => {
+    const files = { g: { '': { junk: { start: 0x1000, end: 0x1100, type: 'Filler' }, inner: { start: 0x1080, end: 0x1090, type: 'Bitmap' } } } };
+    const map = buildMap(input({ files })), sha1 = 'a'.repeat(40);
+    const trace = (more: Partial<TraceFile> = {}): TraceFile => ({ format: 1, game: 'toy', region: 'us', date: '2026-12-27', rom: sha1, what: 'x', executed: [[0, 0x100]], read: [[0x800, 0x1000], [0x1100, 0x1200]], ...more });
+    const check = (note: string | undefined, traces: Record<string, TraceFile>) => checkFillers({ map, mixed: ['junk'], noteOf: () => note, traces: new Map(Object.entries(traces)), region: 'us', sha1 })[0];
+
+    test('the mark names traces by file name', () => {
+        assert.equal(namedTraces('Bank-end noise.'), null);
+        assert.deepEqual(namedTraces('Bank-end noise. Checked filler: us-a.json and us-b.json show no read; a search of the code found no pointer.'), ['us-a.json', 'us-b.json']);
+        assert.deepEqual(namedTraces('Checked filler: a search of the code.'), []);
+    });
+
+    test('counts only when every named trace can say so and no trace used it', () => {
+        const good = { 'us-a.json': trace() };
+        assert.deepEqual(check('Checked filler: us-a.json, no read.', good), { name: 'junk', bytes: 0xF0, counted: true, traces: ['us-a.json'], why: 'no run and no read in us-a.json' });
+        assert.match(check(undefined, good).why, /no note with "Checked filler: <trace>\.json/);
+        assert.match(check('Nothing reads it, by trace.', good).why, /no note with/, 'words without the mark count nothing');
+        assert.match(check('Checked filler: a search of the code.', good).why, /names no trace file/);
+        assert.match(check('Checked filler: us-b.json.', good).why, /us-b\.json: no such trace/);
+        assert.match(check('Checked filler: us-a.json.', { 'us-a.json': trace({ read: undefined }) }).why, /has no read ranges: make it again/);
+        assert.match(check('Checked filler: us-a.json.', { 'us-a.json': trace({ rom: 'b'.repeat(40) }) }).why, /another ROM/);
+        assert.match(check('Checked filler: us-a.json.', { 'us-a.json': trace({ region: 'jp' }) }).why, /a trace of jp/);
+        assert.match(check('Checked filler: us-a.json.', { 'us-a.json': trace({ read: [[0x10F0, 0x1101]] }) }).why, /us-a\.json read it at 0010F0/);
+        // the bytes of a file inside it are not its own
+        assert.equal(check('Checked filler: us-a.json.', { 'us-a.json': trace({ read: [[0x1080, 0x1090]] }) }).counted, true);
+        // a trace the note does not name speaks against it as well
+        const other = { ...good, 'us-b.json': trace({ read: [], executed: [[0x1000, 0x1002]] }) };
+        assert.match(check('Checked filler: us-a.json.', other).why, /us-b\.json ran code in it at 001000/);
+        assert.equal(check('Checked filler: us-a.json.', { ...good, 'jp-b.json': trace({ region: 'jp', read: [[0, 0x8000]] }) }).counted, true, 'a trace of another region says nothing here');
+    });
+
+    test('a whole region: Binary without a check, mapped with one, and the same without the ROM', () => withGame({ g: { all: { start: 0, end: 0x7FC0, type: 'Code' } } }, async ({ root, folder, rom, load, extract }) => {
+        rom[0x7050] = 0xFF;
+        writeFileSync(join(root, 'local/toy.sfc'), rom);
+        writeJson(root, 'games/toy/regions/us/fileTypes.json', { Assembly: { extension: 'asm', type: 'Assembly', isBlock: true }, Filler: { extension: 'fill', type: 'Filler', pinnedOnly: true } });
+        writeJson(root, 'games/toy/regions/us/files.json', { g: { '': { filler_7000: { start: 0x7000, end: 0x7100, type: 'Filler' } } } });
+        await extract();
+        const before = await measureRegion(await load());
+        assert.deepEqual([before.lists.mixedFillers, before.lists.fillerChecks?.[0].why], [['filler_7000'], 'no note with "Checked filler: <trace>.json ..."']);
+        assert.match(printMetrics(before).join('\n'), /counted as Binary.*\n    filler_7000: no note with/);
+
+        const { crc32 } = await import('node:zlib'), flags = Buffer.alloc(rom.length), path = join(root, 'local/run.cdl'), head = Buffer.alloc(9);
+        flags.fill(1, 0, 0x11);
+        flags.fill(2, 0x7FC0, 0x8000);
+        head.write('CDLv2', 'latin1'); head.writeUInt32LE(crc32(rom), 5);
+        writeFileSync(path, Buffer.concat([head, flags]));
+        assert.equal(quiet(await load().then(p => () => runTrace(p, path, { what: 'the title screen', date: '2026-12-27' }))).value, true);
+        assert.deepEqual(JSON.parse(readFileSync(join(root, 'metrics/toy/traces/us-run.json'), 'utf-8')).read, [[0x7FC0, 0x8000]]);
+        writeJson(root, 'games/toy/notes/us/blockNotes/bank00.json', { filler_7000: 'Bank-end noise. Checked filler: us-run.json shows no run and no read of it.' });
+        const after = await measureRegion(await load());
+        assert.deepEqual([after.mapped.bytes - before.mapped.bytes, after.lists.mixedFillers, after.lists.fillerChecks?.[0].counted], [0x100, [], true]);
+        assert.match(printMetrics(after).join('\n'), /nobody uses, counted as mapped: 1\n    filler_7000: no run and no read in us-run\.json/);
+        assert.deepEqual(mappedOf(folder, 'us', after), { bytes: after.mapped.bytes, binary: after.mapped.binary, of: 0x8000 });
+
+        // the trace read it after all: Binary again
+        flags.fill(2, 0x7040, 0x7041);
+        writeFileSync(path, Buffer.concat([head, flags]));
+        quiet(await load().then(p => () => runTrace(p, path, { what: 'the title screen', date: '2026-12-27' })));
+        const read = await measureRegion(await load());
+        assert.deepEqual([read.mapped.bytes, read.lists.fillerChecks?.[0].why], [before.mapped.bytes, 'us-run.json read it at 007040']);
+    }));
 });
 
 /** Evidence of a LoROM whose NMI vector leads to $8000, offset 0. `asm` has the address tags of an extract */
@@ -306,6 +371,7 @@ describe('a whole region', () => {
 });
 
 test('executed ranges', () => assert.deepEqual(executedRanges(Uint8Array.from([1, 0x11, 2, 0, 1])), [[0, 2], [4, 5]]));
+test('read ranges', () => assert.deepEqual(readRanges(Uint8Array.from([2, 3, 1, 0x12, 0])), [[0, 2], [3, 4]]));
 
 describe('Documented', () => {
     const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';

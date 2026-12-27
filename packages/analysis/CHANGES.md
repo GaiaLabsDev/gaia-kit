@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · terranigma-F3 · metrics
+Filler with more than one byte value (00/FF noise with other values) can now count as mapped, after a check that `metrics` repeats: its part note (or the block note of a file) contains `Checked filler:` and the file names of traces in `metrics/<game>/traces`, each named trace is of this region and ROM and has `read` ranges, and no trace of the region ran or read any of its bytes. Without such a note nothing changes: it stays Binary. `trace` now also keeps the ranges read as data (`read`); traces made before have none, so make them again from their logs (`npm run trace -- <log.cdl> --game=<game> --region=<region> --what="..." --name=<same name>`). Rule: core guide 04, "Mapped, accuracy, named"; AGENTS.md of analysis, `metrics`.
+Run: `npm run metrics <game> <region>`. Expect: the list "Filler with more than one value, counted as Binary" with a reason per filler (`no note with "Checked filler: <trace>.json ..."`). After a new trace and a note such as `Checked filler: eu-warp-play.json shows no run and no read of it.` written with `merge`: that filler under "... counted as mapped", and Mapped up by its bytes; a trace that read it names the offset instead.
+
 ## 2026-12-27 · rebuild, structs
 A list of plain values inside a record (`Byte[@0]`, `Byte[2]`) no longer takes away the delimiter of the untyped list the record stands in: when such a record was the last of a delimited list, the rebuild dropped the list's end byte (`02 07 08 09 FF` became `02 07 08 09`). No region that passed before changes.
 Run: `npm test <game>`. Expect: the same PASS as before; a struct with a counted member as the last record of a list now rebuilds byte-exact.

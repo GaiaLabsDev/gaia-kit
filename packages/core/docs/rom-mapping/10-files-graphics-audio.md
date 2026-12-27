@@ -62,7 +62,7 @@ The `type` of a file type says what its data is. Extraction and rebuild do not r
 | `Music` | Sequences and songs | sound |
 | `Sound` | Samples (BRR), sample directories, sound effects | sound |
 | `SoundProgram` | Uploads to the sound CPU: the SPC700 driver, its tables and other code or data sent to it | sound |
-| `Filler` | Free space and padding that nothing reads, often with `pinnedOnly` | filler |
+| `Filler` | Free space and padding that nothing reads, often with `pinnedOnly`. Counts as mapped when it is one byte value throughout; with more values only after a trace check ([04](04-workflow-and-gates.md#mapped-accuracy-named)) | filler |
 | `Binary` | Data whose kind is not known yet. Its `partNotes` say what it is believed to be, and why ("read by the demo player, probably pad input") | binary |
 | `Assembly` | The file type with `isBlock`: the extracted blocks. Not for files | – |
 | `Patch` | The file type with `isPatch`: patches | – |
@@ -149,7 +149,7 @@ To find which of these a failing free layout has, boot it in the emulator ([03](
 
 Keeping such a file in place only hides the missing reference: the free layout then works by accident, until the neighbouring file changes size.
 
-Declare the filler at the end of banks as what it is, as files of a `pinnedOnly` type if the normal rebuild is not pinned (Soul Blazer: `filler_*`, type `Filler`). For space you want to use, leave it out of the blocks, and note that it then counts as unmapped.
+Declare the filler at the end of banks as what it is, as files of a `pinnedOnly` type if the normal rebuild is not pinned (Soul Blazer: `filler_*`, type `Filler`). For space you want to use, leave it out of the blocks, and note that it then counts as unmapped. Filler with more than one value (erased-EPROM noise, leftovers of an older build) counts as `Binary` until its note says `Checked filler: <trace>.json ...` and those traces show no run and no read of it ([04](04-workflow-and-gates.md#mapped-accuracy-named)). Bytes that look like code or data of an older build are no filler: type them, or keep them `Binary` with a note.
 
 ## Reads past the end of a file
 
