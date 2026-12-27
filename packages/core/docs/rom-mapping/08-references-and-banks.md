@@ -17,6 +17,8 @@ Instructions add `$` or `#$`: `LDA $&table,X`, `JSL $@routine`, `LDA #$&table`, 
 
 `$&` never leaves its bank. It is correct only while both ends share one.
 
+A pointer member of value 0 (`@Type` that holds 000000, `&Type$03` that holds 0000 in LoROM) is a null pointer: the extraction prints the number (`$000000` or `$0000` in a struct, `#$000000` as an entry of a plain list), never the RAM name that mnemonics.json gives that address, and writes no define for it. A pointer to any other RAM address, and code that reads address 0 (`LDA $L_name`), keep their names. A 2-byte `&Type` without a bank already prints a 0 as `#$0000`.
+
 ### Reads through the data bank
 
 A routine that sets the data bank to that of a label (`LDA #$^spc_driver`, `PHA`, `PLB`) and then reads `$&audio_tables.audio_sequence_pointers, X` needs both in one bank. Core does not follow the code from routine to routine, so the build checks it per file: where a file sets the data bank that way, every 2-byte data read in that file (`LDA`, `STA` and the like, absolute and indexed) whose target shared a bank with that label in the original ROM must share one in the build too. A free layout that separates them fails:

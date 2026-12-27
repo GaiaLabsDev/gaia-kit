@@ -365,6 +365,10 @@ export class TypeParser {
       // Create the address with resolved bank
       adrs = new Address(resolvedBank, offset, this._blockReader._root.config.memoryMode, addrType === AddressType.Offset);
   
+      // A pointer of value 0 into system memory is a null pointer, not a reference to the RAM variable at 000000
+      // (or at 0000 of its bank): the writer prints it as its number, $000000 or $0000
+      if (!adrs.isROM && offset === 0 && (addrType === AddressType.Offset || bank === 0)) adrs.isNull = true;
+
       // If we have a system address, keep it as is
       if (!adrs.isROM) return adrs;
   

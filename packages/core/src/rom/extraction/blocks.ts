@@ -180,6 +180,7 @@ export class BlockReader {
    * Resolves mnemonic for a given address
    */
   public resolveMnemonic(addr: Address, emitAll: boolean): void {
+    if (addr.isNull) return;   // a null pointer prints as its number, and needs no define
     let offset = 0;
     const isWram = addr.bank === 0x7E || addr.bank === 0x7F;
 
