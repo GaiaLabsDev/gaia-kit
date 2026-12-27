@@ -199,10 +199,10 @@ test('a D override sets D where it stands, over the state that reaches it (rs1-R
   r._directOverrides = new Map([[20, 0x1F00]]);
   run(r, [10, ['LDX', 'Immediate', [new Word(0x1F00)]], ['PHX', 'Stack'], ['PLD', 'Stack'], ['BRA', 'PCRelative', [], 20]]);
   assert.equal(run(r, [20]), 0x1F00);
-  // without the override the head starts like a routine, with D of the part
+  // without the override the head keeps the D from before the BRA (rs1-R30)
   const plain = reader({ direct: 0x1700 });
   run(plain, [10, ['LDX', 'Immediate', [new Word(0x1F00)]], ['PHX', 'Stack'], ['PLD', 'Stack'], ['BRA', 'PCRelative', [], 20]]);
-  assert.equal(run(plain, [20]), 0x1700);
+  assert.equal(run(plain, [20]), 0x1F00);
   // it also wins over a known D that falls through
   const known = reader({ direct: 0 });
   known._directOverrides = new Map([[5, 0x0300]]);
@@ -217,4 +217,42 @@ test('a labels.json bank of work RAM makes an immediate the RAM address, printed
   assert.deepEqual([ram.bank, ram.offset, ram.isShort, ram.isWram], [0x7F, 0x8188, true, true]);
   // a ROM bank stays a reference to a ROM location
   assert.ok(tp.applyTransform('$02', new Word(0x8188)) instanceof LocationWrapper);
+});
+
+test('after BRA a loop head keeps D; a routine entry or a label after RTS or JMP starts with D of the part (rs1-R30)', () => {
+  const head = [10, ['LDX', 'Immediate', [new Word(0x1F00)]], ['PHX', 'Stack'], ['PLD', 'Stack']];
+  // BRA to a test below; the label after it is reached only by the branch back
+  const r = reader({ direct: 0x1700 });
+  run(r, [...head, ['BRA', 'PCRelative', [new LocationWrapper(40, 0)], 20]]);
+  assert.equal(run(r, [20]), 0x1F00);
+  // a hard Code entry there is a routine of its own: D of the part
+  const e = reader({ direct: 0x1700 });
+  e._referenceManager = { tryGetStruct: (at) => at === 20 ? { found: true, chunkType: 'Code', isSoft: false } : { found: false } };
+  run(e, [...head, ['BRA', 'PCRelative', [new LocationWrapper(40, 0)], 20]]);
+  assert.equal(run(e, [20]), 0x1700);
+  // a soft or branch struct is no entry
+  const b = reader({ direct: 0x1700 });
+  b._referenceManager = { tryGetStruct: () => ({ found: true, chunkType: 'Branch', isSoft: false }) };
+  run(b, [...head, ['BRA', 'PCRelative', [new LocationWrapper(40, 0)], 20]]);
+  assert.equal(run(b, [20]), 0x1F00);
+  // after JMP or RTS: D of the part, as before
+  for (const end of [['JMP', 'Absolute', [new LocationWrapper(40, 0)], 20], ['RTS', 'Stack', [], 20]]) {
+    const j = reader({ direct: 0x1700 });
+    run(j, [...head, end]);
+    assert.equal(run(j, [20]), 0x1700);
+  }
+});
+
+test('a branch back to a kept loop head with another D warns (rs1-R30)', (t) => {
+  const warned = [];
+  t.mock.method(console, 'warn', (m) => warned.push(m));
+  const head = [10, ['LDX', 'Immediate', [new Word(0x1F00)]], ['PHX', 'Stack'], ['PLD', 'Stack'], ['BRA', 'PCRelative', [new LocationWrapper(40, 0)], 20], 20];
+  const same = reader({ direct: 0x1700 });
+  run(same, [...head, ['INY', 'Implied', [], 21], 21, ['BNE', 'PCRelative', [new LocationWrapper(20, 0)], 23]]);
+  assert.deepEqual(warned, []);
+  const other = reader({ direct: 0x1700 });
+  run(other, [...head, ['LDA', 'Immediate', [new Word(0x0300)], 23], ['TCD', 'Implied', [], 24], 24,
+    ['BNE', 'PCRelative', [new LocationWrapper(20, 0)], 26]]);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /20 keeps D \$1F00 .* arrives with D \$0300/);
 });

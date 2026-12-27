@@ -8,6 +8,14 @@ This is not the release changelog (`CHANGELOG.md`): an entry is written in the c
 New command `audio`: every `Sound` file that is one BRR sample as WAV, and for Illusion of Gaia the songs as MIDI with a SoundFont. Use it to hear what a sample is before you name it, and to check its start and end: a file it leaves out as "not single BRR samples" has no end mark in its last block, or one before it. It replaces `export-audio.mjs` of the old baserom folder.
 Run: `npm run audio -- --game=<game> --region=<region>` (or with file names). Expect: `60 samples as WAV, 32000 Hz` and the folder, `local/<game>/reports/audio/<region>/`.
 
+## 2026-12-27 · rs1-R30 · direct-page
+After `BRA` or `BRL`, a label that no forward branch reaches and that is no routine entry (no hard `Code` there) now keeps the D from before the branch: it is a loop head that a branch back from below reaches (`LDX #$1F00`, `PHX`, `PLD`, `BRA` to the test). Before, it started with D of the part, and its direct page operands took the names of the wrong page. After `JMP` and `RTS` nothing changes. A branch back that arrives with another D warns: `Warning: <offset> keeps D $1F00 from before the BRA above it, but the branch back at <offset> arrives with D ...; give it a D override in overrides.json` (no game has one today). The bytes do not change; only rs1 jp changes, 2 lines. Core guide 06, "Direct page names".
+Run: `npm run extract rs1 jp`. Expect: in SoundSampleSlotsUpdate the loops at loc_020501 and loc_020523 print `LDY $40, X` and `LDY $C0, X` (were `$D_sampleSlotIds`, `$D_sampleDirList`), and no such warning.
+
+## 2026-12-27 · rs1-R29 · mnemonics
+An absolute operand below `$2000` under data bank `$7E` (not a jump) now takes the mnemonics.json name of that address, as under bank `$00`: `$7E:0000-$1FFF` is the same low WRAM. Before, it kept its number (the lookup used `$7E100B`, but mnemonics.json keys low RAM by its offset). Every game: the extract shows names where it showed numbers, the bytes do not change (rs1 jp 36 lines, blazer jp 89, blazer us 6, evermore us 73, iog jp 20, iog us 18, robotrek jp 1). Core guide 06, "Data bank".
+Run: `npm run extract rs1 jp`. Expect: `FieldSub_Vehicle` shows `STA $vehicleRidden` (was `STA $10FC`); `npm test rs1` byte-exact as before.
+
 ## 2026-12-27 · metrics, Documented
 A leaf, record or text that has a part note of its own which fails the test (a placeholder such as "not known", too few words) no longer counts as documented through its table or its routine: it stays in the undocumented and thin-note lists, so that the note gets repaired. Before, the table's note hid it. Units with no note of their own count through their table as before.
 Run: `npm run metrics <game> <region>`. Expect: such units under the thin notes (evermore us: `armor_data`, `goat_taunt_lines`); repair or remove their note and they count again.
