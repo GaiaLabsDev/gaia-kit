@@ -2,7 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeCopdef } from '../src/lib/json-layout.ts';
-import { normalizeBlocks, planBlocks, applyBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors, mentionRewrites } from '../src/blocks/blocks-edit.ts';
+import { normalizeBlocks, planBlocks, applyBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors, mentionRewrites, labelRenames, renamedLabelValues } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
 import { makeProject, writeJson } from './helpers.ts';
 import { writeFileSync, readFileSync } from 'node:fs';
@@ -163,6 +163,20 @@ describe('blocks: file and add-block', () => {
             const q = await plan(ops, two);
             try { assert.match(q.errors.join('\n'), message); } finally { q.cleanup(); }
         }
+    });
+
+    test('a file rename gives labels.json values that name the file the new name, for the verification too (terranigma-R18)', async () => {
+        const two = { gfx: { '': { a: { start: 1000, end: 2000, type: 'Bitmap' }, b: { start: 2000, end: 2100, type: 'Bitmap' } } } };
+        const r = await plan([{ op: 'file', name: 'a', rename: 'title_logo' }], two);
+        try {
+            assert.deepEqual(r.errors, []);
+            const renames = labelRenames(r.plan!.w);
+            assert.deepEqual([...renames], [['a', 'title_logo']]);
+            const labels = { 10: '&a+2420', 11: '^a', 12: '*a', 13: '&ab+4', 14: '&b', 15: '$C3' };
+            assert.deepEqual(renamedLabelValues(labels, renames), { 10: '&title_logo+2420', 11: '^title_logo', 12: '*title_logo', 13: '&ab+4', 14: '&b', 15: '$C3' });
+            assert.equal(renamedLabelValues({ 14: '&b' }, renames), null);
+            assert.equal(renamedLabelValues(labels, new Map()), null);
+        } finally { r.cleanup(); }
     });
 
     test('a rename after other file operations keeps them, also in the text that is written (rs1-R19)', async () => {

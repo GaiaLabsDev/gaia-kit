@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · terranigma-R18 · blocks
+A `file` rename now also gives the values of labels.json that name the file (`&old+2420`, `^old`, `*old`) the new name, in the verification of the dry run and in the labels.json it writes. Before, the dry run checked with the old values and stopped with "Invalid operand '<old>' ... there is no such label". rewrites.json holds file offsets only and does not change.
+Run: the dry run of the rename (`npm run blocks -- <spec> --dry-run`). Expect: rebuild OK and byte-exact, and `1 note/text  .../labels.json` among the files that change.
+
 ## 2026-12-27 · rebuild, strings
 A text that holds `;`, `--` or `//` builds back also when a comment follows it on the line (the index comment `;0A` of a list). Before, the rebuild kept the comment and stopped with "Unknown instruction ';0A'". No game had such a text yet.
 Run: `npm test <game>`. Expect: PASS as before.
