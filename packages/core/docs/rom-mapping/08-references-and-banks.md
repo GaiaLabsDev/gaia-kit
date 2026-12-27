@@ -13,7 +13,7 @@ A baserom can be edited only if references are labels. A plain number rebuilds t
 | `%label` | 3 | File offset |
 | `!label` | any | Computed by the module member type of its struct member, see [below](#module-member-types) |
 
-Instructions add `$` or `#$`: `LDA $&table,X`, `JSL $@routine`, `LDA #$&table`, `LDA #$^table`. An address loaded one byte at a time uses `LDA #$<table` (low byte) and `LDA #$>table` (high byte, bits 8-15). `<` and `>` work only in instruction operands: in data they open and close a struct. `label+N` and `label-N` are hex byte offsets. `label+M` points at the marker `[::]` in a string. `block.label` is only for reading; the rebuild ignores the block name.
+Instructions add `$` or `#$`: `LDA $&table,X`, `JSL $@routine`, `LDA #$&table`, `LDA #$^table`. An address loaded one byte at a time uses `LDA #$<table` (low byte) and `LDA #$>table` (high byte, bits 8-15). `<` and `>` work only in instruction operands: in data they open and close a struct. `label+N` and `label-N` are hex byte offsets. `label+M` points at the marker `[::]` in a string; the extraction writes it only when a string type covers the file or part that holds `label`, else `label+N`. `block.label` is only for reading; the rebuild ignores the block name.
 
 `$&` never leaves its bank. It is correct only while both ends share one.
 

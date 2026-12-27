@@ -281,6 +281,21 @@ export class ReferenceManager {
   //   return { location: rewrite, label };
   // }
 
+  /**
+   * Start of the file of files.json or the part of blocks.json that holds a ROM location; -Infinity when none does,
+   * or in an isolated manager, whose locations count from the start of its file.
+   */
+  private containerStart(location: number): number {
+    if (this.namePrefix) return -Infinity;
+    const file = this.root.files?.find(f => f.start <= location && f.end > location);
+    if (file) return file.start;
+    for (const block of this.root.blocks ?? []) {
+      const part = block.parts.find(p => p.start <= location && p.end > location);
+      if (part) return part.start;
+    }
+    return -Infinity;
+  }
+
   public processClosestMatch( location: number, closestLocation: number ) : string {
     const offset = location - closestLocation;
     if(!offset) return '';
@@ -304,6 +319,10 @@ export class ReferenceManager {
 
         if (structDistance === 1) break;
       }
+
+      // A struct before the start of the file or part that holds closestLocation is the type of other data
+      // (a string table that ends just before a binary file), not of this one.
+      if (structName && structLocation! < this.containerStart(closestLocation)) structName = undefined;
 
       if (structName) {
         const { name, isSoft, isRaw } = RomProcessingConstants.stripMarkers(structName);
