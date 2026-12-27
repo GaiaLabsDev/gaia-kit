@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · evermore-R8, terranigma-R15 · rebuild, module member types
+A module member reference into a file, `!file+N` (hex, also `-N`), now builds: the rebuild splits the offset off the label and calls the member type's `write()` with `target.location` = the file's location plus N, and no `target.size`, as `&file+N` already worked. The extraction printed this form before; only the rebuild stopped on it with `Unknown label '!file+N'`. A plain `!label` builds as before (core guide 08, "Module member types").
+Run: the parked dry run of your Case (evermore us `sprite-bundles-1.json`, terranigma eu `c13-map-meta-pointers.json`). Expect: no `Unknown label '!...+N'`; the byte-exact test of the region passes.
+
 ## 2026-12-27 · metrics
 A fourth number, **Documented**: the share of mapped bytes whose routine, part or file has a name of its own, a part note above the floor (15 words or more, 5 words beyond its label, no TODO or `??`, not one of more than 10 notes that begin alike) and, in a routine of more than 16 instructions, a comment on one instruction of each 8. Block notes count nothing. It starts low in every game and says nothing about whether the notes are right (guide 04, "Documented"). The report is format 2 and lists the undocumented units, the largest first, and the thin notes; `audit` counts the notes below the floor. A drop only warns.
 Run: `npm run metrics <game> <region>`. Expect: `documented N %` in the first line, a `Documented` line with what the units miss, and the lists "Undocumented, the largest first" and "Thin notes".

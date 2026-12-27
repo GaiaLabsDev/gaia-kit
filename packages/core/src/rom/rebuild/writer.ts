@@ -432,16 +432,26 @@ export class RomWriter {
             for (let i = 0; i < op.operands.length; i++) processObject(op.operands[i], op, i);
             break;
           } else if (currentObj instanceof ModuleReference) {
-            // `!label`: the module member type writes the value. A label naming a file gives its size too
+            // `!label`: the module member type writes the value. A label naming a file gives its size too.
+            // `!label+N` / `!label-N` (hex): a place inside it, as for & references; no size then
             const ref = currentObj;
             let name = ref.label;
+            let offset = 0;
+            const opIx = RomWriter.indexOfAny(name, RomProcessingConstants.OPERATORS);
+            if (opIx > 0) {
+              const digits = name.substring(opIx + 1);
+              if (!/^[0-9A-Fa-f]+$/.test(digits)) throw new Error(`Invalid offset in '!${ref.label}' in ${block.label ?? block.file.name}: expected hex after ${name[opIx]}`);
+              offset = parseInt(digits, 16) * (name[opIx] === '-' ? -1 : 1);
+              name = name.substring(0, opIx);
+            }
             const dotIx = name.indexOf('.');
             if (dotIx > 0) name = name.substring(dotIx + 1);
             const upper = name.toUpperCase();
             const local = includeLookup[upper];
-            const location = local ? local.location : fileLookup[upper];
-            if (location === undefined) throw new Error(`Unknown label '!${ref.label}' in ${block.label ?? block.file.name}`);
-            const size = local ? undefined : fileSizes?.[upper];
+            const base = local ? local.location : fileLookup[upper];
+            if (base === undefined) throw new Error(`Unknown label '!${ref.label}' in ${block.label ?? block.file.name}`);
+            const location = base + offset;
+            const size = local || opIx > 0 ? undefined : fileSizes?.[upper];
             const bytes = ref.type.write({ location, size }, position, {
               part: { location: ref.part?.location ?? block.location },
               members: [],

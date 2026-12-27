@@ -163,11 +163,13 @@ export const db: DbGameRomModule = { /* ... */ memberTypes: { MapPointer: { size
 | `size` | Bytes in the ROM |
 | `target` | Type of what a reference leads to, for extraction (a struct or `Binary`); leave it out when the targets are parts or files already |
 | `read(rom, position, context)` | Extraction: `{ target }`, a ROM location written as `!label`, or a plain number |
-| `write(target, position, context)` | Rebuild of `!label`: the bytes, as they go in the ROM. `target.size` is the size of the file the label names. Throw for a target the game cannot reach |
+| `write(target, position, context)` | Rebuild of `!label`: the bytes, as they go in the ROM. `target.location` is where the label is in the ROM, `target.size` the size of the file the label names. Throw for a target the game cannot reach |
 | `encode(value)` | Optional: the bytes of a plain number (`#$0047`); without it a number is written little-endian |
 
 `context` holds `part.location` (the start of the blocks.json part that holds the value, so a table's start), `members` (extraction: the members of the struct read before it, numbers or `{ target }`), `pinned` (`pinnedLayout`), `memoryMode`, and `address(location)`, the CPU address the rebuild writes for a 3-byte pointer.
 
 Core cuts Binary data at a pointer's target only when it knows the target before it reads that data. A target with `target: 'Binary'` (or a built-in `@Binary`) that lies before its pointer gets no label, and the rebuild fails with `Unknown label '!chunk_008000.binary_00BBFD'`. Give such targets a `types` entry of `"Binary"`, in the same `blocks` spec as the op that types the pointers; the dry run lists the entries it needs, ready to copy.
+
+A target inside a file (a tile of a set, a palette of a group) gets a [rewrite](#rewritesjson) to the start of the file, as for `&` pointers. The extraction then prints `!file+N` (hex), and the rebuild calls `write()` with `target.location` = the file's location plus N, and no `target.size` (evermore-R8, terranigma-R15). `!file-N` works the same way. Do not split the file to give such a pointer a label.
 
 `!` is an error outside a struct member of a module type. Models: `games/robotrek/types/` in gaia-games (map-list pointers; a pinned build writes the game's count, others the plain address for a patched loader) and `games/brainlord/types/` (big-endian offsets counted over upper halves, sizes of files, counts).
