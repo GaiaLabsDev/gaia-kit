@@ -618,3 +618,17 @@ describe('Documented', () => {
         assert.doesNotMatch(metricsLine({ ...r, documented: old }), /documented/);
     }));
 });
+
+describe('raw blocks with references inside', () => {
+    test('a label or label+N after the start of a raw block counts; a stride shows when most distances agree', async () => {
+        const { innerReferences, strideOf } = await import('../src/metrics/inner-refs.ts');
+        assert.equal(strideOf([0xC, 0x18, 0x24, 0x30]), 0xC);
+        assert.equal(strideOf([3, 7, 20]), null);
+        const map = buildMap(input({ blocks: { g: { stats: { start: 0x100, end: 0x200, type: 'Word' }, hex: { start: 0x200, end: 0x300, type: 'Binary' }, code: { start: 0, end: 0x100, type: 'Code' } } } }));
+        const unit = (label: string, body: string[]) => ({ label, kind: 'code', fileName: 'f', leading: [], body: [label, ...body], subLabels: [], instructions: body.length, commented: 0 });
+        const units = [unit('main', ['  LDA stats+C,X', '  LDA stats+18', '  LDA stats+$24', '  LDA &stats', '  LDA stats+30 ; stats+99 in a comment', '  LDA hex']), { ...unit('words', []), body: ['words `the stats+4 of a text`'] }];
+        const tree = { root: '', files: new Map([['f', { name: 'f', rel: 'f.asm', group: 'g', scene: '', includes: [], units, lines: 0, hasBlockNoteText: false, bank: 0, oddLines: [] }]]), labels: new Map([['stats', { file: 'f', top: 'stats', sub: false, kind: 'data' }], ['hex', { file: 'f', top: 'hex', sub: false, kind: 'data' }]]), refs: [], duplicates: new Map() } as any;
+        const found = innerReferences(tree, map, new Map([['stats', 0x100], ['hex', 0x200]]));
+        assert.deepEqual(found.map(b => [b.name, b.refs, b.offsets, b.stride]), [['stats', 4, 4, 0xC]]);
+    });
+});

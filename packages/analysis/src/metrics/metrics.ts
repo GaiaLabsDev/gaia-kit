@@ -30,6 +30,8 @@ import { currentReviews, readReviews } from './review.ts';
 import { inlineTablesPath, readInlineTables } from './inline-tables.ts';
 import { readTraces, traceFiles, tracesDir } from './trace.ts';
 import { checkFillers } from './filler-check.ts';
+import { innerReferences } from './inner-refs.ts';
+import type { InnerReferences } from './inner-refs.ts';
 import { span } from '../lib/timing.ts';
 import type { FillerCheck } from './filler-check.ts';
 
@@ -71,7 +73,9 @@ export interface MetricsReport {
     /** `opaque` and `arrays` (map.ts) count as not mapped, like `binary`; reports before 2026-12-27 lack them */
     mapped: { bytes: number; of: number; binary: number; opaque?: number; arrays?: number };
     /** Entries of raw bytes of RAW_ARRAY_MIN bytes or more (Binary, opaque files, bare arrays): what the gate counts */
-    rawBlocks?: { min: number; count: number; bytes: number };
+    rawBlocks?: { min: number; count: number; bytes: number;
+        /** Raw blocks (not opaque files) that references land inside, after their start: records, not an array (inner-refs.ts) */
+        inner?: { count: number; bytes: number; refs: number } };
     /** `bytes` is the sum of the four `by` numbers. The accuracy is bytes / (mapped.bytes + opaque + arrays): `accuracyOf` */
     verified: { bytes: number; byTrace: number; byReference: number; byCheck: number; byReview: number; byTwin?: number; disputed: number };
     /** The region whose verified bytes count here where this one has the same bytes or code (`byTwin`), or why not */
@@ -94,6 +98,8 @@ export interface MetricsReport {
         unreferencedData: Omit<Finding, 'why'>[];
         /** The largest raw blocks; `rawBlocks` has the totals */
         rawBlocks?: RawBlock[];
+        /** Raw blocks with references inside, the most referenced first */
+        rawInner?: InnerReferences[];
         /** Filler with more than one byte value, which counts as Binary: those without a check that passes */
         mixedFillers: string[];
         /** Every filler with more than one byte value, and whether its `Checked filler:` note passes (filler-check.ts) */
@@ -270,7 +276,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     }));
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, textDelimiters: strings.map(s => s.delimiter) };
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, textDelimiters: strings.map(s => s.delimiter), offsets };
 }
 
 /**
@@ -308,7 +314,8 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters } = await span('evidence', () => evidenceOf(project, options));
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters, offsets } = await span('evidence', () => evidenceOf(project, options));
+    const inner = span('inner references', () => innerReferences(tree, map, offsets));
     const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
 
     // ---- bytes, by evidence and by group
@@ -373,7 +380,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         core: options.core ?? { version: null, build: null }, rom: { sha1, size: rom.length },
         stage: hasStarted(map) ? 'started' : 'setup', test: options.test ?? null,
         mapped: { bytes: map.mapped, of: rom.length, binary: map.binary, opaque: map.opaque, arrays: map.arrays },
-        rawBlocks: { min: RAW_ARRAY_MIN, count: map.rawBlocks.length, bytes: map.rawBlocks.reduce((n, b) => n + b.bytes, 0) },
+        rawBlocks: { min: RAW_ARRAY_MIN, count: map.rawBlocks.length, bytes: map.rawBlocks.reduce((n, b) => n + b.bytes, 0), inner: { count: inner.length, bytes: inner.reduce((n, b) => n + b.bytes, 0), refs: inner.reduce((n, b) => n + b.refs, 0) } },
         verified: { bytes: by[TRACE] + by[REFERENCE] + by[CHECK] + by[REVIEW] + by[TWIN], byTrace: by[TRACE], byReference: by[REFERENCE], byCheck: by[CHECK], byReview: by[REVIEW], byTwin: by[TWIN], disputed: by[DISPUTED] },
         twin,
         documented: { ...documented.count, named, described, reviewed: { bytes: reviewedBytes.person + reviewedBytes.agent, people: reviewedBytes.person, agents: reviewedBytes.agent } },
@@ -383,6 +390,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             disputed: evidence.disputed, unfit: evidence.unfit, conflicts,
             unreferencedData: evidence.unreferenced.slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
             rawBlocks: map.rawBlocks.slice(0, RAW_BLOCKS_MAX),
+            rawInner: inner.slice(0, RAW_BLOCKS_MAX),
             mixedFillers: map.mixed,
             ...(map.fillerChecks.length ? { fillerChecks: map.fillerChecks } : {}),
             undocumented: documented.undocumented, thinNotes: documented.thinNotes, onlyName: documented.onlyName,
@@ -413,7 +421,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     const v = r.verified, d = r.documented, out = [
         `${r.game} ${r.region}: ${metricsLine(r)}`,
         `  Mapped     ${percent(r.mapped.bytes, r.mapped.of).padStart(7)}  ${r.mapped.bytes} of ${r.mapped.of} bytes have a type that says what they are; ${r.mapped.binary} are Binary${r.mapped.opaque ? `, ${r.mapped.opaque} in files whose type reads as Binary` : ''}${r.mapped.arrays ? `, ${r.mapped.arrays} in bare Byte or Word arrays of ${r.rawBlocks?.min ?? RAW_ARRAY_MIN} bytes or more` : ''}`,
-        ...(r.rawBlocks?.count ? [`  Raw blocks ${String(r.rawBlocks.count).padStart(7)}  entries of ${r.rawBlocks.min} bytes or more that print as hex or as bare numbers, ${r.rawBlocks.bytes} bytes. A finished region has none`] : []),
+        ...(r.rawBlocks?.count ? [`  Raw blocks ${String(r.rawBlocks.count).padStart(7)}  entries of ${r.rawBlocks.min} bytes or more that print as hex or as bare numbers, ${r.rawBlocks.bytes} bytes${r.rawBlocks.inner?.count ? `; ${r.rawBlocks.inner.count} of them have ${r.rawBlocks.inner.refs} references inside` : ''}. A finished region has none`] : []),
         `  Accuracy   ${percent(v.bytes, accuracyBase(r)).padStart(7)}  of those${r.mapped.opaque || r.mapped.arrays ? ' and the opaque files and bare arrays, which count as not verified' : ''}: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review${v.byTwin ? `, ${v.byTwin} by the twin in ${(r.twin as { with: string }).with}` : ''}; ${v.disputed} disputed`,
         `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels`,
         `  Described  ${percent(d.described.routines, d.described.ofRoutines).padStart(7)}  ${d.described.routines} of ${d.described.ofRoutines} routines have a note, and ${d.described.blocks} of ${d.described.ofBlocks} blocks`,
@@ -441,6 +449,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
         if (total > shown.length) out.push(`    ... ${total - shown.length} more (${items.length < total ? `the report keeps the first ${items.length}; --top=N shows up to those` : '--top=N, --json=<path>'})`);
     };
     list(`Raw blocks, the largest first: type them for what they are (a struct, code, text, a file type that says what it holds)`, (r.lists.rawBlocks ?? []).map(b => ({ name: `${b.name} ${b.type}`, at: b.at, bytes: b.bytes })), r.rawBlocks?.count ?? 0);
+    list(`Raw blocks that references land inside: records, not an array. Cut them at those offsets, or type the struct; a stride is the likely record size`, (r.lists.rawInner ?? []).map(b => ({ name: `${b.name} ${b.type}`, at: b.at, bytes: b.bytes, why: `${b.refs} reference${b.refs === 1 ? '' : 's'} to ${b.offsets} offset${b.offsets === 1 ? '' : 's'} inside${b.stride ? `, stride ${b.stride}` : ''}` })), r.rawBlocks?.inner?.count ?? 0);
     list('Disputed: the bytes speak against the type', r.lists.disputed);
     list('Reached, but the range does not fit the type', r.lists.unfit);
     list('Names that mean something else in the other region', r.lists.conflicts);
