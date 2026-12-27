@@ -11,6 +11,8 @@ Turns what [`@gaialabs/core`](../core) decodes from a ROM into something a perso
 | `toFloats`, `waveform` | The values of a `sample` view | Values for Web Audio, and the outline of a sound as numbers |
 | `extended`, `paintSample` | A `sample` view | The sound at any length, with its loop repeated, and its outline as a `Picture` |
 | `SoundChip` | A sound program, songs and samples from a ROM | What the console plays, as a stream of two channels at `CHIP_RATE` (32,000 a second) |
+| `Board.seasoning`, `seasoned` | A scene, or several, and a sheet | The palette of each tile as the game uses it, for `paintTiles` |
+| `Board.paintDrawings` | A `sprites` view and a scene that loads it | All figures side by side as a `Picture` |
 | `encodePng`, `scaled` | A `Picture` | The bytes of a PNG file (async: it packs with `CompressionStream`), and a larger copy |
 
 ```ts
@@ -23,6 +25,20 @@ if (view.format === 'indexed-image') {
     context.putImageData(new ImageData(data, width, height), 0, 0);
 }
 ```
+
+### Coloring a sheet as in the game
+
+A sheet does not say which of its tiles belongs to which palette. Something else in the ROM does: metatiles for a background, sprite frames for figures. `paintTiles` therefore takes a rule, a `TilePalette`: for a tile, the number of a palette row, or a row of other colors. Any function will do. `seasoned` makes one from what the scenes of the game do:
+
+```ts
+import { Board, paintTiles, seasoned } from '@gaialabs/view';
+
+const boards = scenes.map(scene => new Board(scene, views));        // the scenes that load the sheet
+const rule = seasoned(boards.map(b => b.seasoning(sheetFile)), sheet.width / 8, sheet.tile.count);
+if (rule) picture = paintTiles(sheet, boards[0], rule.palette);     // rule.known: how many tiles have their real palette
+```
+
+A tile of 8 x 8 pixels is the unit, also for sprites of 16 x 16: those are four tiles with one palette. When a scene uses a tile with several palettes, the most used one counts. A tile that no scene uses takes the palette of the nearest one in the sheet; `rule.isKnown(tile)` tells the two apart.
 
 ### Playing a sample
 

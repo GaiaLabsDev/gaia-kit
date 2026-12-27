@@ -100,7 +100,7 @@ export async function runRender(project: Project, names: string[], o: RenderOpti
         if (!picture) { console.error(`${job.name}: ${job.spec.codec} gives a ${(view as { format: string }).format}, which render cannot draw. Draw it with Board of @gaialabs/view in a script`); ok = false; continue; }
         const path = single ? o.out! : join(folder, `${job.name}.png`);
         writeFileSync(path, await encodePng(scaled(picture, o.scale ?? 2)));
-        const size = view.format === 'indexed-image' ? `${view.tile.count} tiles, ${view.bpp}bpp` : view.format === 'palette' ? `${view.rgb.length / 3} colors` : view.format === 'sample' ? `${view.pcm.length} values, ${(view.pcm.length / view.rate).toFixed(2)} s at ${view.rate} Hz, ${!view.repeats ? 'stops' : view.loopStart === undefined ? 'repeats, but from where is not known' : `repeats from ${view.loopStart}`}` : `${view.width} x ${view.height} cells`;
+        const size = view.format === 'indexed-image' ? `${view.tile.count} tiles, ${view.bpp}bpp` : view.format === 'palette' ? `${view.rgb.length / 3} colors` : view.format === 'sample' ? `${view.pcm.length} values, ${(view.pcm.length / view.rate).toFixed(2)} s at ${view.rate} Hz, ${!view.repeats ? 'stops' : view.loopStart === undefined ? 'repeats, but from where is not known' : `repeats from ${view.loopStart}`}` : view.format === 'sprites' ? `${view.drawings.length} drawings` : `${view.width} x ${view.height} cells`;
         console.log(`${job.name}: ${job.spec.codec}, ${size}${view.rest?.length ? `, ${view.rest.length} bytes left over` : ''} -> ${relative(process.cwd(), path) || path}`);
     }
     return ok;

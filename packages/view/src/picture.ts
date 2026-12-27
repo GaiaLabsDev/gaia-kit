@@ -18,12 +18,17 @@ function put(out: Picture, x: number, y: number, pixel: number, from: number, { 
     if (c + 2 >= rgb.length) return;
     out.data[to] = rgb[c]; out.data[to + 1] = rgb[c + 1]; out.data[to + 2] = rgb[c + 2]; out.data[to + 3] = 255;
 }
-/** @param row the palette row of each tile */
-export function paintTiles(image: IndexedImageView, colors: Colors, row: (tile: number) => number): Picture {
+/**
+ * Gives a tile its colors: a palette row, or a row of other colors than those of the sheet. `seasoned` makes one from
+ * what the scenes of a game do with a sheet; any other rule will do too.
+ */
+export type TilePalette = (tile: number) => number | { colors: Colors; row: number };
+/** Draws a sheet. @param palette the palette of each tile */
+export function paintTiles(image: IndexedImageView, colors: Colors, palette: TilePalette): Picture {
     const out = blank(image.width, image.height), { width: w, height: h, count } = image.tile, across = image.width / w, size = 1 << image.bpp;
     for (let tile = 0; tile < count; tile++) {
-        const left = tile % across * w, top = Math.floor(tile / across) * h, from = row(tile) * size;
-        for (let y = top; y < top + h; y++) for (let x = left; x < left + w; x++) put(out, x, y, image.pixels[y * image.width + x], from, colors);
+        const left = tile % across * w, top = Math.floor(tile / across) * h, own = palette(tile), use = typeof own === 'number' ? { colors, row: own } : own, from = use.row * size;
+        for (let y = top; y < top + h; y++) for (let x = left; x < left + w; x++) put(out, x, y, image.pixels[y * image.width + x], from, use.colors);
     }
     return out;
 }
