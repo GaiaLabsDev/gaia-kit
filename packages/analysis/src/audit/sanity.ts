@@ -43,6 +43,8 @@ export interface SanityReport { checks: SanityCheck[]; counts: Record<string, nu
 const FLOW = /^\s+(?:JSR|JSL|JMP|JML|BRA|BRL|BCC|BCS|BEQ|BNE|BMI|BPL|BVC|BVS)\s+\$?[&@]?(?:\w+\.)?([A-Za-z_]\w*)\s*(?:;|$)/;
 /** Instructions after which the next byte is not reached by falling through */
 const ENDS_FLOW = /^(?:RTS|RTL|RTI|JMP|JML|BRA|BRL|STP|WAI)$/;
+/** A part type that is a table of pointers or banks: its entries are addresses, whatever type they point to */
+const POINTERS = /^[&@^*]/;
 const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
 
 /** Whether a record of this type can hold code of its own: then code inside its part is expected */
@@ -135,7 +137,8 @@ export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStruc
     for (const file of tree.files.values()) for (const unit of file.units) {
         const at = unit.kind === 'code' ? offsetOf(unit.label) : undefined, part = at === undefined ? null : partAt(at);
         if (at === undefined || !part || part.start === at || part.type === 'Binary') continue;
-        if (!withCode.has(part.type)) withCode.set(part.type, reachesCode(part.type, structs));
+        // a table of pointers (`&Code`, `@actor`) holds addresses, never the records or the code they point to (iog-F2)
+        if (!withCode.has(part.type)) withCode.set(part.type, !POINTERS.test(part.type) && reachesCode(part.type, structs));
         if (withCode.get(part.type)) continue;
         const w = wide.get(part);
         if (w) { w.first = Math.min(w.first, at); w.count++; } else wide.set(part, { first: at, count: 1 });
@@ -164,7 +167,7 @@ export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStruc
             why: 'The name is the first thing a reader believes. It says which decision was changed and never finished.',
             fix: 'Decide which one is right by reading. Then give the routine or the table a name that says what it does.' },
         { id: 'runs-on', level: 'wrong', what: 'data part(s) that run on into code', hits: [...wide].map(([p, w]) => ({ at: p.start, label: p.name, text: `${p.type}, ${p.end - p.start} bytes; code from ${hex(w.first)}, ${w.count} routine(s) in it` })),
-            why: 'The table ends where its last entry ends, not where the next known part starts. The map claims code is a table.',
+            why: 'The table ends where its last entry ends, not where the next known part starts. The map claims code is a table. A table of pointers to code (`&Code`) counts too: it holds addresses, not the code.',
             fix: 'End the part at its last entry (`split-part`), and type the rest Code.' },
         { id: 'binary-in-code', level: 'read', what: 'Binary entr(ies) of types.json inside a Code part, after an instruction that does not end the flow', hits: binaryInCode,
             why: 'The code before runs on into these bytes, so they are most likely code that a log did not see run, printed as hex.',

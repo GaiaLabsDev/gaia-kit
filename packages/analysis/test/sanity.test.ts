@@ -56,6 +56,12 @@ test('a table that runs on into code is wrong, unless its records hold code', ()
     assert.deepEqual(hits(sanity(asm, [part('word_000000', 0, 40, 'actor')], { structs: { actor: { types: ['Byte', 'Code'] } } }), 'runs-on'), []);
     assert.equal(reachesCode('&list', { list: { types: ['item'] }, item: { types: ['item', 'Word'] } }), false, 'a type that holds itself ends');
     assert.equal(reachesCode('base', { base: {}, variant: { parent: 'base', types: ['&Code'] } }), true, 'a variant counts');
+
+    // a table of pointers to code holds addresses: code after its entries is no part of it (iog-F2)
+    const table = 'DialogStringCommandTable [\n  &code_000004   ;00\n  &code_000004   ;01\n]\n\ncode_000004 {\n    RTS ; {4}\n}\n';
+    assert.deepEqual(hits(sanity(table, [part('DialogStringCommandTable', 0, 40, '&Code')]), 'runs-on'), [0]);
+    assert.deepEqual(hits(sanity(table, [part('DialogStringCommandTable', 0, 40, '@Code')]), 'runs-on'), [0]);
+    assert.deepEqual(hits(sanity(table, [part('DialogStringCommandTable', 0, 4, '&Code'), part('code_000004', 4, 40, 'Code')]), 'runs-on'), []);
 });
 
 test('types entries that do nothing: no label, or a label only they make', () => {
