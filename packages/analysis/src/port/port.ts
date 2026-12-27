@@ -17,7 +17,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { opcodeTable } from '../lib/overruns.ts';
 import { labelOpeners } from '../lib/notes-common.ts';
-import { buildMap, isRawType, readMapInput } from '../metrics/map.ts';
+import { buildMap, isBareArray, isRawType, readMapInput } from '../metrics/map.ts';
 import type { MapEntry, MapInput } from '../metrics/map.ts';
 import type { Project } from '../project.ts';
 
@@ -316,9 +316,15 @@ export function port(from: PortSide & { region: string }, to: PortSide & { regio
         const inside = what === 'part' && !there ? holderOf(s, e) : null;
         // a cut only where the extract prints a label: an instruction or entry starts there, and its name stays
         const cuttable = (at: number) => at === inside!.start || at === inside!.end || (labelsNow.has(at) && !taken.has(labelsNow.get(at)!));
-        // only data is cut: a cut of code may change how the rest of the routine reads (the state at a part start), which
-        // the dry run of `blocks` refuses; that cut is for the agent, who reads it
-        if (inside && inside.type !== 'Code' && (inside.type === u.type || isRawType(inside.type)) && cuttable(s) && cuttable(e)) {
+        /** Why the extract gives no cut at `at`: no label there, or its label is the name of another part already */
+        const noCut = (at: number, end: string) => labelsNow.has(at) ? `the label ${labelsNow.get(at)} at its ${end} ${hex(at)} is the name of another part there` : `the extract prints no label at its ${end} ${hex(at)}`;
+        // no Code part is cut: a cut of code may change how the rest of the routine reads (the state at a part start), which
+        // the dry run of `blocks` refuses; that cut is for the agent, who reads it. Any other part is cut where the extract
+        // prints a label at both ends, and the piece takes the type of the base (Code out of an actor-def, iog-F5). A table
+        // of pointers or numbers is cut only for a unit of its own type: what stays of it would be read as entries
+        const table = (t: string) => /^[&@*^~]/.test(t) || isBareArray(t);
+        const typeFits = !!inside && (inside.type === u.type || isRawType(inside.type) || !table(inside.type));
+        if (inside && inside.type !== 'Code' && typeFits && cuttable(s) && cuttable(e)) {
             // one part of the other region holds it: cut it out, then type it
             const was = `${inside.name} ${hex(inside.start)}-${hex(inside.end)}`;
             let piece = inside;
@@ -329,7 +335,7 @@ export function port(from: PortSide & { region: string }, to: PortSide & { regio
             add({ class: 'exact', what, base: `${u.name} (${u.type})`, from: u.start, to: s, detail: `cut out of ${was}${by}` });
         } else if (!there) {
             const covering = overlapping(s, e).map(p => `${p.name} ${hex(p.start)}-${hex(p.end)}`);
-            const why = inside?.type === 'Code' ? `found at ${hex(s)}${by}, inside the code part ${inside.name} ${hex(inside.start)}-${hex(inside.end)}: cut it with split-part if it is a unit of its own there` : inside ? `found at ${hex(s)}${by}, inside ${inside.name} (${inside.type}), but the extract has no label where it would be cut` : `found at ${hex(s)}${by}, but the ${what}s there are cut otherwise: ${covering.slice(0, 3).join(', ') || 'none'}`;
+            const why = inside?.type === 'Code' ? `found at ${hex(s)}${by}, inside the code part ${inside.name} ${hex(inside.start)}-${hex(inside.end)}: cut it with split-part if it is a unit of its own there` : inside ? `found at ${hex(s)}${by}, inside ${inside.name} (${inside.type}), but ${!cuttable(s) ? noCut(s, 'start') : !cuttable(e) ? noCut(e, 'end') : `it is a table of other entries: what stays of it around a cut would be read as entries; end the table at its last entry first`}` : `found at ${hex(s)}${by}, but the ${what}s there are cut otherwise: ${covering.slice(0, 3).join(', ') || 'none'}`;
             add({ class: 'conflict', what, base: `${u.name} (${u.type})`, from: u.start, to: s, detail: why });
         } else if (there.type === u.type) { add({ class: 'same', what, base: u.name, from: u.start, to: s, detail: there.name }); if (what === 'part') partName(u, s, there.name); }
         else if (isRawType(there.type)) {
@@ -412,9 +418,14 @@ export function readNames(gameDir: string, region: string): Map<number, string> 
     return names;
 }
 
-/** The labels a tagged extract prints, by file offset: a label with the offset in its name, or the first tagged line after it */
-export function extractLabels(dir: string): Map<number, string> {
-    const labels = new Map<number, string>();
+/**
+ * The labels a tagged extract prints, by file offset: a label with the offset in its name, a label whose next line is
+ * tagged (blank lines and comments between), and a name of names/ (`names`, file offset -> name) that the extract
+ * prints as a label. A label of a struct (`gw82_wall_spear [` then `actor-def < ... {`) has no tag of its own: its
+ * offset comes from names/, never from a tagged line further down (iog-F5).
+ */
+export function extractLabels(dir: string, names: Map<number, string> = new Map()): Map<number, string> {
+    const labels = new Map<number, string>(), printed = new Set<string>();
     if (!existsSync(dir)) return labels;
     const LABEL = new RegExp(`^(?:(\\w+) [${labelOpeners()}]|\\s{2}(\\w+):)`), TAG = /;\s*\{(\d+)\}/;
     for (const f of readdirSync(dir, { recursive: true, withFileTypes: true })) {
@@ -424,13 +435,17 @@ export function extractLabels(dir: string): Map<number, string> {
             const l = LABEL.exec(line);
             if (l) {
                 const name = l[1] ?? l[2], g = /_([0-9A-F]{6})$/.exec(name);
+                printed.add(name);
                 if (g) { labels.set(parseInt(g[1], 16), name); pending = null; } else pending = name;
                 continue;
             }
-            const t = pending && TAG.exec(line);
-            if (t) { labels.set(Number(t[1]), pending!); pending = null; }
+            if (!pending) continue;
+            const t = TAG.exec(line);
+            if (t) { labels.set(Number(t[1]), pending); pending = null; }
+            else if (line.trim() && !line.trim().startsWith(';')) pending = null;
         }
     }
+    for (const [at, name] of names) if (printed.has(name) && !labels.has(at)) labels.set(at, name);
     return labels;
 }
 
@@ -452,7 +467,7 @@ const CLASSES: [PortClass, string][] = [
 export function portSide(p: Project, labels: boolean): PortSide & { region: string } {
     const rom = new Uint8Array(readFileSync(p.romPath())), read = (f: string) => existsSync(join(p.dbDir, f)) ? JSON.parse(readFileSync(join(p.dbDir, f), 'utf-8')) : {};
     const opcodes = opcodeTable(p.core.snes.addressingModes as any);
-    return { region: p.region, rom, map: readMapInput(p.game!.folder, p.region, rom.length), overrides: read('overrides.json'), names: readNames(p.game!.folder, p.region), ...(labels ? { labels: extractLabels(p.extractedDir) } : { addresses: addressMask(p.extractedDir, rom, opcodes) }) };
+    return { region: p.region, rom, map: readMapInput(p.game!.folder, p.region, rom.length), overrides: read('overrides.json'), names: readNames(p.game!.folder, p.region), ...(labels ? { labels: extractLabels(p.extractedDir, readNames(p.game!.folder, p.region)) } : { addresses: addressMask(p.extractedDir, rom, opcodes) }) };
 }
 
 /** The command: compares, prints the classes, writes the specs and the diff it was asked for */
