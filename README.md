@@ -69,7 +69,7 @@ In gaia-games, `npm run compare <game> <region>` then shows what a change to cor
 
 ## Release
 
-For maintainers. Each package has its own version.
+For maintainers. Each package has its own version. An agent can write the text and propose the version: ask it to follow "Prepare a release" in [AGENTS.md](AGENTS.md#prepare-a-release). `npm start` lists what is due.
 
 1. Commit your work on `dev`. Run `npm run release:notes`: it shows what the changelog of each package would say, from the `Change-<package>:` lines of the commits since its last release (AGENTS.md, "Change notes"), and which commits have no note. To say it differently, write the whole text under `## Unreleased` in the `CHANGELOG.md` of the package and commit that: it is then used in place of the notes. The website shows the changelog of a release as [news](https://gaialabsdev.github.io/news/).
 2. `npm run release core patch` (or `view`, `analysis`; or `minor`, `major`, a version, or nothing to keep the version). It sets the version, builds, and runs the tests. For core it also runs the byte-exact test of every region in `../gaia-games` (`GAIA_GAMES` names another place), which needs your ROMs. Then it writes `releases/<package>.json` and commits. If something fails, nothing changes.

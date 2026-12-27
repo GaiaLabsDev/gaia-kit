@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { changelogWith, changeNotes, folderId, nextVersion, notesFor, notesSince, raiseDependents, refusal, releaseStates, showNotes, tag } from '../scripts/release.mjs';
+import { changelogWith, changeNotes, dueLines, folderId, nextVersion, notesFor, notesSince, raiseDependents, refusal, releaseStates, showNotes, tag } from '../scripts/release.mjs';
 
 test('a report counts only for the folder and version it was made with, and core needs its games', t => {
     const root = mkdtempSync(join(tmpdir(), 'gaia-kit-test-'));
@@ -69,6 +69,13 @@ test('change notes come from the commits since the last release of the package',
     const since = notesSince(root, 'core');
     assert.deepEqual(since.notes, ['From a branch']);
     assert.deepEqual(since.silent.map(s => s.slice(8)), ['quiet repair']);
+    // One note waits 14 days, five do not
+    const day = 86_400_000;
+    assert.deepEqual(dueLines(root, ['core', 'view']), []);
+    assert.match(dueLines(root, ['core', 'view'], Date.now() + 15 * day).join(), /^core .*release due \(a change note from \d{4}-\d\d-\d\d\)$/);
+    for (const x of ['1', '2', '3', '4']) commit('core', 'more\n\nChange-core: ' + x, 'packages/core/b.ts');
+    assert.match(dueLines(root, ['core', 'view']).join(), /release due \(5 change notes\)$/);
+    git('reset', '-q', '--hard', 'HEAD~4');
     const said = [];
     showNotes(root, ['core'], text => said.push(text));
     assert.match(said.join('\n'), /core\n- From a branch\n\n {2}Commits without a note:\n {4}\w{7} quiet repair$/);

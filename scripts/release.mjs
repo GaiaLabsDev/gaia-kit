@@ -147,19 +147,20 @@ export function changeNotes(message, id) {
 }
 
 /** What the commits since the last release of a package say about it: { first, notes, silent }. `silent` are those that change
- * its folder and have a note for no package, the newest first; `first` is true when it was never released from here */
+ * its folder and have a note for no package, the newest first; `first` is true when it was never released from here; `oldest` is the date of the oldest note */
 export function notesSince(root, id) {
     const last = git(root, ['log', '-1', '--format=%H', '--', reportPath(id)]), notes = new Set(), silent = [];
+    let oldest = null;
     if (!last) return { first: true, notes: [], silent };
     const touching = new Set(git(root, ['log', '--format=%H', '--no-merges', `${last}..HEAD`, '--', `packages/${id}`]).split('\n'));
-    for (const entry of git(root, ['log', '--format=%H%x00%B%x01', `${last}..HEAD`]).split('\x01')) {
-        const [hash, message] = entry.trim().split('\x00');
+    for (const entry of git(root, ['log', '--format=%H%x00%cI%x00%B%x01', `${last}..HEAD`]).split('\x01')) {
+        const [hash, date, message] = entry.trim().split('\x00');
         if (!message) continue;
-        for (const note of changeNotes(message, id)) notes.add(note);
+        for (const note of changeNotes(message, id)) { notes.add(note); if (!oldest || Date.parse(date) < Date.parse(oldest)) oldest = date; }
         const subject = message.split('\n')[0];
         if (touching.has(hash) && !/^Release \w+ \d/.test(subject) && !PACKAGES.some(p => changeNotes(message, p).length)) silent.push(`${hash.slice(0, 7)} ${subject}`);
     }
-    return { first: false, notes: [...notes], silent };
+    return { first: false, notes: [...notes], silent, oldest };
 }
 
 const UNRELEASED = /^## Unreleased[ \t]*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m;
@@ -188,6 +189,26 @@ export function notesFor(id, version, text, { first, notes, silent }, internal) 
     throw new Error(`no release: nothing says what changes in ${id} for the people who use it.${silent.length ? `\n  Commits without a note:\n    ${silent.join('\n    ')}` : ''}
   Write it under "## Unreleased" in packages/${id}/CHANGELOG.md and commit that. If nothing changes for them: npm run release ${id} ... -- --internal`);
 }
+
+/** When a release is due: this many change notes, or one that has waited this many days */
+const DUE = { notes: 5, days: 14 };
+
+/** Why the next release of a package is due, or null: [reasons]. A script says when, so that no agent has to judge it. A release that
+ * was never made from here is not proposed: the first one is by hand. @param now milliseconds, for tests */
+export function releaseDue(root, id, now = Date.now()) {
+    const path = join(root, 'packages', id, 'CHANGELOG.md'), { first, notes, oldest } = notesSince(root, id), reasons = [];
+    if (first) return null;
+    if (unreleased(existsSync(path) ? readFileSync(path, 'utf-8') : '')) reasons.push('its text is ready');
+    if (notes.length >= DUE.notes) reasons.push(`${notes.length} change notes`);
+    else if (notes.length && now - Date.parse(oldest) > DUE.days * 86_400_000) reasons.push(`a change note from ${oldest.slice(0, 10)}`);
+    return reasons.length ? reasons : null;
+}
+
+/** "core 1.1.1: release due (5 change notes)" for each that is due */
+export const dueLines = (root, ids, now) => ids.flatMap(id => {
+    const reasons = releaseDue(root, id, now);
+    return reasons ? [`${id} ${readJson(join(root, reportPath(id))).version}: release due (${reasons.join('; ')})`] : [];
+});
 
 /** `npm run release:notes`: the section of the next release of each package as it stands, to read before a release */
 export function showNotes(root, ids, say = console.log) {

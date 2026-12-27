@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PACKAGES } from './release.mjs';
+import { dueLines, PACKAGES } from './release.mjs';
 import { claimBranch, parseRequests, requestGroup } from './requests.mjs';
 import { feedbackAnswers, parseFeedback } from '../packages/analysis/src/plans/plans.ts';
 
@@ -18,6 +18,12 @@ export function gamesFolder(root, env = process.env) {
     if (env.GAIA_GAMES) return resolve(root, env.GAIA_GAMES);
     const common = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir');
     return resolve(common ? join(common, '..') : root, '../gaia-games');
+}
+
+/** The releases that are due, here and in gaia-games, whose own script says which. An older one there does not know `due` */
+export function releasesDue(root, games, run = spawnSync) {
+    const script = join(games, 'scripts/release.mjs'), there = existsSync(script) ? run(process.execPath, [script, 'due'], { cwd: games, encoding: 'utf-8' }) : null;
+    return [...dueLines(root, PACKAGES), ...(there?.status === 0 ? there.stdout.split(/\r?\n/).filter(Boolean) : [])];
 }
 
 /** The open entries ("- [ ]") of every local/<game>/plans/requests.md, parsed (scripts/requests.mjs) */
@@ -113,6 +119,8 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
         console.log(`  ${GROUPS[group]}`);
         for (const r of rs) console.log(`    ${(r.id ?? r.game).padEnd(16)} ${group === 'claimed' ? `[${claimBranch(r)}] ` : ''}${r.words.length ? `{${r.words.join(' ')}} ` : ''}${r.title}`);
     }
+    const due = releasesDue(root, games);
+    if (due.length) console.log(`\nReleases that are due: only when User asks for one, follow "Prepare a release" in AGENTS.md. Name them in your answer\n${due.map(l => `  ${l}`).join('\n')}`);
     const { tools, user } = feedbackFor(openFeedback(games));
     console.log(tools.length ? '\nFeedback of the mapping agents: answer each with npm run feedback <game> -- kit F<n> <answer> "<text>" (AGENTS.md, "Feedback")' : '\nNo open feedback for the tools agent in local/<game>/plans/feedback.md');
     for (const f of tools) console.log(feedbackLine(f));
