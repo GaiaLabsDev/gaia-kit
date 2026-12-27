@@ -250,6 +250,8 @@ export async function loadGameProject(folder: string, options: GameProjectOption
 
     const load = async () => (await core.loadGameFolder(folder, region, { allowCode: true })).module;
     const module = await load();
+    // the readers of the extract must know which delimiters may follow a label, as for gaia.config.ts (rs1-R16, rs1-R18)
+    addStringDelimiters(Object.values<{ delimiter?: unknown }>((module.strings ?? {}) as Record<string, { delimiter?: unknown }>).map(t => t?.delimiter));
     const memoryMode = module.config.memoryMode as MemoryMode;
     const show = (path: string) => relative(root, path).split(sep).join('/');
     const dbDir = join(folder, 'regions', region), baseromDir = join(folder, 'patches', region);

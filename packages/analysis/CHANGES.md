@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · rs1-R18, terranigma-R16 · string delimiters
+rs1-R16 gave the delimiters of `stringTypes.json` to the readers of the extract only for `gaia.config.ts` projects and for `blocks`. With `--game` (every game in gaia-games) `audit`, `audit --sanity`, `names`, `merge` and `port` still knew only `` ` ``, `~` and `|`: a label followed by another delimiter (`¦`, `§`) was a stray column-0 line, and its offset had no label. Now they read the delimiters of the region's string types with `--game` too.
+Run: `npm run audit -- --game=rs1 --region=jp`. Expect: no "unexpected column-0 lines ... staff_roll_text ¦". With a string type whose delimiter is `§`, `audit --sanity` reports no `stale-types` "no label there" at its labels.
+
 ## 2026-12-27 · metrics
 A fourth number, **Documented**: the share of mapped bytes whose routine, part or file has a name of its own, a part note above the floor (15 words or more, 5 words beyond its label, no TODO or `??`, not one of more than 10 notes that begin alike) and, in a routine of more than 16 instructions, a comment on one instruction of each 8. Block notes count nothing. It starts low in every game and says nothing about whether the notes are right (guide 04, "Documented"). The report is format 2 and lists the undocumented units, the largest first, and the thin notes; `audit` counts the notes below the floor. A drop only warns.
 Run: `npm run metrics <game> <region>`. Expect: `documented N %` in the first line, a `Documented` line with what the units miss, and the lists "Undocumented, the largest first" and "Thin notes".
