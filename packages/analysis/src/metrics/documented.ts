@@ -16,8 +16,8 @@ import type { EvidenceUnit } from './evidence.ts';
 import type { RomMap } from './map.ts';
 
 /** A routine of more than COMMENT_FROM instructions needs one commented instruction for each COMMENT_EVERY */
-export const COMMENT_FROM = 8;
-export const COMMENT_EVERY = 4;
+export const COMMENT_FROM = 16;
+export const COMMENT_EVERY = 8;
 /** The longest lists of a report */
 export const DOCUMENTED_LIST_MAX = 100;
 

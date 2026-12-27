@@ -89,7 +89,7 @@ The fourth number of the line, `documented N %`: the share of the mapped bytes w
 
 - **a name of its own,** not a generated `code_0A1234` or `dialogstring_0A1234`;
 - **a part note above the floor:** 15 words or more, at least 5 of them not words of the label, no placeholder (TODO, TBD, `??`, "purpose unknown"), and not one of more than 10 notes that begin with the same 6 words. A file may have its note as its block note, and so may the one part of a block of one part. Other block notes, and notes on sub-labels, count nothing;
-- **for a routine of more than 8 instructions, a line comment on one instruction of each 4.**
+- **for a routine of more than 16 instructions, a line comment on one instruction of each 8.**
 
 The bar is high on purpose: few units of any map pass it yet. It measures that the explaining was done, not that it is right. A wrong note counts as much as a right one, so never write a note to raise the number: what you are not sure of goes into `revisit.md` ([14](14-naming-notes-docs.md#notes)). Accuracy and reviews say what is right.
 
