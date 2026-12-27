@@ -509,6 +509,28 @@ describe('blocks: a block named like its only part', () => {
         } finally { r.cleanup(); }
     });
 
+    test('a part that an earlier operation renamed is refused with that operation and its new name (iog-F4)', async () => {
+        const r = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'binary_009C72' },
+            { op: 'type', part: 'binary_009C72', type: 'Code' },
+            { op: 'split-part', part: 'binary_009C72', at: 40060, name: 'binary_009C7C' },
+        ]);
+        try {
+            assert.deepEqual(r.errors, ["operation #3: part 'binary_009C72' does not exist: operation #2 renamed it 'code_009C72'; use 'code_009C72' after that operation"]);
+        } finally { r.cleanup(); }
+        const chain = await plan([
+            { op: 'split-part', part: 'diary_like', at: 40050, name: 'binary_009C72' },
+            { op: 'type', part: 'binary_009C72', type: 'Text' },
+            { op: 'type', part: 'text_009C72', type: 'actor-header' },
+            { op: 'type', part: 'binary_009C72', type: 'Code' },
+        ]);
+        try {
+            assert.match(chain.errors.join('\n'), /part 'binary_009C72' does not exist: operation #2 renamed it 'text_009C72', then operation #3 renamed it 'actor_header_009C72'; use 'actor_header_009C72'/);
+        } finally { chain.cleanup(); }
+        const unknown = await plan([{ op: 'type', part: 'no_such_part', type: 'Code' }]);
+        try { assert.deepEqual(unknown.errors, ["operation #1: part 'no_such_part' does not exist"]); } finally { unknown.cleanup(); }
+    });
+
     test('every type has its generated name: a type change, and generated-names for parts typed long ago (terranigma-R14)', async () => {
         const r = await plan([
             { op: 'split-part', part: 'diary_like', at: 40050, name: 'binary_009C72' },
