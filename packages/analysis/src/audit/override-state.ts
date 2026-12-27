@@ -5,7 +5,8 @@
  * of its keys it records, on every read of the instruction, whether the state arrived there with another value (or
  * none known). The verdict of an entry:
  *
- *   needed     some arrival differs, for every key: the entry sets what nothing else sets
+ *   needed     some arrival differs, for every key: the entry sets what nothing else sets, or keeps out the warning
+ *              about a later reference that reaches it with another M/X (core counts that as an arrival that differs)
  *   partly     some keys are needed, others change nothing: trim it to the needed ones
  *   redundant  every key arrives with its value on every read: the entry changes nothing
  *   dead       no instruction is read there (or `D` in a part without direct page names): it never acts
