@@ -60,7 +60,11 @@ export interface Evidence {
     unfit: Finding[];
     /** Typed data that nothing at all refers to */
     unreferenced: Finding[];
+    /** The units of the asm, label to label, with their range; -1 where a label has no offset. Files of files.json are not among them */
+    units: EvidenceUnit[];
 }
+
+export interface EvidenceUnit { label: string; file: string; start: number; end: number; code: boolean }
 
 interface Target { label: string; form: RefForm }
 interface Instruction { at: number; op: number; text: string; refs: Target[]; end: number; unit: number }
@@ -285,5 +289,5 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     for (const f of assets.values()) if (!named.has(f.name)) { const bytes = f.ranges.reduce((n, [s, e]) => n + open(s, e), 0); if (bytes) unreferenced.push({ name: f.name, at: f.start, bytes, why: 'nothing refers to it' }); }
     for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
     unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
-    return { state, disputed, unfit, unreferenced };
+    return { state, disputed, unfit, unreferenced, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })) };
 }

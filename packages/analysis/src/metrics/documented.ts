@@ -1,0 +1,123 @@
+/**
+ * `Documented`: the share of the mapped bytes whose narrowest unit is explained: a routine for code, a part (or the
+ * labelled range inside it) for data and text, a file of files.json. A unit counts when it has all of
+ *
+ *   - a name of its own (not a generated `kind_XXXXXX`),
+ *   - a part note above the floor of `audit` (audit/note-floor.ts); a file may have it as its block note,
+ *   - for a routine of more than COMMENT_FROM instructions: a line comment for each COMMENT_EVERY instructions.
+ *
+ * Block notes of blocks.json and notes on sub-labels count nothing. The metric measures that the explaining was done,
+ * never that it is right: that is what Accuracy and reviews are for.
+ */
+import type { AsmTree } from '../lib/asm-index.ts';
+import { AUTO_LABEL } from '../lib/asm-index.ts';
+import { NOTE_WORDS, noteProblem, templateLeads } from '../audit/note-floor.ts';
+import type { EvidenceUnit } from './evidence.ts';
+import type { RomMap } from './map.ts';
+
+/** A routine of more than COMMENT_FROM instructions needs one commented instruction for each COMMENT_EVERY */
+export const COMMENT_FROM = 8;
+export const COMMENT_EVERY = 4;
+/** The longest lists of a report */
+export const DOCUMENTED_LIST_MAX = 100;
+
+export interface DocumentedPlace { name: string; at: number; bytes: number; why: string }
+
+export interface DocumentedCount {
+    /** Mapped bytes (without the header) in documented units, of all mapped bytes without the header */
+    bytes: number; of: number;
+    units: number; ofUnits: number;
+    code: { bytes: number; of: number };
+    data: { bytes: number; of: number };
+    /** Units that miss each criterion; a unit can miss several */
+    missing: { name: number; note: number; thinNote: number; comments: number };
+    /** Units that miss nothing but the floor of their note: `thinNotes` lists the largest */
+    thin: number;
+    /** The rule this report was measured with */
+    rule: { noteWords: number; commentEvery: number; commentFrom: number };
+}
+
+export interface DocumentedResult {
+    count: DocumentedCount;
+    /** Undocumented units, the largest first */
+    undocumented: DocumentedPlace[];
+    /** Units that miss nothing but the floor of their note, the largest first */
+    thinNotes: DocumentedPlace[];
+    /** For each byte 1 when it counts as documented */
+    byte: Uint8Array;
+}
+
+export interface DocumentedInput {
+    map: RomMap;
+    units: readonly EvidenceUnit[];
+    tree: AsmTree;
+    partNotes: Readonly<Record<string, string>>;
+    blockNotes: Readonly<Record<string, string>>;
+    /** In place of COMMENT_EVERY and COMMENT_FROM: to measure what another rule would give */
+    comments?: { every: number; from: number };
+}
+
+/** What a routine lacks in comments, or null */
+export function commentProblem(instructions: number, commented: number, every = COMMENT_EVERY, from = COMMENT_FROM): string | null {
+    if (instructions <= from || commented * every >= instructions) return null;
+    return `${commented} of ${instructions} instructions have a comment, the floor is ${Math.ceil(instructions / every)}`;
+}
+
+export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM } }: DocumentedInput): DocumentedResult {
+    const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
+    for (const [i, u] of units.entries()) if (u.start >= 0) unitAt.fill(i, u.start, Math.min(u.end, size));
+    const asm = new Map<string, { instructions: number; commented: number }>();
+    for (const file of tree.files.values()) for (const u of file.units) asm.set(`${file.name}\n${u.label}`, u);
+
+    // the narrowest unit of each mapped byte: a label of the asm, else its part, else its file
+    interface Place { index: number; name: string; at: number; bytes: number; code: boolean; file: boolean; asmKey: string | null }
+    const places = new Map<string, Place>(), placeAt = new Int32Array(size).fill(-1), list: Place[] = [];
+    for (let at = 0; at < size; at++) {
+        const owner = map.owner[at];
+        if (!owner || !map.typed[at]) continue;
+        const entry = map.entries[owner - 1];
+        if (entry.source === 'header') continue;
+        let key: string, make: () => Place;
+        if (entry.source === 'file') { key = `file\n${entry.name}`; make = () => ({ index: list.length, name: entry.name, at, bytes: 0, code: false, file: true, asmKey: null }); }
+        else if (unitAt[at] >= 0) { const u = units[unitAt[at]]; key = `unit\n${unitAt[at]}`; make = () => ({ index: list.length, name: u.label, at, bytes: 0, code: u.code, file: false, asmKey: `${u.file}\n${u.label}` }); }
+        else { key = `entry\n${owner}`; make = () => ({ index: list.length, name: entry.name, at, bytes: 0, code: entry.type === 'Code', file: false, asmKey: null }); }
+        let place = places.get(key);
+        if (!place) { place = make(); places.set(key, place); list.push(place); }
+        place.bytes++;
+        placeAt[at] = place.index;
+    }
+
+    // as in audit: a block note explains a part only when the part is the whole block, and a file has its own as block note
+    const partsOf = new Map<string, number>(), blockOf = new Map<string, string>();
+    for (const e of map.entries) if (e.source === 'part') { partsOf.set(e.owner, (partsOf.get(e.owner) ?? 0) + 1); blockOf.set(e.name, e.owner); }
+    const wholeBlock = (name: string) => { const block = blockOf.get(name); return block !== undefined && partsOf.get(block) === 1 ? block : undefined; };
+    const own = (notes: Readonly<Record<string, string>>, key: string | undefined) => key !== undefined && Object.hasOwn(notes, key) && typeof notes[key] === 'string' ? notes[key] : undefined;
+    const noteOf = (p: Place) => own(partNotes, p.name) ?? own(blockNotes, p.file ? p.name : wholeBlock(p.name));
+    const templates = templateLeads(list.map(noteOf).filter((n): n is string => typeof n === 'string'));
+    const count: DocumentedCount = {
+        bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 },
+        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
+    };
+    const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [];
+    for (const [i, p] of list.entries()) {
+        const why: string[] = [], note = noteOf(p);
+        if (AUTO_LABEL.test(p.name)) { why.push('no name of its own'); count.missing.name++; }
+        let thin: string | null = null;
+        if (typeof note !== 'string' || !note.trim()) { why.push('no part note'); count.missing.note++; }
+        else if ((thin = noteProblem(note, p.name, templates))) { why.push(thin); count.missing.thinNote++; }
+        if (p.code) {
+            const a = p.asmKey ? asm.get(p.asmKey) : undefined, problem = commentProblem(a?.instructions ?? 0, a?.commented ?? 0, comments.every, comments.from);
+            if (problem) { why.push(problem); count.missing.comments++; }
+        }
+        const side = p.code ? count.code : count.data;
+        side.of += p.bytes; count.of += p.bytes;
+        if (!why.length) { good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes; continue; }
+        const place = { name: p.name, at: p.at, bytes: p.bytes, why: why.join('; ') };
+        undocumented.push(place);
+        if (thin && why.length === 1) count.thin++, thinNotes.push({ ...place, why: thin });
+    }
+    const byte = new Uint8Array(size);
+    for (let at = 0; at < size; at++) if (placeAt[at] >= 0 && good[placeAt[at]]) byte[at] = 1;
+    const largest = (a: DocumentedPlace, b: DocumentedPlace) => b.bytes - a.bytes || a.at - b.at;
+    return { count, undocumented: undocumented.sort(largest).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), byte };
+}

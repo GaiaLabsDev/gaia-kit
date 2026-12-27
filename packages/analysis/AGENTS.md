@@ -110,7 +110,7 @@ Prefer `--json` when you want to process the result. That file is the only thing
 
 ## metrics
 
-Read-only. Three numbers for a region, never added up, because each can be high while the others are not. It needs the ROM and a fresh extract; with the extract of the main region it also compares the two.
+Read-only. Four numbers for a region, never added up, because each can be high while the others are not. It needs the ROM and a fresh extract; with the extract of the main region it also compares the two.
 
 ```
 metrics                  the numbers, and the first places of each list (--top=N)
@@ -124,11 +124,13 @@ metrics --traces=<dir>   other traces than metrics/<game>/traces
 | **Mapped** | Bytes whose type says what they are, of all bytes of the ROM. The most specific entry decides: part, then types.json, then file. `Binary` and `Unknown` never count, nor does a table of pointers to `Binary`, which shares its part with what it points at. Filler counts when it is one value throughout |
 | **Accuracy** | Bytes that something independent supports, of the mapped ones. Code: reached from a CPU vector or from code a trace saw run, along branches, calls, COP operands and pointer tables. Data, text and files: something reached refers to them, and the range fits the type (a whole number of records; text without unknown bytes and with an end, or with `[>]` right before the next string; a packed file that unpacks, packs and unpacks to the same). **By twin**, in a region that extends another: a byte that nothing here supports counts when `port` finds its part or file in the base region (the same bytes, or the same code with other addresses), the type is the same in both, and the byte is verified there. It needs the base region's ROM and extract; without them the report says "By twin: not counted" and why |
 | **Named** | Top-level labels with a name of their own. **Described** and **Reviewed** are in the report too |
+| **Documented** | Mapped bytes (without the header) whose narrowest unit is explained: a routine for code, a labelled part or range for data and text, a file of files.json. A unit counts only with all three: a name of its own (no generated `kind_XXXXXX`); a part note above the floor, which is 15 words or more, at least 5 words that are not words of its label, no placeholder (TODO, TBD, `??`, "purpose unknown"), and not one of more than 10 notes that begin with the same 6 words (a file may have its note as its block note, and so may the one part of a block of one part); for a routine of more than 8 instructions, one commented instruction for each 4. Block notes and notes on sub-labels count nothing. It says that the explaining was done, never that it is right |
 
 Work from its lists; each one names the places:
 
 - **Disputed:** the bytes speak against the type. A trace ran bytes typed as data, code holds a `WDM` or `STP`, or a `BRK` in a game whose BRK vector leads nowhere, or a file does not unpack. Settle these first.
 - **Does not fit:** reached, but the end or the type is wrong. Most are one record too long or too short.
+- **Undocumented, the largest first:** each unit with what it misses: a name, a note, a note above the floor, comments. **Thin notes** are those that miss only the floor of their note: the cheapest to raise. `audit` counts the notes below the floor too.
 - **Nothing refers to it:** typed data without a reference. Mostly the map lacks a link, not the data a use: a pointer that is still a number (`labels`, `rewrites`, a pointer type in a struct), or a `chain`. Whole areas behind one missing link stay unverified, so the largest places come first.
 
 Low accuracy is not a wrong map. It says that nothing shows yet that the map is right. Do not raise a number by typing `Binary` as `Byte`: Mapped goes up and accuracy down, and the change is in the history.

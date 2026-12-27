@@ -83,6 +83,23 @@ The gate prints these for each region, with the change since the last report, an
 - **A port carries accuracy along.** In a region that extends the base, what `port` matches and types the same counts as verified "by twin" where it is verified in the base. So a verified base pays twice, and a wrong type in the base is copied: settle the base first.
 - **A number that goes down** is refused by `npm run commit`, unless a new line `- Metrics <region>: <why>` in the game's CHANGELOG says why (after a change of the tools it only warns). `npm start <game>` shows the trend of the last changes, and `Next:` lines from the numbers.
 
+### Documented
+
+The fourth number of the line, `documented N %`: the share of the mapped bytes whose narrowest unit is explained. The unit is a routine for code, a labelled part or range for data and text, a file of files.json. A unit counts only when it has all of
+
+- **a name of its own,** not a generated `code_0A1234` or `dialogstring_0A1234`;
+- **a part note above the floor:** 15 words or more, at least 5 of them not words of the label, no placeholder (TODO, TBD, `??`, "purpose unknown"), and not one of more than 10 notes that begin with the same 6 words. A file may have its note as its block note, and so may the one part of a block of one part. Other block notes, and notes on sub-labels, count nothing;
+- **for a routine of more than 8 instructions, a line comment on one instruction of each 4.**
+
+The bar is high on purpose: few units of any map pass it yet. It measures that the explaining was done, not that it is right. A wrong note counts as much as a right one, so never write a note to raise the number: what you are not sure of goes into `revisit.md` ([14](14-naming-notes-docs.md#notes)). Accuracy and reviews say what is right.
+
+To raise it, take `npm run metrics <game> <region>`:
+
+- **Thin notes** first: units that miss nothing but the floor of their note. Read the unit again and say what the reader cannot see (14, "Notes").
+- **Undocumented, the largest first:** each with what it misses. A large file or table with no note is a few minutes of work for many bytes; a routine needs its name, its note and its comments together.
+
+`metrics:check` warns when Documented goes down, and does not fail.
+
 ## Before each iteration: check the tools
 
 gaia-games runs the tools from the `dist` folders of the local gaia-kit, so a new build there changes them under your hands. `npm start <game>` says whether that happened since the last commit of your game. Run it at the start of each session and after a break.

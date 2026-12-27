@@ -21,13 +21,15 @@ import { matchUnits, portSide } from '../port/port.ts';
 import { loadGameProject } from '../project.ts';
 import type { Project } from '../project.ts';
 import type { Finding } from './evidence.ts';
+import { measureDocumented } from './documented.ts';
+import type { DocumentedCount, DocumentedPlace } from './documented.ts';
 import { checkFiles } from './files.ts';
 import { buildMap, hasStarted, isFiller, readMapInput } from './map.ts';
 import type { MapInput, RomMap } from './map.ts';
 import { currentReviews, readReviews } from './review.ts';
 import { readTraces } from './trace.ts';
 
-export const METRICS_FORMAT = 1;
+export const METRICS_FORMAT = 2;
 /** Bytes of one cell of the map picture (`cells`), and the longest list of data without a reference in a report */
 export const CELL = 512;
 const UNREFERENCED_MAX = 100, UNREFERENCED_FROM = 64;
@@ -42,6 +44,8 @@ export interface GroupMetrics {
     reviewed: number; parts: number;
     /** References to labels that have no name yet: what a name would help most */
     unnamedRefs: number;
+    /** Mapped bytes in documented units (documented.ts). Format 2 */
+    documented?: number;
 }
 
 export interface MetricsReport {
@@ -63,7 +67,8 @@ export interface MetricsReport {
     verified: { bytes: number; byTrace: number; byReference: number; byCheck: number; byReview: number; byTwin?: number; disputed: number };
     /** The region whose verified bytes count here where this one has the same bytes or code (`byTwin`), or why not */
     twin?: { with: string; bytes: number } | { with: string; skipped: string } | null;
-    documented: {
+    /** Format 2 adds the fields of DocumentedCount: `bytes` of `of` (mapped bytes without the header) are in documented units */
+    documented: Partial<DocumentedCount> & {
         named: { labels: number; of: number };
         described: { blocks: number; ofBlocks: number; routines: number; ofRoutines: number };
         /** Bytes of typed parts and files with a current review record; `people` and `agents` add up to `bytes` */
@@ -80,6 +85,9 @@ export interface MetricsReport {
         unreferencedData: Omit<Finding, 'why'>[];
         /** Filler with more than one byte value, which counts as Binary */
         mixedFillers: string[];
+        /** Format 2: undocumented units, the largest first, and those that miss nothing but the floor of their note */
+        undocumented?: DocumentedPlace[];
+        thinNotes?: DocumentedPlace[];
     };
     unreferenced: { places: number; bytes: number };
     traces: string[];
@@ -267,8 +275,10 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
 
     // ---- bytes, by evidence and by group
     const by = [0, 0, 0, 0, 0, 0, 0], groups: Record<string, GroupMetrics> = {};
-    const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0 };
+    const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0, documented: 0 };
     const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
+    const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
+    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes });
     const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
     // a types entry inside a part belongs to the review of the part
     const partOf = map.entries.map(e => e.source === 'types' ? map.entries.find(p => p.source === 'part' && p.start <= e.start && e.start < p.end)?.name ?? '' : e.name);
@@ -281,7 +291,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             if (g) g.bytes++;
             if (!map.typed[at]) { seen[0]++; continue; }
             by[s]++;
-            if (g) { g.mapped++; if (s !== NOTHING && s !== DISPUTED) g.verified++; }
+            if (g) { g.mapped++; if (s !== NOTHING && s !== DISPUTED) g.verified++; if (documented.byte[at]) g.documented!++; }
             const kind = recordOf.get(partOf[owner - 1]);
             if (kind) reviewedBytes[kind]++;
             seen[s === DISPUTED ? 3 : s === NOTHING ? 1 : 2]++;
@@ -293,7 +303,6 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
 
     // ---- names and notes. Labels inside a file of files.json are the game's data format, not something to name
     const assets = new Set(map.entries.filter(e => e.source === 'file').map(e => e.name)), blockGroup = new Map(map.entries.filter(e => e.source === 'part').map(e => [e.owner, e.group]));
-    const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
     const named = { labels: 0, of: 0 }, described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
     for (const [block] of blockGroup) { described.ofBlocks++; if (blockNotes[block] !== undefined) described.blocks++; }
     for (const file of tree.files.values()) {
@@ -326,13 +335,14 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         mapped: { bytes: map.mapped, of: rom.length, binary: map.binary },
         verified: { bytes: by[TRACE] + by[REFERENCE] + by[CHECK] + by[REVIEW] + by[TWIN], byTrace: by[TRACE], byReference: by[REFERENCE], byCheck: by[CHECK], byReview: by[REVIEW], byTwin: by[TWIN], disputed: by[DISPUTED] },
         twin,
-        documented: { named, described, reviewed: { bytes: reviewedBytes.person + reviewedBytes.agent, people: reviewedBytes.person, agents: reviewedBytes.agent } },
+        documented: { ...documented.count, named, described, reviewed: { bytes: reviewedBytes.person + reviewedBytes.agent, people: reviewedBytes.person, agents: reviewedBytes.agent } },
         agreement,
         groups: Object.fromEntries(Object.entries(groups).sort(([a], [b]) => (a < b ? -1 : 1))),
         lists: {
             disputed: evidence.disputed, unfit: evidence.unfit, conflicts,
             unreferencedData: evidence.unreferenced.filter(f => f.bytes >= UNREFERENCED_FROM).slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
             mixedFillers: map.mixed,
+            undocumented: documented.undocumented, thinNotes: documented.thinNotes,
         },
         unreferenced: { places: evidence.unreferenced.length, bytes: evidence.unreferenced.reduce((n, f) => n + f.bytes, 0) },
         traces, cells,
@@ -353,7 +363,7 @@ export function percent(part: number, of: number): string {
 /** The report in one line: what the gate prints */
 export function metricsLine(r: MetricsReport): string {
     if (r.stage === 'setup') return 'Set up, mapping not started';
-    return `Mapped ${percent(r.mapped.bytes, r.mapped.of)}, accuracy ${percent(r.verified.bytes, r.mapped.bytes)}, named ${percent(r.documented.named.labels, r.documented.named.of)}${r.verified.disputed ? `, ${r.verified.disputed} bytes disputed` : ''}`;
+    return `Mapped ${percent(r.mapped.bytes, r.mapped.of)}, accuracy ${percent(r.verified.bytes, r.mapped.bytes)}, named ${percent(r.documented.named.labels, r.documented.named.of)}${r.documented.of ? `, documented ${percent(r.documented.bytes ?? 0, r.documented.of)}` : ''}${r.verified.disputed ? `, ${r.verified.disputed} bytes disputed` : ''}`;
 }
 
 export function printMetrics(r: MetricsReport, top = 10): string[] {
@@ -365,6 +375,11 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
         `  Described  ${percent(d.described.routines, d.described.ofRoutines).padStart(7)}  ${d.described.routines} of ${d.described.ofRoutines} routines have a note, and ${d.described.blocks} of ${d.described.ofBlocks} blocks`,
         `  Reviewed   ${percent(d.reviewed.bytes, r.mapped.bytes).padStart(7)}  ${d.reviewed.people} bytes by people, ${d.reviewed.agents} by agents`,
     ];
+    if (d.of && d.missing && d.rule) {
+        const m = d.missing;
+        out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`,
+            `             missing: ${m.name} a name, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
+    }
     if (r.twin && 'skipped' in r.twin) out.push(`  By twin: not counted, ${r.twin.skipped}`);
     if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there`);
     const list = (title: string, items: { name: string; at?: number; bytes?: number; why?: string }[], total = items.length) => {
@@ -378,6 +393,10 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     list('Names that mean something else in the other region', r.lists.conflicts);
     list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes. Mostly the map lacks a link: a pointer that is still a number, or a chain`, r.lists.unreferencedData, r.unreferenced.places);
     list('Filler with more than one value, counted as Binary', r.lists.mixedFillers.map(name => ({ name })));
+    if (d.ofUnits) {
+        list('Undocumented, the largest first', r.lists.undocumented ?? [], d.ofUnits - (d.units ?? 0));
+        list('Thin notes: only the note is below the floor', r.lists.thinNotes ?? [], d.thin);
+    }
     return out;
 }
 
