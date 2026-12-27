@@ -5,7 +5,7 @@ What changed in the tools that an agent who maps a game should know, newest firs
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
 ## 2026-12-27 · timings
-The gate, `npm run commit`, `npm test` and `npm run snapshot` now record how long each step took (wall time, CPU time, memory peak), with the steps inside core and analysis, in one file per run in `local/<game>/timings/`. Nothing new is printed and nothing that a command writes or prints changes; the files are never committed. Core guide 13, "Timings".
+The gate, `npm run commit`, `npm test` and `npm run snapshot` now record how long each step took (wall time, CPU time, memory peak), with the steps inside core and analysis, in one file per run in `local/<game>/timings/`. Nothing new is printed and nothing that a command writes or prints changes; the files are never committed. They are timings of the tools, not the metrics of the map. When a gate feels slow, or `npm start <game>` says the last gate took much longer than those before it, run `npm run timings <game>` and write a `friction` entry with the slowest steps (gaia-games AGENTS.md, "Slow tools"). The compare step of the gate now reuses the extract and builds of its byte-exact test and normal build when the map did not change between them, and is much faster. Core guide 13, "Timings".
 Run: `npm run gate <game> <region>`, then `npm run timings <game>`. Expect: the gate as before; then a table of the slowest steps with their seconds, share, CPU against wall, and the work that ran twice in one command.
 
 ## 2026-12-27 · views, sprites
