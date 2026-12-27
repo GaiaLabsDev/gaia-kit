@@ -84,7 +84,7 @@ export async function runAudio(project: Project, names: string[], o: AudioOption
             try {
                 const song = core.decodeBgm(core.parseBgm(bytesOf(file)), file.name);
                 if (core.countNoteEvents(song.song) === 0) { silent.push(file.name); continue; }
-                write(join('midi', `${file.name}.mid`), core.bgmToMidi(song, file.name));
+                write(join('midi', `${file.name}.mid`), core.bgmToMidi(song, file.name, { engine: project.region === 'jp' ? 'jp' : 'us' }));
                 midis++;
             } catch (error) { console.error(`${file.name}: ${(error as Error).message}`); ok = false; }
         }

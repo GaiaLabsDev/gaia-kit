@@ -2,7 +2,7 @@
 // usage: npm run build && node --test "test/unit/*.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PAN_CURVE, VELOCITY_TABLE_A, bgmToMidi, buildMidiTracks, decodeBrr, disassembleSong, disassembleTrack, expandSlides, expandTempo, instrumentSamples, nspcPanToMidi, pcmToWav, tempoByteToMicrosecondsPerQuarter } from '../../dist/index.mjs';
+import { PAN_CURVE, VELOCITY_TABLE_A, bgmToMidi, buildMidiTracks, decodeBrr, disassembleSong, disassembleTrack, expandSlides, expandTempo, instrumentSamples, nspcPanToMidi, pcmToWav, pitchCurve, tempoByteToMicrosecondsPerQuarter } from '../../dist/index.mjs';
 
 /** A BRR block: shift, filter, flags (1 end, 2 loop) and 16 nibbles */
 const block = (shift, filter, flags, nibbles) => [shift << 4 | filter << 2 | flags, ...Array.from({ length: 8 }, (_, i) => (nibbles[i * 2] & 15) << 4 | nibbles[i * 2 + 1] & 15)];
@@ -129,4 +129,39 @@ test('wav: a loop mark for samplers', () => {
 test('instruments: from bytes, without a folder', () => {
   const [sample, ...others] = instrumentSamples((id) => id === 3 ? new Uint8Array(9 * 4) : undefined);
   assert.deepEqual([sample.id, sample.pcm.length, others.length], [3, 64, 0]);
+});
+
+const at = (curve, tick) => curve.findLast((c) => c.tick <= tick)?.value ?? 0;
+test('pitch: a note that comes in from below, one step a tick', () => {
+  const from = { tick: 0, kind: 'pitchEnvelope', to: false, delay: 0, length: 4, semitones: 2 };
+  const curve = pitchCurve([from, { tick: 0, kind: 'note', length: 10 }]);
+  assert.deepEqual([0, 1, 2, 3, 4, 9].map((t) => at(curve, t)), [-512, -384, -256, -128, 0, 0]);
+  assert.equal(at(curve, 1.5), -320, 'even between two ticks');
+  const later = pitchCurve([from, { tick: 0, kind: 'note', length: 10 }, { tick: 10, kind: 'pitchEnvelopeOff' }, { tick: 10, kind: 'note', length: 5 }]);
+  assert.equal(at(later, 10), 0, 'off again');
+});
+test('pitch: a note that slides away after a delay stays there, the next one starts anew', () => {
+  const to = { tick: 0, kind: 'pitchEnvelope', to: true, delay: 3, length: 2, semitones: -2 }, note = (tick) => ({ tick, kind: 'note', length: 8 });
+  const curve = pitchCurve([{ tick: 0, kind: 'tuning', value: 64 }, to, note(0), note(8)]);
+  assert.deepEqual([0, 3, 4, 5, 7, 8].map((t) => at(curve, t)), [64, 64, -192, -448, -448, 64]);
+  assert.equal(at(pitchCurve([{ tick: 0, kind: 'tuning', value: 64 }, to, note(0)], true), 7), -512, 'the Japanese engine drops the tuning');
+});
+test('pitch: vibrato is a triangle, waits for its delay and stands still on a tie', () => {
+  const vibrato = { tick: 0, kind: 'vibrato', delay: 2, rate: 64, depth: 128 };
+  const curve = pitchCurve([vibrato, { tick: 0, kind: 'note', length: 9 }]);
+  // phases 64, 128, 192, 0 from tick 3 on
+  assert.deepEqual([0, 2, 3, 4, 5, 6].map((t) => at(curve, t)), [0, 0, 127, 0, -127, 0]);
+  const tied = pitchCurve([vibrato, { tick: 0, kind: 'note', length: 9, ties: [3] }]);
+  assert.deepEqual([3, 4].map((t) => at(tied, t)), [96, 127], 'where it was just before the tie');
+  assert.deepEqual(pitchCurve([vibrato, { tick: 0, kind: 'vibratoOff' }, { tick: 0, kind: 'note', length: 9 }]), []);
+});
+test('midi: the bend range grows with the slides, and the Japanese engine keeps the song volume as it is', () => {
+  const events = [{ kind: 'mainVolume', value: 200 }, { kind: 'volume', value: 255 }, { kind: 'pitchEnvelope', to: false, delay: 0, length: 4, semitones: 12 }, note(10)];
+  const channels = Array.from({ length: 8 }, (_, i) => ({ introEvents: i ? [] : events, loopEvents: [] }));
+  const decoded = { sampleIds: [15], song: { channels } };
+  const track = (options) => buildMidiTracks(decoded, options).find((t) => t.channel === 0);
+  assert.equal(track().bendRange, 12);
+  assert.equal(track().pitchBends[0].value, 0);
+  const volume = (options) => track(options).controls.find((c) => c.controller === 7).value;
+  assert.deepEqual([volume(), volume({ engine: 'jp' })], [85, 100]);
 });

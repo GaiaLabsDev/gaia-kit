@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · audio, pitch
+The MIDI files of `audio` have the pitch slides and the vibrato of the songs, as pitch bends. The songs of the Japanese version were too quiet, because its sound program sets the song volume without taking 30 off; repaired. MIDI files of iog jp from before are to be written again.
+Run: `npm run audio -- --game=iog --region=jp`. Expect: `28 songs as MIDI`.
+
 ## 2026-12-27 · audio
 New command `audio`: every `Sound` file that is one BRR sample as WAV, and for Illusion of Gaia the songs as MIDI with a SoundFont. Use it to hear what a sample is before you name it, and to check its start and end: a file it leaves out as "not single BRR samples" has no end mark in its last block, or one before it. It replaces `export-audio.mjs` of the old baserom folder.
 Run: `npm run audio -- --game=<game> --region=<region>` (or with file names). Expect: `60 samples as WAV, 32000 Hz` and the folder, `local/<game>/reports/audio/<region>/`.

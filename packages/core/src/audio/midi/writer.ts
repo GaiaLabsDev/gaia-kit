@@ -1,6 +1,6 @@
 import type { DecodedBgm, MidiTrackData } from '../types';
 import { MIDI_PPQN } from '../constants';
-import { buildMidiTracks } from './mapper';
+import { buildMidiTracks, type MidiOptions } from './mapper';
 
 function writeU32BE(value: number): Uint8Array {
   const buf = new Uint8Array(4);
@@ -74,14 +74,14 @@ function buildTrackEvents(track: MidiTrackData): TimedEvent[] {
 
   const midiChannel = track.channel === -1 ? 0 : track.channel;
 
-  // Set pitch bend sensitivity to ±2 semitones (GM standard) via RPN 0,0.
+  // Set the pitch bend range via RPN 0,0: ±2 semitones (GM standard), more where a song needs it.
   // This ensures all SF2 players interpret our N-SPC tuning pitch bends correctly.
   if (track.channel >= 0 && track.pitchBends.length > 0) {
     const ch = midiChannel & 0x0f;
     for (const rpnMsg of [
       new Uint8Array([0xb0 | ch, 101, 0]),   // RPN MSB = 0
       new Uint8Array([0xb0 | ch, 100, 0]),   // RPN LSB = 0
-      new Uint8Array([0xb0 | ch, 6, 2]),     // Data Entry MSB = 2 semitones
+      new Uint8Array([0xb0 | ch, 6, track.bendRange ?? 2]), // Data Entry MSB = semitones
       new Uint8Array([0xb0 | ch, 38, 0]),    // Data Entry LSB = 0 cents
       new Uint8Array([0xb0 | ch, 101, 127]), // RPN reset (null)
       new Uint8Array([0xb0 | ch, 100, 127]),
@@ -196,7 +196,7 @@ export function writeMidi(tracks: MidiTrackData[], title?: string): Uint8Array {
   return concat(header, ...encodedTracks);
 }
 
-export function bgmToMidi(decoded: DecodedBgm, title?: string): Uint8Array {
-  const tracks = buildMidiTracks(decoded);
+export function bgmToMidi(decoded: DecodedBgm, title?: string, options?: MidiOptions): Uint8Array {
+  const tracks = buildMidiTracks(decoded, options);
   return writeMidi(tracks, title);
 }

@@ -902,7 +902,11 @@ For simple export: play intro + one loop iteration.
 | `$E1` Pan `$0A` center | CC 10 = 64 |
 | `$E1` Pan `$00` right | CC 10 = 127 |
 | `$E1` Pan `$14` left | CC 10 = 0 |
-| `$F4` Tuning | pitch bend (small range) |
+| `$F4` Tuning, `$F1`/`$F2` pitch envelopes, `$E3` vibrato | pitch bend (`midi/pitch.ts`). The range is 2 semitones, more where a slide needs it |
+
+**Pitch.** Every note starts with the tuning. `$F1` and `$F2` apply to all notes that follow until `$F3`: after `delay` ticks the pitch goes `semitones` away (`$F1`) or comes in from there (`$F2`), `trunc(semitones × 256 / length)` a tick. Vibrato is a triangle: from `delay` ticks after the start its phase grows by `rate` a tick, and one swing is 256; it reaches `depth` / 256 semitone up and down. A tie stops both for one tick. Checked against the running program every 5 ms: within 20 cents nearly everywhere; very low notes are up to about 40 cents off, because the chip reaches them only in coarse steps.
+
+**The Japanese sound program** (`{ engine: 'jp' }` of `bgmToMidi`) differs in two things that a song file shows: `$E5` sets the song volume as it is, without taking `$1E` off, and a finished pitch slide loses the tuning.
 
 ### 12.7 Testing Strategy
 
@@ -940,7 +944,7 @@ For simple export: play intro + one loop iteration.
 | Item | Status | Impact |
 |------|--------|--------|
 | `$1200` driver init script opcode semantics | Partially known | Low for MIDI — sequence in Part 2 is sufficient |
-| Echo slides (`$F8`), pitch envelopes and slides (`$F1`, `$F2`, `$F9`), tremolo (`$EB`) | Read, not in the MIDI file | Pitch bends are missing |
+| Echo slide (`$F8`), pitch slide (`$F9`), tremolo (`$EB`), vibrato fade (`$F0`) | Read, not in the MIDI file | No song uses them, but for one `$F0` in `bgm_restart`, which has no notes |
 | `$F7` after `$F5` echo pattern | Observed but undocumented | Low — MIDI can ignore echo |
 | `bgm_waterfall` instrument ID `$FF` | Unknown semantics | Low — edge case |
 | `bgm_restart` 5-part layout | Documented | Medium — needs separate code path |

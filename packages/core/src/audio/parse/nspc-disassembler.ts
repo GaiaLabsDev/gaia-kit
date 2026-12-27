@@ -158,6 +158,7 @@ export function disassembleTrack(
       if (tie.target) {
         tie.target.gateTime =
           ticks - tie.start + keyOnTicks(st.currentDuration, st.currentGateFraction);
+        (tie.target.ties ??= []).push(ticks - tie.start);
         // Commands between the note and its tie run while it sounds. They keep their place:
         // the note sounds on (gateTime), and the time of the tie follows them.
         if (events[events.length - 1] === tie.target) tie.target.duration += st.currentDuration;
@@ -260,13 +261,19 @@ export function disassembleTrack(
       case 0xf0: // vibrato fade-in
         offset += 2;
         break;
-      case 0xf1: // pitch envelope to (delay, length, semitones)
+      case 0xf1:
+      case 0xf2:
+        events.push({
+          kind: 'pitchEnvelope',
+          to: byte === 0xf1,
+          delay: data[offset + 1]!,
+          length: data[offset + 2]!,
+          semitones: toSigned8(data[offset + 3]!),
+        });
         offset += 4;
         break;
-      case 0xf2: // pitch envelope from (delay, length, semitones)
-        offset += 4;
-        break;
-      case 0xf3: // pitch envelope off
+      case 0xf3:
+        events.push({ kind: 'pitchEnvelopeOff' });
         offset += 1;
         break;
       case 0xf4:
