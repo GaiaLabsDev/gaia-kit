@@ -33,7 +33,7 @@ import type { DbGameRomModule } from '@gaialabs/core';
 import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree, replaceWords } from '../lib/asm-index.ts';
 import { addStringDelimiters } from '../lib/notes-common.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
-import { findOverruns, opcodeTable } from '../lib/overruns.ts';
+import { findOverruns, grownChunk, opcodeTable } from '../lib/overruns.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
 import type { MemoryMode, Project } from '../project.ts';
 import { farLabelEntries, labelLocations } from './label-reach.ts';
@@ -289,9 +289,9 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     }
     // a block that grew: name the instructions that need more bytes than their part has
     const grew = (msg: string | null) => {
-        const room = msg && /No bank has room for (\w+) \(\d+ bytes\)/.exec(msg);
+        const room = grownChunk(msg);
         if (!room) return msg;
-        const files = listAsmFiles(extracted).filter(p => p.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`));
+        const files = listAsmFiles(extracted).filter(p => p.replace(/\\/g, '/').endsWith(`/${room.name}.asm`));
         const over = findOverruns(files, new Uint8Array(readFileSync(romPath)), opcodeTable(project.core.snes.addressingModes as any));
         return over.length ? `${msg} (it grows at ${over.map(o => `${o.op} at ${o.at.toString(16).toUpperCase().padStart(6, '0')} in ${o.label}: ${o.size} bytes, ${o.room} before the next line`).join('; ')})` : msg;
     };

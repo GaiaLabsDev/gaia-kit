@@ -31,8 +31,8 @@ import { planBlocks } from '../blocks/blocks-edit.ts';
 import { moduleOf, quiet } from '../blocks/blocks-verify.ts';
 import type { Project } from '../project.ts';
 import { followCode } from './follow.ts';
-import { opcodeTable, findOverruns } from '../lib/overruns.ts';
-export { opcodeTable, findOverruns } from '../lib/overruns.ts';
+import { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
+export { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
 
 export interface CensusOptions {
     out: string;
@@ -462,14 +462,14 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                 }
                 // a block that grew: code decoded past the end of its part (a COP list read into the next one); the
                 // never-executed label that holds the last instruction of the block is typed Binary
-                const room = /No bank has room for (\w+) \((\d+) bytes\)/.exec(error);
+                const room = grownChunk(error);
                 if (room) {
                     // first the instructions that need more bytes than their part has: their never-executed label is data
-                    const chunk = listAsmFiles(extracted).filter(p => p.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`));
+                    const chunk = listAsmFiles(extracted).filter(p => p.replace(/\\/g, '/').endsWith(`/${room.name}.asm`));
                     const over = findOverruns(chunk, romBytes, opcodes).filter(o => !(flags[o.first] & CODE) && types[o.first] !== 'Code');
-                    if (over.length) return over.map(o => [o.first, 'Binary', `test: ${room[1]} grew to ${room[2]} bytes; ${o.op} at ${hex(o.at)} in ${o.label} needs ${o.size} bytes, the next line starts after ${o.room}; never executed`]);
-                    const last = labels.filter(r => r.file.replace(/\\/g, '/').endsWith(`/${room[1]}.asm`) && !(flags[r.first] & CODE) && types[r.first] !== 'Code').sort((x, y) => y.last - x.last)[0];
-                    return last ? [[last.first, 'Binary', `test: ${room[1]} grew to ${room[2]} bytes; ${last.label} holds its last instruction, never executed`]] : `${error} (no never-executed label in it: settle by hand)`;
+                    if (over.length) return over.map(o => [o.first, 'Binary', `test: ${room.name} grew to ${room.size} bytes; ${o.op} at ${hex(o.at)} in ${o.label} needs ${o.size} bytes, the next line starts after ${o.room}; never executed`]);
+                    const last = labels.filter(r => r.file.replace(/\\/g, '/').endsWith(`/${room.name}.asm`) && !(flags[r.first] & CODE) && types[r.first] !== 'Code').sort((x, y) => y.last - x.last)[0];
+                    return last ? [[last.first, 'Binary', `test: ${room.name} grew to ${room.size} bytes; ${last.label} holds its last instruction, never executed`]] : `${error} (no never-executed label in it: settle by hand)`;
                 }
                 const dup = /Duplicate label in (\S+): (\S+)/.exec(error);
                 if (dup) {

@@ -14,6 +14,16 @@ export function opcodeTable(addressingModes: Record<string, { size: number; inst
     return table;
 }
 
+/**
+ * The chunk that grew, from an error of the gaia-core layout: "No bank has room for <chunk> (<n> bytes)", or, in LoROM
+ * (where a bank is one page) and for a HiROM chunk larger than a bank, "larger than a page and cannot be placed:
+ * <chunk> (<n> bytes)" (harvestmoon-R1). Null for any other error.
+ */
+export function grownChunk(error: string | null | undefined): { name: string; size: number } | null {
+    const m = error ? /(?:No bank has room for|larger than a page and cannot be placed:) (\w+) \((\d+) bytes\)/.exec(error) : null;
+    return m ? { name: m[1], size: +m[2] } : null;
+}
+
 /** An instruction of the extract that needs more bytes than there are before the next line: the block grows by `size - room`. */
 export interface Overrun { file: string; label: string; first: number; at: number; op: string; size: number; room: number }
 

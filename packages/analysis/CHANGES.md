@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · harvestmoon-R1 · census, blocks
+A block that grows in a LoROM region (or a HiROM chunk larger than a bank) now gets its place too. Core reports that growth as "larger than a page and cannot be placed: <chunk> (<n> bytes)", not as "No bank has room for <chunk>", and only the second was read: the `blocks` dry run named no "it grows at", and `census --resolve` stopped at it. Both now read either error: the dry run adds "(it grows at <op> at <offset> in <label>: ...)", and `--resolve` types that never-executed label `Binary` with a "grew to" line in `--log`, as for other growth.
+Run: harvestmoon us, `blocks local/harvestmoon/specs/p3-census-intro.json --dry-run --game=harvestmoon --region=us`. Expect: "larger than a page and cannot be placed: chunk_008000 (32769 bytes) (it grows at LDA at 00AAB5 in loc_00AAA7: 2 bytes, 1 before the next line)". `census ... --resolve` with us-intro-newgame.cdl goes on past that error and logs "| 00AAA7 | Binary | test: chunk_008000 grew to 32769 bytes; ... |".
+
 ## 2026-12-27 · rebuild, structs
 A list of plain values inside a record (`Byte[@0]`, `Byte[2]`) no longer takes away the delimiter of the untyped list the record stands in: when such a record was the last of a delimited list, the rebuild dropped the list's end byte (`02 07 08 09 FF` became `02 07 08 09`). No region that passed before changes.
 Run: `npm test <game>`. Expect: the same PASS as before; a struct with a counted member as the last record of a list now rebuilds byte-exact.

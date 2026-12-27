@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
+import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, grownChunk, labelsAtOffsets, opcodeTable, readCdl } from '../src/census/census.ts';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { CopLists } from '../src/census/census.ts';
@@ -64,6 +64,24 @@ describe('census', () => {
         const rom = new Uint8Array([0x03, 0x34, 0x20, 0xA9, 0x01, 0x00, 0x02, 0x60, 0x58, 0xA4, 0x01]);
         const found = findOverruns([file], rom, opcodeTable(core.snes.addressingModes as any));
         assert.deepEqual(found.map(o => [o.label, o.op, o.at, o.size, o.room]), [['code_000000', 'JSR', 2, 3, 1], ['code_000003', 'COP', 6, 6, 3]]);
+    });
+
+    test('a grown chunk is read from both layout errors of core, LoROM included (harvestmoon-R1)', () => {
+        assert.deepEqual(grownChunk('No bank has room for chunk_0E8000 (32770 bytes)'), { name: 'chunk_0E8000', size: 32770 });
+        // LoROM: a bank is one page, so a chunk one byte over it stops before any bank is tried
+        assert.deepEqual(grownChunk('larger than a page and cannot be placed: chunk_008000 (32769 bytes)'), { name: 'chunk_008000', size: 32769 });
+        assert.equal(grownChunk('Duplicate label in chunk_008000: loc_00AAA7'), null);
+        assert.equal(grownChunk(null), null);
+        // the harvestmoon us case: a run of LDA (dp) in a sub-label whose last operand is the first byte of the next part
+        const dir = mkdtempSync(join(tmpdir(), 'census-overrun-'));
+        const file = join(dir, 'chunk_008000.asm');
+        writeFileSync(file, [
+            'code_000000 {', '    LDA ($B3)             ; {0}', '', '  loc_000002:', '    LDA ($B4)             ; {2}', '    LDA ($C2)             ; {4}', '}', '',
+            'code_000005 {', '    REP #$30              ; {5}', '}', '',
+        ].join('\n'));
+        const rom = new Uint8Array([0xB2, 0xB3, 0xB2, 0xB4, 0xB2, 0xC2, 0x30]);
+        const found = findOverruns([file], rom, opcodeTable(core.snes.addressingModes as any));
+        assert.deepEqual(found.map(o => [o.label, o.op, o.at, o.size, o.room]), [['loc_000002', 'LDA', 4, 2, 1]]);
     });
 
     test('COP operand types have their sizes', () => {
