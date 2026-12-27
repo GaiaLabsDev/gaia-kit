@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- views: `sprite-frames` reads the sprite files of the Quintet games into the new view `sprites`: figures, their pieces and animations. It only reads
+- views: `snes-brr` shows a BRR sample as the new view `sample`, with its loop. Unchanged sounds come back as the same bytes; changed ones are refused, as there is no encoder yet
+- audio: `decodeBrr` is exact to the bit with the sound chip. **Changed:** it no longer guesses where a loop starts; pass the offset from the sample directory. `decodeBrrLooped` writes out a loop until it repeats
+- audio: MIDI has tempo, volume, pan and pitch slides, vibrato and loop markers as the sound program plays them. `engine: 'jp'` is for the Japanese Illusion of Gaia
+- audio: `buildSoundFont` and `instrumentSamples` work on bytes, without a folder; `pcmToWav` can mark a loop
+- direct page: a loop head after BRA keeps the D register from before the branch
+- mnemonics: low work RAM under data bank $7E takes its bank $00 name
+- metrics, guide 06 and guide 10: rules and texts brought up to date
+
 ## 1.0.24 (2026-12-27)
 
 - strings: a map character that the asm would read as syntax (the delimiter, [, {, ~, ^) is written as its byte [XX] and builds back; an unclosed { no longer loops (evermore-F3)

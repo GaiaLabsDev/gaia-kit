@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- audio: new command that writes the sounds of a game as WAV files, and for Illusion of Gaia its songs as MIDI with a SoundFont
+- render: draws samples. census: joins known code in another M/X state where it reads the same, and lists left-out paths in `--log`
+- metrics: more data counts as documented or mapped: a text that a documented routine shows, a record that one explained table refers to, data that a trace read (byte by byte). A failing note of its own is no longer hidden by the table
+- names, blocks: a refused spec says REFUSED on its summary line; the dry run warns when a part goes on the asset-parts list; a file rename also updates the values in labels.json
+- merge: `--add-only` refuses an entry that replaces or removes a stored text. audit: `--overrides --state` keeps an entry that prevents an M/X warning
+- plans: two agents that write the same plan file at once no longer get EPERM on Windows
+
 ## 0.2.7 (2026-12-27)
 
 - strings: a map character that the asm would read as syntax (the delimiter, [, {, ~, ^) is written as its byte [XX] and builds back; an unclosed { no longer loops (evermore-F3)
