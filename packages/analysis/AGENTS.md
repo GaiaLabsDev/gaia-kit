@@ -245,7 +245,7 @@ The rename also reaches note keys, note text, the database, `baserom/` and `docs
 ## merge
 
 ```
-merge <spec.json> [--dry-run]
+merge <spec.json> [--dry-run] [--add-only]
 merge --check [--bank NN]
 merge --prune <orphans.json> [--dry-run]
 ```
@@ -270,6 +270,7 @@ merge --prune <orphans.json> [--dry-run]
 - `expect` is text that the instruction line must contain. Use it on every comment: it catches an offset that is off by one line.
 - To change part of a long note: `{ "edit": [ { "find": "old text", "with": "new text" } ] }`. `find` must occur exactly once. Add `"until": "..."` to replace everything from `find` up to that text.
 - To add to a note and keep what it says: `{ "add": "One more sentence." }` puts the text behind it, after a space; `{ "add": ["", "A new paragraph."] }` on lines of its own. Without a note, the text becomes the note. Text the note already holds is refused, so a spec run twice adds nothing. `edit` and `add` go together: the edits first.
+- `--add-only` makes a spec that can only add: a stored block note, part note or comment may stay as it is or grow at its end (`add`); a spec entry that would replace or remove one is refused, with the entry and the stored text, and nothing is written. Use it for every spec that is meant to add notes or comments, above all in a chain of commands: a dry run that shows `~1` is easy to miss.
 
 `--check` compares the stored notes with the extraction. It reports orphans (a note whose label or line is gone), duplicates and notes in the wrong bank file. `--prune` removes only keys that `--check` reports:
 

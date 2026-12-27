@@ -58,13 +58,13 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     merge: {
-        usage: 'merge <spec.json> [--dry-run] | merge --check [--bank NN] | merge --prune <orphans.json> [--dry-run]',
+        usage: 'merge <spec.json> [--dry-run] [--add-only] | merge --check [--bank NN] | merge --prune <orphans.json> [--dry-run]',
         summary: 'write block notes, part notes and comments; check or prune the stored ones',
-        options: { check: flag, bank: text, prune: flag, 'dry-run': flag },
+        options: { check: flag, bank: text, prune: flag, 'dry-run': flag, 'add-only': flag },
         run(project, args, v) {
-            if (v.check) return args.length > 0 || v.prune ? null : mergeCheckCli(project, str(v.bank));
-            if (args.length !== 1 || v.bank !== undefined) return null;
-            const options = { dryRun: v['dry-run'] === true };
+            if (v.check) return args.length > 0 || v.prune || v['add-only'] ? null : mergeCheckCli(project, str(v.bank));
+            if (args.length !== 1 || v.bank !== undefined || (v.prune && v['add-only'])) return null;
+            const options = { dryRun: v['dry-run'] === true, addOnly: v['add-only'] === true };
             return (v.prune ? pruneNotes(project, args[0], options) : merge(project, args[0], options)).ok;
         },
     },

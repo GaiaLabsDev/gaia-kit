@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-27 · blazer-F8 · merge
+`merge --add-only` writes a spec that can only add: a stored block note, part note or comment may stay or grow at its end (`{ "add": ... }`); an entry that would replace or remove one is refused (`comment {59011} would replace the stored text '...' (--add-only: ...)`), and nothing is written. Without the option merge works as before.
+Run: `npm run merge -- <comments spec> --add-only --dry-run`. Expect: no `~` or `-` in the counts; an entry that changes a stored comment is listed under Errors and the exit code is 1.
+
 ## 2026-12-27 · robotrek-F5 · names
 A `names` spec that is refused now says so on its summary line: `Names: REFUSED, nothing written (N error(s), listed at the end). 3 entries planned: +3 add, ...`. Before, the line read `Names: 3 entries: +3 added` and only the end said "Nothing written", so a filter on the Names: line took the plan for done.
 Run: a `names` dry run of a spec with a name already used elsewhere. Expect: the first line `Names: REFUSED, nothing written (1 error(s), ...)`, the error at the end, and exit code 1.
