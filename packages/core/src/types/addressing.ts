@@ -148,6 +148,26 @@ export class Address {
     return new Address((value >> 16) & 0x7F, value & 0xFFFF, mode);
   }
 
+  /**
+   * The ROM location that a location past the end of the ROM mirrors (a bank of a 512 KiB ROM above $07 in HiROM).
+   * The SNES repeats a ROM of a power-of-two size; of another size, the part above the largest power of two is
+   * repeated on its own (bsnes). Each step clears a bit that is set, so the bits taken away are the mirror's.
+   */
+  public static mirrorLocation(value: number, romSize: number): number {
+    if (romSize <= 0 || value < romSize) return value;
+    let base = 0;
+    let size = romSize;
+    let mask = 1 << 24;
+    while (value >= size) {
+      while (mask && !(value & mask)) mask >>>= 1;
+      if (!mask) break;
+      value -= mask;
+      if (size > mask) { size -= mask; base += mask; }
+      mask >>>= 1;
+    }
+    return base + value;
+  }
+
   public static resolveBank(value: number, mode: MemoryMapMode): number {
     if(mode === MemoryMapMode.Lo) return (value >> 15) & 0xFF;
     if(mode === MemoryMapMode.Hi || (value & Address.FAST_BANK_FLAG)) return (value >> 16) & 0xFF;

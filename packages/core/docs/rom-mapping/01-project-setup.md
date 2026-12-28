@@ -46,7 +46,7 @@ The ID is the folder name and part of the npm name. The region is `us`, `jp` or 
 | File | Content |
 |---|---|
 | `game.json`, `package.json`, `README.md`, `NOTICE.md`, `LICENSE` | The frame, with the title from the ROM and its SHA-1. Put in the proper title |
-| `regions/us/config.json` | The header fields. All vectors that are not zero, **as numbers** |
+| `regions/us/config.json` | The header fields. All vectors that are not zero, **as numbers**. Add `"binaryCallTargets": "label"`: a call into a part that is still `Binary` then leaves a label, not code up to the end of the part ([06](06-code.md#first-code-ranges)). A map that already has code switches in one planned step: dry-run the switch, read the calls it turns into hex, type them in the same spec ([06](06-code.md#switch-binarycalltargets-in-a-map)) |
 | `regions/us/blocks.json` | Every byte as `Binary`, one block per 32 KB page, without the header: core writes that itself |
 | `regions/us/fileTypes.json` | The three entries that every game needs |
 
@@ -87,7 +87,7 @@ Analysis scripts and generators of specs go to `local/<id>/scripts/`, plans and 
 ## Setup checklist
 
 - [ ] The linked core is the one you expect, and it is built
-- [ ] `config.json` holds no value of another game, and the title is the proper one in all four files
+- [ ] `config.json` holds no value of another game, and the title is the proper one in all four files; it has `"binaryCallTargets": "label"`
 - [ ] `npm test` passes, and `npm run check` too
 - [ ] `rebuild`, `audit` and `names -- --check` run. `merge -- --check` works once some code is mapped, because it needs address tags
 - [ ] Baseline gate passed

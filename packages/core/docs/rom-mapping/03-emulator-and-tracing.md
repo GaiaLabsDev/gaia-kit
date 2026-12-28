@@ -4,7 +4,7 @@ Runtime evidence settles what static reading cannot: whether the ROM boots, what
 
 ## The Mesen MCP server
 
-Use **GaiaMesen** 0.7.0 or later. It needs the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0): `dotnet --list-runtimes` shows a `Microsoft.NETCore.App 10.x` line. Tool reference: `MCP_README.md` of GaiaMesen.
+Use **GaiaMesen** 0.7.0 or later, and 0.9.0 or later for the [code tools](#read-code-with-the-server). Until 0.9.0 is released it is in the local build (below). It needs the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0): `dotnet --list-runtimes` shows a `Microsoft.NETCore.App 10.x` line. Tool reference: `MCP_README.md` of GaiaMesen.
 
 **Old setups to replace.** A path with `mesen2-mcp` or `net8.0` in it, or a server whose results go into a `gaia-*-baserom` folder, is an old setup. The `mesen2-mcp` builds target .NET 8, and one of their folders (`net8.0/win-x64`) holds a stale version. GaiaMesen builds to `net10.0`; there is no `net8.0` GaiaMesen build.
 
@@ -30,18 +30,17 @@ Each game gets its own server entry, with two folders of that game in `local/<ga
 
 | Game | `--mcp-lib-dir=` | `--mcp-results-dir=` |
 |---|---|---|
-| iog | `C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/kit/lib` | `C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/raw` |
-| any other | `C:/Work/gaia-games/local/<game>/mesen/lib` | `C:/Work/gaia-games/local/<game>/mesen/raw` |
+| every game | `C:/Work/gaia-games/local/<game>/mesen/lib` | `C:/Work/gaia-games/local/<game>/mesen/raw` |
 
-Create the folders if they are missing. The configuration for iog, with the local build (in a release setup only the DLL path differs):
+`npm run new` makes the folders, and `npm run local <game> -- --init` makes those that are missing. `npm start <game>` prints the entry of the game with its paths filled in, to ask User for. The configuration for iog, with the local build (in a release setup only the DLL path differs):
 
 ```json
 "GaiaMesen MCP (IOG)": {
   "command": "dotnet",
   "args": [
     "C:/Work/GaiaMesen/McpHost/bin/Release/net10.0/MesenMcpHost.dll",
-    "--mcp-lib-dir=C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/kit/lib",
-    "--mcp-results-dir=C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/raw"
+    "--mcp-lib-dir=C:/Work/gaia-games/local/iog/mesen/lib",
+    "--mcp-results-dir=C:/Work/gaia-games/local/iog/mesen/raw"
   ]
 }
 ```
@@ -58,7 +57,7 @@ Call `get_capabilities` before the first use in a session, and after every chang
 
 | Field | Expect |
 |---|---|
-| `serverVersion` | 0.7.0 or later. Older, or no such field: an old setup, see above |
+| `serverVersion` | 0.9.0 or later for the code tools, 0.7.0 at least. Older, or no such field: an old setup, see above |
 | `baseDirectory` | The folder of the DLL you configured |
 | `resultsDir` | The results folder of your game, `resultsDirCloudSynced` false |
 | `libDirs` | The lib folder of your game, after the server's own `lua/lib` |
@@ -78,10 +77,51 @@ Then `self_test`, and `list_recipes` to see the recipes of your game's kit. A se
 | Look | `take_screenshot`, `get_ppu_state`, `get_dma_state` |
 | Compare two builds | `load_rom` with `slot`, then `compare_runs` |
 | Check the setup | `get_capabilities`, `self_test`, `get_server_status` (a call that timed out or is busy) |
+| Names of the map in every tool | `load_gaia_db`, once after `load_rom` |
+| Read a routine | `get_gaia_asm` (the extract), else `disassemble` or `trace_code` |
+| Check M/X, overrides and entries against a run | `get_run_facts` |
+| Fields of a record or table, widths, pointers | `get_addressing_stats` |
+| What a DMA loads (tiles, tilemap, mode 7, palette) | `run_recipe {name: "dma_census"}`, `get_dma_state` |
+| Try a change of code in memory | `assemble` |
 
 In Brain Lord `emu.setInput` inside a `run_script` did not reach the game, while `play_input` did. RS1 uses `emu.setInput` inside an `inputPolled` event callback in test-runner mode (`play-probe.mjs`). If input seems dead, try the other way before you doubt the game.
 
-**Call `list_recipes` before you write a `run_script`.** It lists the recipes of the server and of your game's kit, with their arguments: `warp` (Illusion of Gaia: go to a scene and return the player state), `census_pc` (the most frequent program counters), `exec_coverage` (executions per address in a range), `tas_title_skip`, `tas_rng_scan`. Run one with `run_recipe {name, args}`; it takes `fromReset` like `run_script`. A script of your own for what a recipe does costs runs and finds less. A recipe your game needs and does not have belongs in its kit (`--mcp-lib-dir`, above), so that the next agent can run it.
+**Call `list_recipes` before you write a `run_script`.** It lists the recipes of the server and of your game's kit, with their arguments: `warp` (Illusion of Gaia: go to a scene and return the player state), `census_pc` (the most frequent program counters), `exec_coverage` (executions per address in a range), `dma_census` (what each DMA loads, [below](#what-a-dma-loads)), `tas_title_skip`, `tas_rng_scan`. Run one with `run_recipe {name, args}`; it takes `fromReset` like `run_script`. A script of your own for what a recipe does costs runs and finds less. A recipe your game needs and does not have belongs in its kit (`--mcp-lib-dir`, above), so that the next agent can run it.
+
+### Which tool at which milestone
+
+`npm start <game>` names the milestone of each region and the tools for its next one ([04, Order of work](04-workflow-and-gates.md#order-of-work)). The same, as a table:
+
+| Milestone | Mesen server | Commands |
+|---|---|---|
+| M0 Set up | `get_capabilities` (`serverVersion` 0.9.0 or later), `load_rom` | `npm start <game>` (prints the server entry and the firmware the chip needs), `npm run new` |
+| M1 Boots | `load_rom`, `list_firmware` / `install_firmware` (DSP-1, ST010 and the like), `load_gaia_db`, `self_test`, `take_screenshot`, `compare_runs` of the original and the rebuilt ROM | `npm run milestone <game> <region> boots -- --evidence="..."` |
+| M2 Researched | `list_recipes`, `run_recipe warp` where the kit has it, `take_screenshot` | `npm run milestone ... researched` |
+| M3 Traced | `reset_cdl`, `run_recipe census_pc` / `exec_coverage`, `save_cdl` | `npm run trace` |
+| M4 Code reached | `load_gaia_db`, `get_gaia_asm`, `trace_code`, `disassemble`, `get_run_facts` | `npm run census -- <log> --resolve`, `blocks --dry-run` |
+| M5 Typed | `get_addressing_stats`, `run_recipe dma_census`, `get_dma_state` | `npm run render`, `npm run audit -- --sanity` |
+| M6 Linked | `get_run_facts` (entry points and jump targets), `set_breakpoints` on a table | `npm run metrics` ("nothing refers to") |
+| M7 Named, M8 Documented | `get_gaia_asm` to read | `names`, `merge`, `review` |
+| M9 Finished, P1, P2 | `compare_runs`, spot-checks with `play_input` | `npm run port`, `npm run milestone ... finished` / `differences` |
+
+Do not write a script of your own for any of these: each one so far guessed what the tool knows.
+
+### Read code with the server
+
+GaiaMesen 0.9.0 reads code itself: any address, run or not, with the M and X the game ran with, and in the notation of the extract. **Do not write a disassembler, a tracer or a log parser of your own** (`disasm.mjs` and the like): each one so far guessed M and X, missed what the log knew, and printed another notation than the map. When a tool here falls short, that is a [request](#report-a-problem-or-ask-for-a-tool).
+
+What each tool gives is a reading or a candidate, never evidence by itself ([AGENTS.md of gaia-games](https://github.com/GaiaLabsDev/gaia-games/blob/main/AGENTS.md#what-the-work-is-for)). Evidence is the code/data log of the original ROM (`npm run trace`) and what you read yourself.
+
+1. **Link the map, once per session.** After `load_rom`, call `load_gaia_db`. It finds the game and region by the ROM's SHA-1 in gaia-games (the server runs there, see above) and loads the names files, `mnemonics.json` and the comments as labels. Why: from then on breakpoints, call stacks, traces and the tools below print the names of the map (`!name` for RAM) instead of `$02:8A3C` and `$0480`, and what you see is what the map says. It reads the map; it never writes it. Load it again after a commit that changed names.
+2. **Read a routine in the extract first:** `get_gaia_asm {label | prgOffset | address}` (default: the current PC). It returns the routine around the place exactly as the last extraction wrote it, with its notes, comments and the file's defines. Why: this is the asm that the gate tests and that your change edits. It says when the place is not in the extract (still `Binary`, or not extracted), and when the extract is older than the map: run `npm run extract <game> <region>`.
+3. **Code the extract does not show yet:** `disassemble {prgOffset, count | end}` reads a range, `trace_code {prgOffset}` follows its branches and jumps (`followCalls: true` also the `JSR`/`JSL` targets; `stopAtCop: true` in Quintet games, whose `COP` takes operands). Give `format: "gaialabs"` for asm in the notation of the extract (`code_XXXXXX`, `$&name`, `{offset}` tags). Where the log saw an instruction run, it is decoded with the M and X it ran with (`stateFromRun`); elsewhere `REP`, `SEP`, `PHP` and `PLP` are followed from the `m` and `x` you give. Why: the gaps of [06, Read the gaps](06-code.md#read-the-gaps) need reading before they are typed. `trace_code` also returns `ranges` as `{start, end}` file offsets, `end` exclusive (the form of `blocks.json`), the M/X `conflicts` where two paths reach one place with another state, and the indirect jumps it cannot follow: those are the tables and links to type next. Nothing it traces enters the code/data log, and its ranges are candidates for a `blocks` spec once you have read them, not a census.
+4. **Check the state against the run:** after a log is made (this session's run, or `load_cdl`), `get_run_facts {bank: "02"}` or `{start, end}` lists, for that range: the entries of `overrides.json` that agree with the M/X the code ran with, those that differ, and those never run; `stateCandidates`, the places where the M/X that ran differs from what the instruction before leaves (after a call that returns in another size, or a fall-through), with the state it expected and the one it ran with; and the entry points and jump targets the log saw, named or still `code_XXXXXX`. Why: an override that differs from the run is the first thing to settle ([06, M and X](06-code.md#m-and-x)); a candidate after a call is where the extract will misread; an unnamed entry is the next name to give. A log merges every run, so an instruction that ran in 8 and 16 bits reads as 8-bit: read the code before you write an override.
+5. **Find the layout of records:** `get_addressing_stats {start, end}` over the routines that read a table or a RAM area (or `{bank}`, or the whole ROM) groups every memory access of the code that ran by addressing mode. `recordFields` lists the offsets below `$100` used with `,X` or `,Y`, the usual sign of a record whose address is in the index register, each with its width in bytes (from the M/X it ran with), reads, writes and routines; `pointers` lists `(dp),Y` and `[dp],Y` with the `Y` of the `LDY #`/`INY` before each access, which are the fields behind a pointer; `variables` gives each direct, absolute and long address its readers, writers and width. Why: offsets, widths and the routines that agree on them are the evidence for a struct ([07](07-data-structs.md#find-the-layout-from-the-reader)) and for the widths of `mnemonics.json`. It counts places in the code, not hits. Direct page operands assume D = 0 for names: a routine that points D at a record uses its direct operands as fields.
+6. **Try a change in memory:** `assemble {code, address, write: true}` assembles with Mesen's assembler (spacing as in the extract is accepted), writes into memory only, and returns the bytes it replaced as a ready `write_memory` undo. Why: to test what a byte or a branch does before you build a patch ([patches](../patch-development.md)). It never changes the ROM file or the map.
+
+### What a DMA loads
+
+`run_recipe {name: "dma_census", frames: 600}` during a scene load, a menu or a battle logs every DMA and says what it carries, from the PPU registers: BG tiles with the bpp of that layer in the current mode, a BG tilemap, sprite tiles, the mode 7 map or tiles, palette, OAM, or WRAM. Each transfer gives its source as `prgOffset` (or `wram` when it was unpacked first, [11](11-compression.md)), its size, the VRAM word address and the first bytes; repeats are counted. A tilemap with `linearTilemapShare` near 1 counts its tile numbers up one by one: a bitmap-like screen. Where several uses match the same VRAM (sprite tiles at the place of BG tiles), the others are in `alsoMatches`. Why: it gives the file, its size and its view at once ([10, Finding assets](10-files-graphics-audio.md#finding-assets)). The class is a candidate: look at the file with `npm run render` before you type it. Arguments: `maxEvents`, `sample`, `vramOnly`.
 
 ### Report a problem or ask for a tool
 
@@ -123,10 +163,10 @@ A black screen: check the vectors first, see [12](12-header-and-checksum.md#vect
 How to read it:
 
 - Executed bytes are a **lower bound** for code. Branches not taken stay unmarked.
-- `npm run trace` keeps the executed ranges and, since 2026-12-27, the ranges read as data (`read`). Those show that filler with more than one value is unused, and count data a trace read as supported by it ([04](04-workflow-and-gates.md#mapped-accuracy-named)); a trace made before then has no `read`: make it again from its log.
+- `npm run trace` keeps the executed ranges and, since 2026-12-27, the ranges read as data (`read`), and since 2026-12-28 the offsets where a call or an interrupt entered code (`entered`, the entry point flag of the log): M4 reads them to know which vectors the game takes ([12](12-header-and-checksum.md#vectors)). Those show that filler with more than one value is unused, and count data a trace read as supported by it ([04](04-workflow-and-gates.md#mapped-accuracy-named)); a trace made before then has no `read`: make it again from its log.
 - Each range of `executed` and `read` in a trace file is `[first, end]` with `end` exclusive, file offsets: `[1024, 1030]` is the six bytes 1024-1029, and the byte at 1030 was not run or read.
 - Do not join executed runs across a gap. The gap may be data, and the decoder then loses its place. Leave a hole and trace it later.
-- The M/X flags of the log give the first `overrides.json`. Check them: in Brain Lord they were wrong in one range of one log.
+- The M/X flags of the log give the first `overrides.json`. Check them: in Brain Lord they were wrong in one range of one log. `get_run_facts` compares them with the map for a range ([above](#read-code-with-the-server)).
 - Warping does not set story flags, so rooms load in their early state.
 
 ### Keep the log clean
@@ -155,4 +195,4 @@ Find how the game asks for a scene change, make the request yourself, and visit 
 
 ## Finding the reader of a table
 
-Set a logging read breakpoint on the ROM range and visit a scene that uses it. The program counter gives the routine, and the routine gives field widths, record size, end mark and pointer kind. That is the evidence for a struct, see [07](07-data-structs.md).
+Set a logging read breakpoint on the ROM range and visit a scene that uses it. The program counter gives the routine, and the routine gives field widths, record size, end mark and pointer kind. `get_addressing_stats` over the readers lists the offsets and widths they use. That is the evidence for a struct, see [07](07-data-structs.md).

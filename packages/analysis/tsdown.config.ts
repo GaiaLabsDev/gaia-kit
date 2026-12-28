@@ -5,5 +5,5 @@ export default defineConfig({
     format: ['esm'],
     dts: true,
     clean: true,
-    target: 'node22',
+    target: 'node24',
 });

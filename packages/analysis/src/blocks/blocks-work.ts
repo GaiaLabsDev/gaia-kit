@@ -7,9 +7,11 @@ import type { Project } from '../project.ts';
 import { denormalizeBlocks } from './blocks-verify.ts';
 import { DatabaseEdits } from './database-edit.ts';
 import type { BlocksFile } from './blocks-verify.ts';
+import type { RebuildErrorDetail } from './rebuild-errors.ts';
 
-export interface BlocksOptions { dryRun?: boolean }
-export interface BlocksResult { ok: boolean; errors: string[]; warnings: string[]; filesChanged: string[] }
+/** `errors`: a path to write every error to, as JSON, with the place of each reference of a failed rebuild (mariokart-F3) */
+export interface BlocksOptions { dryRun?: boolean; errors?: string }
+export interface BlocksResult { ok: boolean; errors: string[]; warnings: string[]; filesChanged: string[]; rebuildErrors?: RebuildErrorDetail[] }
 
 export type Raw = Record<string, unknown>;
 export const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;

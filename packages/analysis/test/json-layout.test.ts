@@ -112,8 +112,10 @@ describe('every writer of a database file goes through the layout table', () => 
         'metrics/review.ts': 'notes/reviews.json, a record of reviews, not read by the extractor',
         'metrics/inline-tables.ts': 'notes/inlineTables.json, renamed by names and blocks, not read by the extractor',
         'metrics/trace.ts': 'the trace report',
+        'metrics/bundles.ts': 'the --json report of bundles',
         'port/port.ts': 'the specs and report of port',
         'json/json-edit.ts': 'a value below the depth its layout puts on one line, in the indent of the file',
+        'blocks/rebuild-errors.ts': 'the --errors report of blocks',
         'lib/json-layout.ts': 'a `keep` file (stringTypes.json) without a text to keep',
         'lib/notes-common.ts': 'the `strings` layout itself (serializeJson)',
     };

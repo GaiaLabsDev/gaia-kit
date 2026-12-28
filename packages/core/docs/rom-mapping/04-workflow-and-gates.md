@@ -2,24 +2,39 @@
 
 ## Order of work
 
-| # | Phase | Result | Page |
-|---|---|---|---|
-| 0 | Setup or migration | Repository runs | 01, 02 |
-| 1 | Baseline: everything `Binary` | Recorded SHA-1, ROM boots | 04 |
-| 2 | Research and scene list | `docs/walkthrough/`, `groups.json` | 05 |
-| 3 | Boot, main loop, code/data log, warp sweep | Code ranges, and every gap between them read | 03, 06 |
-| 4 | Text | String types, readable text | 09 |
-| 5 | Compression and assets | `files.json` | 10, 11 |
-| 6 | Scene loader and its tables | Structs, scene assignments | 05, 07 |
-| 7 | Remaining data and scripts | No `Binary` left | 07 |
-| 8 | Bank numbers and split pointers | `labels.json`, `rewrites.json` | 08 |
-| 9 | Regroup into modules, movable blocks | Final block structure | 06 |
-| 10 | Names, notes, docs | | 14 |
-| 11 | Second region: port the base region | `port` specs, a page of the differences | below |
+Each region climbs one ladder of milestones. Every rung has an exit check that a command measures, so you know where you stand without judging it: `npm start <game>` prints for each region the milestone it stands on, the check of the next one with the current number, the next steps and the Mesen tools for it. `metrics` computes it and keeps it in the report (`milestone`), and `npm run commit` prints `milestone M4 reached: Code reached` when a step crosses a line. It only reports: no step is refused for skipping one.
 
-Research comes early on purpose. Brain Lord added it late and then had to rename and regroup. The game's own text (4) is the best source of names, so do it before naming scenes.
+| # | Milestone | Exit check (measured) | Main tools | Phases (old plans) | Page |
+|---|---|---|---|---|---|
+| M0 | **Set up** | `npm run new` done, the ROM SHA-1 known, the byte-exact test passes with everything `Binary` | `npm start`, `npm run new` | 0, 1 | 01, 02 |
+| M1 | **Boots** | The rebuilt ROM boots in Mesen to the title or first input screen. Recorded: `npm run milestone <game> <region> boots -- --evidence="<what you saw, screenshot path>"` | `load_rom`, `list_firmware` / `install_firmware`, `take_screenshot`, `compare_runs` | 1 | 03 |
+| M2 | **Researched** | `local/<game>/walkthrough/research.md` with sources, the scenes the game boots through with ids in `groups.json`. Recorded: `... researched -- --evidence="..."` | web sources, `list_recipes`, `run_recipe warp` | 2 | 05 |
+| M3 | **Traced** | A log kept with `npm run trace` that covers boot, the title and one gameplay scene: `traces` ≥ 1 and code bytes that ran > 0, whether or not the map types them yet (an all-`Binary` map passes) | `reset_cdl`, `run_recipe census_pc` / `exec_coverage`, `save_cdl`, `npm run trace` | 3 | 03 |
+| M4 | **Code reached** | Every byte a log ran is in a `Code` part (0 executed bytes in data, `Binary` or nothing); the vectors in `config.json` that the CPU takes in this game are labels ([12](12-header-and-checksum.md#vectors): the reset vector, and each vector whose target a trace entered; a filler vector stays an integer); `audit --sanity` `called-hex` 0 | `npm run census`, `load_gaia_db`, `get_gaia_asm`, `trace_code`, `get_run_facts` | 3 | 06 |
+| M5 | **Typed** | Mapped ≥ 95 %, 0 bytes disputed, 0 `wrong` in `audit --sanity` | `get_addressing_stats`, `run_recipe dma_census`, `npm run render` | 4–8 | 07–11 |
+| M6 | **Linked** (port-ready) | Accuracy ≥ 90 % | `metrics` "nothing refers to", `get_run_facts` | 6–9 | 07, 08 |
+| M7 | **Named** | Named ≥ 90 % of the labels, with a name that is not generated | `names`, `get_gaia_asm` | 10 | 14 |
+| M8 | **Documented** | Documented ≥ 90 % ([Documented](#documented)) | `merge`, `review` | 10 | 14 |
+| M9 | **Finished** | The [final checklist](#final-checklist), `audit --sanity` `read` settled or noted, boot, menus, battle, saving and sound spot-checked. Recorded: `... finished -- --evidence="..."` | everything | | 04 |
 
-Keep an action plan in `plans/mapping/mapping-action-plan.md`: check boxes, evidence, SHA-1 per phase, a progress log with dates, and open questions with ids.
+The numbers are those of `metrics/settings.json` in gaia-games: `port` for M5 and M6 (the same as for porting), `milestones` for M7 and M8; they can change there. A rung counts only when every rung before it does. M1 and M2 also count without a recording once M3 passes and the byte-exact test does: a trace of that ROM shows that it runs. Recorded evidence stays in every later report.
+
+**A second region** (one that `extends` another in `game.json`) has its own short ladder: M0 Set up, **P1 Ported** (the base at M6 or later, the exact matches of `port` applied, 0 names that mean something else in the base, 0 disputed), **P2 Differences** (a page of the differences, each `missing` and `similar` of `port` read or noted; recorded: `... differences -- --evidence="..."`), then M7 to M9 as above. See [Second region](#second-region).
+
+Notes on the order:
+
+- **The log comes before any static typing of code (M3 before M4).** Do not type the vectors and the boot code by reading first: typed boot code calls into large `Binary` parts, extraction then decodes each target to the end of its part, and that gives COP errors, tens of thousands of new labels and failed dry runs (it cost two games a session each). With a log, `census` types what ran, and the boot code comes with it. When no emulator runs the game yet, M2 and the header can go on; static typing waits, or is done one routine at a time with `trace_code`, which shows where a routine ends.
+- **M5 and M6 overlap.** Linking a table types what is behind it. The ladder only says which number to watch: typing raises Mapped, linking raises accuracy.
+- **M7 and M8 may start earlier** for what you have read. They count as reached only by their numbers.
+- **Research comes early on purpose.** Brain Lord added it late and then had to rename and regroup. The game's own text (phase 4) is the best source of names, so type it before naming scenes.
+
+The phase numbers of older plans stay as names of sections inside a milestone: 0 setup or migration, 1 baseline, 2 research and scene list, 3 boot, main loop, code/data log and warp sweep, 4 text, 5 compression and assets, 6 the scene loader and its tables, 7 remaining data and scripts, 8 bank numbers and split pointers, 9 regroup into modules, 10 names, notes and docs, 11 second region.
+
+### The plan
+
+One path for every game: `local/<game>/plans/mapping-plan.md`. `npm run new` writes it from the template: a line `Milestone <region>: M<n>` per region (`npm start` compares it with the numbers and prints both when they differ), then one section per milestone with its exit check, an `Evidence:` line and `Open questions`, and a `Port` section with P1 and P2 for a second region. Put each item under the milestone it serves; a finished milestone gets its date and commit, `M4 (2026-12-28) ... 15619bb`. `revisit.md`, `requests.md`, `feedback.md` and `messages.md` stay beside it.
+
+A plan from before (another name, or no milestone sections): `npm start` says so with a `FIX` line. `npm run new <game> -- --plan` writes the template and puts the old text below it, under `## Earlier plan`, and moves the old files to `plans/archive/`; nothing is lost. Then sort the open items under the milestones.
 
 ## Byte-exact is not mapped
 
@@ -80,6 +95,7 @@ The gate prints these for each region, with the change since the last report, an
 
 - **Named** counts the top-level labels with a name of their own, of all top-level labels outside the files of files.json; sub-labels (`loc_`) are not counted. A leaf of an explained data table counts as named through the table: a label with a generated name (`word_0680C5`, `animframe_05A1B2`) that is no code label and starts inside a part of blocks.json whose type is not `Code` (its offset lies from the part's start up to, not including, its end), when the part's own label has a name of its own and a note above the floor of Documented below. Its steps, frames and words have no honest name but an index, and the table's note explains them: do not invent such names. Such a leaf also counts as documented through the table ([Documented](#documented)). A code piece is never named through a parent: it needs a name of its own.
 - **Data a trace read** counts as accuracy "by a trace" (rs1-R28), byte by byte: only the bytes a trace of the region read (its `read` ranges), only in a data unit or file whose range fits its type (whole records, text with an end, a file that unpacks), and only from a trace that ran no byte the map does not have as code, since the read may have come from that code. Unread bytes of the same unit stay as they were, and the read leads nowhere: the pointers in that data reach nothing by it. `npm run metrics` prints a `Reads` line with the bytes each trace adds and each trace left out, with why. Data that a pointer can name still wants the pointer: a read shows that the bytes are used, not what uses them.
+- **A bank byte** (`#$^font`, `#$*font`) says where, not what: it verifies nothing, and `metrics` lists its target as "refers to it, but by a bank byte". Except (iog-F9) when the target is a file, or a unit of the asm, that starts its bank half (offset 0 of `$8000` bytes, such as `$02:8000` in LoROM), and the routine of the bank byte loads or adds no 16-bit constant that could be an address in the ROM (an `LDA`, `LDX`, `LDY`, `ADC`, `SBC` or `ORA` of `#$8001` to `#$FFFF` in LoROM, above `#$00FF` in HiROM, except a start of a half; a mask such as `AND #$01FF` builds no address): the code then builds the address from 0, and the bank byte leads to the target as a pointer does. A font that a routine reads as glyph x 64 counts this way; a chain behind it (`chain` in files.json) too. Such a target needs its own label at its start: a label inside it does not count.
 - **What counts as mapped** (since 2026-12-27). A byte counts only when its type says what it is. These say no more than `Binary` and count the same, as not mapped:
   - `Binary` and `Unknown`, also as the target of a pointer (`&Binary`), and filler with more than one value (below);
   - a file of files.json whose file type reads as `Binary` in fileTypes.json (`PackedResource`, `Packed`, `MapStream`): a known codec unpacks it, but nothing says what it unpacks to. Give the file type the type of its content (`Tilemap`, `Bitmap`, a struct), or cut the file into what it holds;

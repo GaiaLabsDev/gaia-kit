@@ -98,10 +98,14 @@ export interface StateReport {
     spec?: { set: Record<string, Record<string, unknown> | null>; rounds: number; kept: number[]; same: boolean };
 }
 
-export function overrideStates(project: Project, module: DbGameRomModule, rom: Uint8Array, withSpec: boolean, log: (line: string) => void = () => {}): StateReport {
+/**
+ * The verdicts of every entry, and with `withSpec` the rounds that remove and trim them. `only`: judge, remove and trim
+ * just these entries (census: the ones its own spec adds); the others stay as they are.
+ */
+export function overrideStates(project: Project, module: DbGameRomModule, rom: Uint8Array, withSpec: boolean, log: (line: string) => void = () => {}, only?: ReadonlySet<number>): StateReport {
     const overrides = (module.overrides ?? {}) as Record<string, Record<string, unknown>>;
     const base = extract(project, module, rom);
-    const states = Object.entries(overrides).filter(([, e]) => Object.keys(e).some(k => STATE_KEYS.includes(k)))
+    const states = Object.entries(overrides).filter(([k, e]) => (!only || only.has(Number(k))) && Object.keys(e).some(k => STATE_KEYS.includes(k)))
         .map(([k, e]) => verdictOf(Number(k), e, base.probe.get(Number(k)))).sort((a, b) => a.at - b.at);
     const counts: Record<OverrideVerdict, number> = { needed: 0, partly: 0, redundant: 0, dead: 0 };
     for (const s of states) counts[s.verdict]++;
@@ -115,7 +119,7 @@ export function overrideStates(project: Project, module: DbGameRomModule, rom: U
         const now = (current.overrides ?? {}) as Record<string, Record<string, unknown>>;
         const changes = new Map<string, Record<string, unknown> | null>();
         for (const [k, e] of Object.entries(now)) {
-            if (kept.has(Number(k)) || !Object.keys(e).some(x => STATE_KEYS.includes(x))) continue;
+            if (kept.has(Number(k)) || (only && !only.has(Number(k))) || !Object.keys(e).some(x => STATE_KEYS.includes(x))) continue;
             const v = verdictOf(Number(k), e, run.probe.get(Number(k)));
             if (v.verdict !== 'needed') changes.set(k, v.keep);
         }

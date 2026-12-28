@@ -60,7 +60,7 @@ export class RomProcessingConstants {
   // Character arrays for parsing
   public static readonly WHITESPACE = [' ', '\t'];
   public static readonly OPERATORS = ['-', '+'];
-  /** Bank-mirror suffix of a 3-byte reference: `$@label.bC0` keeps bank & $C0 = $C0 (see ReferenceManager.bankMirrorSuffix). */
+  /** Bank-mirror suffix of a 3-byte reference: `$@label.bC0` keeps bank & $C0 = $C0; `.b08` adds $08, a bank past the end of the ROM (see ReferenceManager.bankMirrorSuffix). */
   public static readonly BANK_MIRROR_SUFFIX = '.b';
   public static readonly BANK_MIRROR_REGEX = /\.b([0-9A-F]{2})$/;
   public static readonly COMMA_SPACE = [',', ' ', '\t'];
@@ -285,3 +285,5 @@ export class BlockReaderConstants {
   // Format strings
   public static readonly MARKER_FORMAT = "+M";
 } 
+/** Marks a struct delimiter below 256 that is a word (structs.json `delimiterSize: 2`); the value is `delimiter & 0xFFFF` */
+export const WORD_DELIMITER = 0x10000;

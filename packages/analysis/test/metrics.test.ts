@@ -14,10 +14,10 @@ import { commentProblem, measureDocumented, namedThroughParent, PIECE_MAX, unrol
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import type { MapInput } from '../src/metrics/map.ts';
-import { mappedOf, measureRegion, metricsLine, mixedFillers, percent, printMetrics, regionConflicts, typeSizer } from '../src/metrics/metrics.ts';
+import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, typeSizer } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
 import { applyNames } from '../src/notes/names.ts';
-import { executedRanges, readRanges, runTrace } from '../src/metrics/trace.ts';
+import { enteredOffsets, executedRanges, readRanges, runTrace } from '../src/metrics/trace.ts';
 import type { TraceFile } from '../src/metrics/trace.ts';
 import { checkFillers, namedTraces } from '../src/metrics/filler-check.ts';
 import { loadGameProject } from '../src/project.ts';
@@ -186,6 +186,19 @@ describe('Accuracy', () => {
         assert.deepEqual(e.at(0, 3, 6, 9), Array(4).fill(REFERENCE));
         assert.deepEqual(e.at(32, 40), [NOTHING, NOTHING]);
         assert.deepEqual(e.unreferenced, [], 'both have a reference, so neither is lost');
+    });
+
+    test('a bank byte verifies what starts its bank half when the routine has no constant for the low word (iog-F9)', () => {
+        // Main at $80EA, an entry point; font at offset 0, the start of the bank half
+        const asm = (low: string, mnemonic: string) => `font [\n  #$0001   ;00\n]\n\nMain {\n    LDA #$^font ; {234}\n    ${mnemonic} #$${low} ; {237}\n    RTS ; {240}\n}\n`;
+        const run = (low: string, mnemonic = 'LDA') => evidence(asm(low, mnemonic), { font: [0, 2, 'Word'], Main: [234, 241, 'Code'] }, { 234: [0xA9], 237: [mnemonic === 'AND' ? 0x29 : 0xA9], 240: [0x60], 0x7FE0: [0xEA, 0x80] }, { entryPoints: [0x7FE0] });
+        const computed = run('00FF');
+        assert.deepEqual(computed.at(234, 0), [REFERENCE, REFERENCE], '$00FF is no address in LoROM: the low word is computed from 0');
+        assert.deepEqual(computed.unverified().map(f => f.name), []);
+        assert.deepEqual(run('9000', 'AND').at(0), [REFERENCE], 'a mask builds no address');
+        const constant = run('9000');
+        assert.deepEqual(constant.at(234, 0), [REFERENCE, NOTHING], 'with $9000 the bank byte may lead into the middle of the half');
+        assert.equal(constant.unverified().find(f => f.name === 'font')?.why, 'Main is reached and refers to it, but by a bank byte, which alone says where, not what');
     });
 
     test('a reference through another bank mirror (label.b80) refers to the label (brainlord-R5)', () => {
@@ -453,6 +466,23 @@ describe('a whole region', () => {
         await assert.rejects(measureRegion(await load()), /no address tags/);
     }));
 
+    test('the milestone: executed bytes outside Code and a vector that is a number hold it at M3; recorded evidence stays', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, lost: { start: 0x20, end: 0x28, type: 'Byte' }, rest: { start: 0x28, end: 0x7FC0, type: 'Pad' } } } } }, async ({ root, rom, load }) => {
+        const sha1 = createHash('sha1').update(rom).digest('hex');
+        writeJson(root, 'metrics/toy/traces/us-boot.json', { format: 1, game: 'toy', region: 'us', date: '2026-12-28', rom: sha1, what: 'boot', executed: [[0, 6], [0x10, 0x11], [0x20, 0x24]] });
+        writeJson(root, 'metrics/toy/us.json', { milestone: { reached: 'M3', since: '2026-12-01', evidence: { researched: { date: '2026-12-01', evidence: 'walkthrough/research.md' } } } });
+        const r = await measureRegion(await load(), { test: 'pass', date: '2026-12-28', sanity: { wrong: 0, calledHex: 0 } });
+        const m = r.milestone!;
+        assert.deepEqual([m.ladder, m.reached, m.next, m.since], ['base', 'M3', 'M4', '2026-12-01']);
+        assert.equal(m.rungs.find(x => x.id === 'M4')!.now, '4 executed bytes outside Code, in 1 part(s) (lost 4); vectors still numbers: emulationReset');
+        assert.deepEqual(m.evidence, { researched: { date: '2026-12-01', evidence: 'walkthrough/research.md' } }, 'the evidence of the report before stays');
+        assert.ok(printMetrics(r).some(l => l.startsWith('  Milestone  M3 Traced since 2026-12-01; next M4 Code reached: 4 executed bytes')));
+        // without the counts of audit --sanity, M4 is not known when the rest passes
+        writeJson(root, 'metrics/toy/traces/us-boot.json', { format: 1, game: 'toy', region: 'us', date: '2026-12-28', rom: sha1, what: 'boot', executed: [[0, 6], [0x10, 0x11]] });
+        writeJson(root, 'games/toy/regions/us/config.json', { memoryMode: 'Lo', cpuMode: 'Slow', chipset: 0, ramSize: 0, countryCode: 1, developerId: 1, gameTitle: 'TOY', gameVersion: 0, compression: null, emulationReset: 'Main' });
+        const again = (await measureRegion(await load(), { test: 'pass', date: '2026-12-29' })).milestone!;
+        assert.deepEqual([again.rungs.find(x => x.id === 'M4')!.ok, again.unknown?.[0], again.next], [null, 'M4', 'M6'], 'Mapped passes, accuracy does not');
+    }));
+
     test('a review counts until its part changes, and verifies only with a reason', () => withGame({ g: { a: { parts: { main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ root, folder, load }) => {
         const review = (names: string[], options: object) => load().then(p => quiet(() => runReview(p, names, { date: '2026-12-26', ...options })));
         assert.equal((await review(['nope'], { by: 'x' })).value, false);
@@ -495,6 +525,7 @@ describe('a whole region', () => {
     test('a trace is kept as ranges, only from the right ROM, and is evidence', () => withGame({ g: { all: { start: 0, end: 0x7FC0, type: 'Code' } } }, async ({ root, rom, load }) => {
         const { crc32 } = await import('node:zlib'), flags = Buffer.alloc(rom.length), path = join(root, 'local/run.cdl'), out = join(root, 'metrics/toy/traces/us-run.json');
         flags.fill(1, 0x10, 0x11);
+        flags[0x10] |= 0x08;
         const write = (crc: number) => { const head = Buffer.alloc(9); head.write('CDLv2', 'latin1'); head.writeUInt32LE(crc, 5); writeFileSync(path, Buffer.concat([head, flags])); };
         const trace = (options: object) => load().then(p => quiet(() => runTrace(p, path, { what: 'the title screen', date: '2026-12-26', ...options })));
         write(12345);
@@ -504,7 +535,7 @@ describe('a whole region', () => {
         assert.equal(existsSync(out), false);
         write(crc32(rom));
         assert.equal((await trace({})).value, true);
-        assert.deepEqual(JSON.parse(readFileSync(out, 'utf-8')).executed, [[0x10, 0x11]]);
+        assert.deepEqual([JSON.parse(readFileSync(out, 'utf-8')).executed, JSON.parse(readFileSync(out, 'utf-8')).entered], [[[0x10, 0x11]], [0x10]]);
         const r = await measureRegion(await load());
         assert.deepEqual([r.verified.byTrace, r.verified.byReference, r.traces], [1, 6, ['us-run.json']]);
         // a trace of another dump must not stop the gate
@@ -517,7 +548,35 @@ describe('a whole region', () => {
     }));
 });
 
+describe('vectors that M4 wants as labels (harvestmoon-F10, terranigma-F7)', () => {
+    // LoROM: $8000 is offset 0. An NMI handler at $867B..$8698 that ends with RTI; an IRQ handler at $8699
+    const rom = new Uint8Array(0x10000).fill(0xEA);
+    rom[0x0698] = 0x40;
+    const handlers: [number, number][] = [[0x067B, 0x0699], [0x0699, 0x06B0]];
+    const filler = { nativeCop: 0x8698, nativeBrk: 0x8698, nativeAbort: 0x8698, emulationCop: 0x8698, emulationAbort: 0x8698, emulationNmi: 0x8698, emulationBrk: 0x8698 };
+    const harvestmoon = { ...filler, nativeNmi: 0x867B, nativeIrq: 0x8699, emulationReset: 'Reset' };
+    // a native-mode game whose emulationCop is the middle of a routine that ran; the other emulation vectors are no code addresses
+    const terranigma = { nativeCop: 'native_cop', nativeNmi: 'native_nmi', emulationReset: 'emulation_reset', emulationCop: 0xA000, emulationAbort: 0x5000, emulationNmi: 0x20 };
+    const ranRoutine: [number, number][] = [[0x1F00, 0x2100]];
+    test('a trace that records entries: a vector counts where an interrupt or a call entered', () => {
+        assert.deepEqual(numberVectors(harvestmoon, rom, true, [{ name: 'a', executed: handlers, entered: [0x067B, 0x0699] }]), ['nativeNmi', 'nativeIrq']);
+        assert.deepEqual(numberVectors(terranigma, rom, true, [{ name: 'a', executed: ranRoutine, entered: [0x1F00] }]), []);
+        // a taken emulation vector counts as well; an ABORT vector never: the SNES has no source of ABORT
+        assert.deepEqual(numberVectors({ emulationNmi: 0x9000, nativeAbort: 0x9000 }, rom, true, [{ name: 'a', executed: [[0x1000, 0x1010]], entered: [0x1000] }]), ['emulationNmi']);
+    });
+    test('an older trace without entries: native vectors whose target ran and is no RTI; no emulation vector', () => {
+        assert.deepEqual(numberVectors(harvestmoon, rom, true, [{ name: 'a', executed: handlers }]), ['nativeNmi', 'nativeIrq']);
+        assert.deepEqual(numberVectors(terranigma, rom, true, [{ name: 'a', executed: ranRoutine }]), []);
+        assert.deepEqual(numberVectors(harvestmoon, rom, true, []), [], 'nothing ran');
+    });
+    test('the reset vector counts always, a label never, HiROM reads the value as the offset', () => {
+        assert.deepEqual(numberVectors({ emulationReset: 0xFF70, nativeNmi: 'Nmi' }, rom, false, []), ['emulationReset']);
+        assert.deepEqual(numberVectors({ nativeNmi: 0xFF85 }, rom, false, [{ name: 'a', executed: [[0xFF85, 0xFF89]] }]), ['nativeNmi']);
+    });
+});
+
 test('executed ranges', () => assert.deepEqual(executedRanges(Uint8Array.from([1, 0x11, 2, 0, 1])), [[0, 2], [4, 5]]));
+test('entered offsets', () => assert.deepEqual(enteredOffsets(Uint8Array.from([0x39, 1, 0x09, 0x04, 0x08])), [0, 2, 4]));
 test('read ranges', () => assert.deepEqual(readRanges(Uint8Array.from([2, 3, 1, 0x12, 0])), [[0, 2], [3, 4]]));
 
 describe('Documented', () => {

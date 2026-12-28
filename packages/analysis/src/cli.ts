@@ -17,8 +17,10 @@ import { runCensus } from './census/census.ts';
 import { applyJson } from './json/json-edit.ts';
 import { formatDatabase } from './json/json-format.ts';
 import { runMetrics } from './metrics/metrics.ts';
+import { sanityFacts } from './metrics/milestone.ts';
 import { runReview } from './metrics/review.ts';
 import { runTrace } from './metrics/trace.ts';
+import { runBundles } from './metrics/bundles.ts';
 import { runPort } from './port/port.ts';
 import { runAudio } from './audio/audio.ts';
 import { runRender } from './render/render.ts';
@@ -71,11 +73,11 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     blocks: {
-        usage: 'blocks <spec.json> [--dry-run]',
+        usage: 'blocks <spec.json> [--dry-run] [--errors=<file.json>]',
         summary: 'regroup, cut, retype and rename blocks, and change types, overrides and copdef, verified by a scratch rebuild',
-        options: { 'dry-run': flag },
+        options: { 'dry-run': flag, errors: text },
         async run(project, args, v) {
-            return args.length !== 1 ? null : (await applyBlocks(project, args[0], { dryRun: v['dry-run'] === true })).ok;
+            return args.length !== 1 ? null : (await applyBlocks(project, args[0], { dryRun: v['dry-run'] === true, errors: str(v.errors) })).ok;
         },
     },
     json: {
@@ -88,24 +90,27 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     census: {
-        usage: 'census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--log=<file.md>] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>]]',
+        usage: 'census <file.cdl or .gmap> --out=<spec.json> [--gap=N] [--targets=<json>] [--log=<file.md>] [--keep-overrides] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>]]',
         summary: 'turn a Mesen2 code/data log into a blocks spec: Code parts, M/X overrides, label types',
-        options: { out: text, gap: text, targets: text, resolve: flag, max: text, 'no-unreached': flag, 'unreached-max': text, log: text },
+        options: { out: text, gap: text, targets: text, resolve: flag, max: text, 'no-unreached': flag, 'unreached-max': text, log: text, 'keep-overrides': flag },
         async run(project, args, v) {
             const num = (s: string | boolean | undefined) => (typeof s === 'string' ? Number(s) : undefined);
             const gap = num(v.gap), max = num(v.max);
             if (args.length !== 1 || typeof v.out !== 'string' || [gap, max].some(n => n !== undefined && (!Number.isInteger(n) || n < 0))) return null;
-            return runCensus(project, args[0], { out: v.out, gap, max, targets: str(v.targets), resolve: v.resolve === true, unreached: v['no-unreached'] !== true, unreachedMax: num(v['unreached-max']), log: str(v.log) });
+            return runCensus(project, args[0], { out: v.out, gap, max, targets: str(v.targets), resolve: v.resolve === true, unreached: v['no-unreached'] !== true, unreachedMax: num(v['unreached-max']), log: str(v.log), trim: v['keep-overrides'] !== true });
         },
     },
     metrics: {
-        usage: 'metrics [--top=N] [--json=<path>] [--test=pass|fail] [--traces=<dir>]',
+        usage: 'metrics [--top=N] [--json=<path>] [--test=pass|fail] [--traces=<dir>] [--sanity=<audit --sanity JSON>]',
         summary: 'measure how much is mapped, how much of it is verified, and how much is documented (read-only)',
-        options: { top: text, json: text, test: text, traces: text },
+        options: { top: text, json: text, test: text, traces: text, sanity: text },
         async run(project, args, v) {
             const top = v.top === undefined ? undefined : Number(v.top);
             if (args.length > 0 || (top !== undefined && (!Number.isInteger(top) || top < 1)) || (v.test !== undefined && v.test !== 'pass' && v.test !== 'fail')) return null;
-            return runMetrics(project, { top, json: str(v.json), test: v.test as 'pass' | 'fail' | undefined, traces: str(v.traces) });
+            const sanityFile = str(v.sanity);
+            let sanity = null;
+            if (sanityFile) { sanity = sanityFacts(JSON.parse(readFileSync(sanityFile, 'utf-8').replace(/^\uFEFF/, ''))); if (!sanity) { console.error(`Error: ${sanityFile} holds no counts of audit --sanity`); return false; } }
+            return runMetrics(project, { top, json: str(v.json), test: v.test as 'pass' | 'fail' | undefined, traces: str(v.traces), sanity });
         },
     },
     review: {
@@ -117,9 +122,19 @@ const COMMANDS: Record<string, Command> = {
             return runReview(project, args, { by: str(v.by), person: v.person === true, checked: str(v.checked), verified: str(v.verified), remove: v.remove === true, list: v.list === true, dryRun: v['dry-run'] === true });
         },
     },
+    bundles: {
+        usage: 'bundles <file.gmap or folder>... [--help-wanted] [--include-tainted] [--top=N] [--json=<path>]',
+        summary: 'what GaiaMesen playthrough mapping bundles add up to; --help-wanted lists Code parts nothing ran yet (read-only)',
+        options: { 'help-wanted': flag, 'include-tainted': flag, top: text, json: text },
+        run(project, args, v) {
+            const top = v.top === undefined ? undefined : Number(v.top);
+            if (args.length === 0 || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
+            return runBundles(project, args, { helpWanted: v['help-wanted'] === true, includeTainted: v['include-tainted'] === true, top, json: str(v.json) });
+        },
+    },
     trace: {
-        usage: 'trace <file.cdl> --what="<what was played>" [--name=<name>] [--out=<path>] [--unchecked]',
-        summary: 'keep what an emulator ran as ranges, which the metrics count as evidence',
+        usage: 'trace <file.cdl or .gmap> [--what="<what was played>"] [--name=<name>] [--out=<path>] [--unchecked]',
+        summary: 'keep what an emulator ran as ranges, which the metrics count as evidence (a .gmap: without its tainted segments)',
         options: { what: text, name: text, out: text, unchecked: flag },
         run(project, args, v) {
             return args.length !== 1 ? null : runTrace(project, args[0], { what: str(v.what), name: str(v.name), out: str(v.out), unchecked: v.unchecked === true });

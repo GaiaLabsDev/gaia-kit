@@ -25,9 +25,9 @@
  *             first part, so this also catches a part moved into a block of another bank.
  */
 
-import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DbGameRomModule } from '@gaialabs/core';
 import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree, replaceWords } from '../lib/asm-index.ts';
@@ -37,6 +37,8 @@ import { findOverruns, grownChunk, opcodeTable } from '../lib/overruns.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
 import type { MemoryMode, Project } from '../project.ts';
 import { farLabelEntries, labelLocations, operandSizeEntries } from './label-reach.ts';
+import { failureText, rebuildErrorDetails, type RebuildErrorDetail } from './rebuild-errors.ts';
+import { calledHex } from '../audit/sanity.ts';
 
 /**
  * SNES addresses of file offsets. LoROM: $BB:8000-FFFF is offset (BB & $7F) * $8000. HiROM: the low 22 bits are the
@@ -140,6 +142,8 @@ export interface VerifyReport {
     beforeLabels: Set<string>;
     /** The state before does not extract or rebuild, so the new state was checked alone. */
     alone?: boolean;
+    /** Every error of the failed rebuild of the new state, with the place of its reference (mariokart-F3); `--errors=<file>` writes them */
+    rebuildErrors?: RebuildErrorDetail[];
     /** Joined data parts whose first byte a reference reaches, so that the new extract gives it a generated label: name -> offset (rs1-R21). */
     joinedTargets?: Map<string, number>;
 }
@@ -178,6 +182,37 @@ function firstLines(message: string): string {
  * a pointer's target only when it knows the target before it reads the data, which it does not for a target that lies
  * before its pointer. A `types` entry of "Binary" at the target tells it in time. Returns the hint, or undefined.
  */
+/**
+ * Calls and jumps (JSR, JSL, JMP, JML) of Code parts whose target lies inside a part typed Binary: target offset -> the
+ * offset of the first call and the Binary part. The extractor reads such a target as code up to the next label or the end
+ * of the part (mariokart-F1, demonscrest-F4). Only generated target labels count (they end in their file offset).
+ */
+export function binaryCallees(tree: AsmTree, blocks: BlocksFile, types: Readonly<Record<string, string>> = {}): Map<number, { from: number; part: string }> {
+    const binary: [number, number, string][] = [], code: [number, number][] = [];
+    for (const group of Object.values(blocks)) for (const [blockName, block] of Object.entries<any>(group)) {
+        for (const [name, p] of Object.entries<any>(block.parts ?? { [blockName]: block })) {
+            if (typeof p?.start !== 'number') continue;
+            if (p.type === 'Binary') binary.push([p.start, p.end, name]);
+            else if (p.type === 'Code') code.push([p.start, p.end]);
+        }
+    }
+    const inside = (ranges: [number, number, ...unknown[]][], n: number) => ranges.find(r => n >= r[0] && n < r[1]);
+    const out = new Map<number, { from: number; part: string }>();
+    if (!binary.length || !code.length) return out;
+    const CALL = /^\s+J(?:SR|SL|MP|ML)\s+\$?[&@]?(\w+)\b[^;]*;\s*\{(\d+)\}/;
+    for (const file of tree.files.values()) for (const unit of file.units) for (const line of unit.body) {
+        const m = CALL.exec(line);
+        if (!m) continue;
+        const from = Number(m[2]), target = /_([0-9A-F]{6})$/.exec(m[1]);
+        if (!target || !inside(code, from)) continue;
+        const to = parseInt(target[1], 16), part = inside(binary, to);
+        // the first byte of a Binary part keeps its type: only a target after it is read as code
+        // a types entry decides how the target is read
+        if (part && to > part[0] && types[String(to)] === undefined && !out.has(to)) out.set(to, { from, part: part[2] as string });
+    }
+    return out;
+}
+
 export function missingBinaryTargets(tree: AsmTree, failure: string | undefined | null, files?: Snapshot['files']): string | undefined {
     if (!failure || !/binary_[0-9A-F]{6}/i.test(failure)) return undefined;
     // target -> the place of its first pointer
@@ -244,12 +279,15 @@ export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
         ...(s.rewrites ? { rewrites: structuredClone(s.rewrites) } : {}),
         ...(s.labels ? { labels: structuredClone(s.labels) } : {}),
         ...(s.module ? structuredClone(s.module) : {}),
-        config: { ...db.config, emitLineTracking: true },
+        // a json op on config.json (binaryCallTargets) gives the config as it will be
+        config: { ...db.config, ...((s.module as { config?: object } | undefined)?.config ?? {}), emitLineTracking: true },
     };
 }
 
 interface Build {
     tree: AsmTree; assets: Set<string>; rom: { sha1: string; size: number } | null; failure: string | null;
+    /** Every error of a failed rebuild, with where its reference is; null when the rebuild passed */
+    failureErrors: RebuildErrorDetail[] | null;
     /** The byte-exact test of the tree; null with `exactFailure` when it could not run */
     exact: { passed: boolean; differing: number; differences: string[] } | null; exactFailure: string | null;
 }
@@ -268,6 +306,7 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     const assets = listAssetNames(extracted);
     let rom: Build['rom'] = null;
     let failure: string | null = null;
+    let failureErrors: RebuildErrorDetail[] | null = null;
     try {
         const baserom = project.baseromDir;
         const inputs = existsSync(baserom) ? [extracted, baserom] : [extracted];
@@ -278,6 +317,12 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
         rom = { sha1: createHash('sha1').update(out.romData).digest('hex'), size: out.romData.length };
     } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
+        // core lists every error in `errors` (its text stops after 50); an older core has the text only
+        const all = (error as { errors?: unknown })?.errors;
+        const messages = Array.isArray(all) ? all.map(String) : failure.split(/\r?\n/).slice(1).map(l => l.trim()).filter(l => l && !/^\.\.\. and \d+ more$/.test(l));
+        try { failureErrors = rebuildErrorDetails(messages.length ? messages : [failure.split(/\r?\n/)[0]], tree, new Uint8Array(readFileSync(romPath))); } catch { failureErrors = null; }
+        // the text of the report: every error, each with the place of its reference
+        if (failureErrors && (messages.length > 1 || Array.isArray(all))) failure = failureText(failureErrors, /\nKeep both files in one bank/.test(failure) ? `\n      ${failure.split(/\r?\n/).at(-1)}` : '');
     }
     let exact: Build['exact'] = null;
     let exactFailure: string | null = null;
@@ -295,7 +340,7 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
         const over = findOverruns(files, new Uint8Array(readFileSync(romPath)), opcodeTable(project.core.snes.addressingModes as any));
         return over.length ? `${msg} (it grows at ${over.map(o => `${o.op} at ${o.at.toString(16).toUpperCase().padStart(6, '0')} in ${o.label}: ${o.size} bytes, ${o.room} before the next line`).join('; ')})` : msg;
     };
-    return { tree, assets, rom, failure: grew(failure), exact, exactFailure: grew(exactFailure) };
+    return { tree, assets, rom, failure: grew(failure), failureErrors, exact, exactFailure: grew(exactFailure) };
 }
 
 /**
@@ -336,6 +381,7 @@ async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapsho
     farLabels(project, db, null, after, a.tree, report);
     if (a.failure) {
         report.errors.push(`the new state does not rebuild yet: ${a.failure}`);
+        if (a.failureErrors) report.rebuildErrors = a.failureErrors;
         const binaryHint = missingBinaryTargets(a.tree, a.failure, after.files ?? db.files as Snapshot['files']);
         if (binaryHint) report.errors.push(binaryHint);
         return;
@@ -428,6 +474,15 @@ export function splitBackRules(binarySplits: ReadonlyMap<string, string>, partSt
 }
 
 /** The start of every part and file, before (preferred) and after: a file-tail cut names a file (brainlord-R4). */
+/**
+ * Label texts with renamed parts and files written with their new names, in the label and in the text. Both sides of the
+ * text check go through it: the extract after the spec still reads comments and notes from disk, where a comment that
+ * names a renamed file keeps the old name until the spec is written (blazer-R4).
+ */
+export function withRenames(m: Map<string, string>, renames: ReadonlyMap<string, string>): Map<string, string> {
+    return renames.size ? new Map([...m].map(([k, v]) => [renames.get(k) ?? k, replaceWords(v, renames)])) : m;
+}
+
 export function partStarts(before: Snapshot, after: Snapshot, moduleFiles?: Snapshot['files']): Map<string, number> {
     const partStart = new Map<string, number>();
     for (const s of [before, after]) for (const g of Object.values(s.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (!partStart.has(n) || s === before) partStart.set(n, q.start);
@@ -478,6 +533,57 @@ export function goneIntoNewFiles(beforeLabels: readonly string[], afterLabels: {
 }
 
 /**
+ * The scratch folder of a verification. GAIA_BLOCKS_KEEP keeps it (mariokart-F7): `1` in local/<game>/kept/, which a
+ * `.gitignore` of its own keeps out of every commit, and which no cleanup of the system removes; a path puts it there
+ * instead. A project without local/<game> (gaia.config.ts) keeps it in the system's temporary folder, and says so.
+ */
+/**
+ * Generated labels that disappear because a part now starts at their offset under another name (dkc-F6): a
+ * `split-part` at `code_398582` that names the new part `binary_398582` takes the label away from the code that
+ * refers to it. Each with the part, how many references it had, and what to name the part instead.
+ */
+export function cutRenamedLabels(lost: readonly string[], afterBlocks: BlocksFile, refs: readonly { to: string; fromLabel: string }[]): string[] {
+    const starts = new Map<number, string>();
+    for (const g of Object.values(afterBlocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts ?? {})) starts.set(q.start, n);
+    const uses = new Map<string, number>();
+    for (const r of refs) if (r.to !== r.fromLabel) uses.set(r.to, (uses.get(r.to) ?? 0) + 1);
+    const out: string[] = [];
+    for (const label of lost) {
+        const m = /^([a-z][a-z0-9_]*)_([0-9A-F]{6})$/.exec(label);
+        if (!m) continue;
+        const part = starts.get(parseInt(m[2], 16));
+        if (part === undefined || part === label) continue;
+        const n = uses.get(label) ?? 0;
+        const kind = m[1] === 'code' || m[1] === 'loc' || m[1] === 'sub' ? ` and type it Code (a part code_X typed Binary is a name-type error of audit --sanity)` : '';
+        out.push(`'${label}' disappears: the part '${part}' now starts at ${m[2]}${n ? ` and ${n} reference(s) use '${label}'` : ''}. A cut at a label must keep the label's name: name the new part '${label}'${kind}; give it a real name afterwards with names`);
+    }
+    return out;
+}
+
+/**
+ * The labels of `after` that code calls and that print as hex, and that `before` did not have so: each as
+ * `<label> in <part> (<JSR> in <caller>)`.
+ */
+export function newCalledHex(before: AsmTree, after: AsmTree, afterBlocks: BlocksFile): string[] {
+    const was = calledHex(before);
+    const parts: [number, number, string][] = [];
+    for (const g of Object.values(afterBlocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts ?? {})) parts.push([q.start, q.end, n]);
+    return [...calledHex(after)].filter(([label]) => !was.has(label)).sort((x, y) => x[1].at - y[1].at)
+        .map(([label, h]) => { const p = parts.find(([s, e]) => h.at >= s && h.at < e); return `${label}${p && p[2] !== label ? ` in ${p[2]}` : ''} (${h.text})`; });
+}
+
+export function scratchFolder(project: Pick<Project, 'localDir'>, keep = process.env.GAIA_BLOCKS_KEEP, now = new Date()): { dir: string; note: string } {
+    if (!keep) return { dir: mkdtempSync(join(tmpdir(), 'gaia-blocks-')), note: '' };
+    const named = !/^(1|true|yes)$/i.test(keep);
+    const parent = named ? resolve(keep) : project.localDir ? join(project.localDir, 'kept') : null;
+    if (!parent) return { dir: mkdtempSync(join(tmpdir(), 'gaia-blocks-')), note: ' (a temporary folder: the system may remove it; GAIA_BLOCKS_KEEP=<folder> keeps it there)' };
+    mkdirSync(parent, { recursive: true });
+    if (!named && !existsSync(join(parent, '.gitignore'))) writeFileSync(join(parent, '.gitignore'), '# Scratch folders that GAIA_BLOCKS_KEEP kept (npm run blocks, npm run json): never committed\n*\n');
+    const stamp = now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+    return { dir: mkdtempSync(join(parent, `blocks-${stamp}-`)), note: ' (stays until you remove it)' };
+}
+
+/**
  * Compares the state before and after in a scratch folder. When the state before does not extract or rebuild there is
  * nothing to compare with, whatever the operations are: the new state alone must then extract, rebuild and pass the
  * byte-exact test.
@@ -487,7 +593,7 @@ export function goneIntoNewFiles(beforeLabels: readonly string[], afterLabels: {
  */
 export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false, partRenames: ReadonlyMap<string, string> = new Map()): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
-    const scratch = mkdtempSync(join(tmpdir(), 'gaia-blocks-'));
+    const { dir: scratch, note: keptNote } = scratchFolder(project);
     try {
         let b: Build | undefined, a: Build;
         let beforeFailure: string | null = null;
@@ -512,8 +618,26 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
 
         farLabels(project, db, before, after, a.tree, report, b.tree);
 
+        // calls into Binary parts that the change adds: the extractor reads each target as code to the next label
+        const calleesBefore = binaryCallees(b.tree, before.blocks, before.types ?? (db.types as Record<string, string>));
+        const callees = [...binaryCallees(a.tree, after.blocks, after.types ?? (db.types as Record<string, string>))].filter(([to]) => !calleesBefore.has(to)).sort((x, y) => x[0] - y[0]);
+        if (callees.length) {
+            const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+            const mode = (db.config as { binaryCallTargets?: string } | undefined)?.binaryCallTargets ?? 'decode';
+            const reads = mode === 'label' ? 'keeps each Binary, with a label' : 'reads each as code up to the next label';
+            report.warnings.push(`${callees.length} call target(s) of Code parts lie inside Binary parts, and the extractor ${reads}: ` +
+                `${sample(callees.map(([to, c]) => `${hex(to)} in ${c.part} (from ${hex(c.from)})`))}. Cut each routine out and type it (split-part, type), or keep the call target Binary with a types entry, in the same spec`);
+        }
+
+        // labels that code calls and that print as hex after the change, and did not before: what audit --sanity counts as
+        // called-hex. A switch of config.json binaryCallTargets to "label" makes them all at once (demonscrest-F6)
+        const hexNow = newCalledHex(b.tree, a.tree, after.blocks);
+        if (hexNow.length) report.warnings.push(`${hexNow.length} label(s) that code calls or jumps to print as hex after the change (audit --sanity: called-hex, wrong): ${sample(hexNow)}. ` +
+            'Type each in the same spec: split-part at the target with its label as the name and type it Code up to where the routine ends (core guide 06, "Switch binaryCallTargets in a map"); or, if the caller is no code, type the caller data');
+
         // ---------------------------------------------------------------- rebuild
         if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);
+        if (a.failure && a.failureErrors) report.rebuildErrors = a.failureErrors;
         const binaryHint = missingBinaryTargets(a.tree, a.failure ?? a.exactFailure, after.files ?? db.files as Snapshot['files']);
         if (binaryHint) report.errors.push(binaryHint);
         else if (b.rom && a.rom) {
@@ -569,8 +693,13 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             const named = lost.filter(l => !/_[0-9A-F]{6}$/.test(l));
             if (named.length) report.errors.push(`${named.length} named label(s) disappear: ${sample(named)}`);
             report.info.push(`labels: ${lost.length} generated label(s) gone, ${gained.length} new (types, overrides or copdef changed; checked by the byte-exact test)`);
+            // a generated label that a cut took away is no matter of the types: say it as without them (dkc-F6)
+            for (const e of cutRenamedLabels(lost, after.blocks, b.tree.refs).slice(0, SHOW)) report.warnings.push(e);
         }
-        else if (lost.length) report.errors.push(`${lost.length} label(s) disappear: ${sample(lost)}`);
+        else if (lost.length) {
+            report.errors.push(`${lost.length} label(s) disappear: ${sample(lost)}`);
+            for (const e of cutRenamedLabels(lost, after.blocks, b.tree.refs).slice(0, SHOW)) report.errors.push(e);
+        }
         if (databaseEdited) { /* reported above */ }
         else if (gained.length && labelsMayAppear && retyped.size) report.info.push(`labels: ${gained.length} new label(s) at targets of the retyped parts' pointers, checked by the byte-exact test`);
         else if (gained.length) report.errors.push(`${gained.length} label(s) appear: ${sample(gained)}`);
@@ -602,9 +731,9 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             return m;
         };
         const genKey = (m: Map<string, string>) => labelsMayAppear ? new Map([...m].map(([k, v]) => [k.replace(GEN, 'gen_$1'), v.replace(/\b(?:loc|code|sub)_([0-9A-F]{6})\b/g, 'gen_$1')])) : m;
-        // a part that took the generated name of its type (terranigma-R8): the old text reads with the new name
-        const renameOld = (m: Map<string, string>) => partRenames.size ? new Map([...m].map(([k, v]) => [partRenames.get(k) ?? k, replaceWords(v, partRenames)])) : m;
-        const tb = genKey(renameOld(textOf(b.tree))), ta = genKey(textOf(a.tree));
+        // a part that took the generated name of its type (terranigma-R8), or a renamed file (blazer-R4): the old text reads
+        // with the new name; so does the new one, whose comments are rewritten only when the spec is written
+        const tb = genKey(withRenames(textOf(b.tree), partRenames)), ta = genKey(withRenames(textOf(a.tree), partRenames));
         if (labelsMayAppear) for (const [l, u] of [...unitOf]) unitOf.set(l.replace(GEN, 'gen_$1'), u);
         // A Binary split gives the bytes at the cut a label, so a reference that read `source+N` now reads `name` (or
         // `name+M`): write such references back in the old form before comparing.
@@ -785,7 +914,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         report.info.push(`banks: ${checked} 2-byte references with a bank guarantee checked, ${broken.size + pinLost.size} broken${paired ? `; ${paired} left out, their routine also loads the bank of the same label` : ''}`);
     } finally {
         // GAIA_BLOCKS_KEEP=1 keeps the scratch extracts, ROMs and the tools' logs (extract.log, rebuild.log, byte-exact.log), to look at what failed
-        if (process.env.GAIA_BLOCKS_KEEP) console.log(`  scratch kept: ${scratch}`);
+        if (process.env.GAIA_BLOCKS_KEEP) console.log(`  scratch kept: ${scratch}${keptNote}`);
         else try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp dir cleanup is best effort */ }
     }
     return report;

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (2026-12-28)
+
+- **Changed:** needs Node 24 or later, as `@gaialabs/core` already does.
+- `metrics` reports the milestone of each region, from M0 Set up to M9 Finished, with the check of each step and its current number.
+- `census --resolve` writes specs that build where they failed before: jump tables get parts of their own, unneeded overrides and `Binary` types that nothing refers to are left out.
+- `blocks` and `json` explain more in a dry run: every rebuild error with the place of its reference, calls into data that would print as hex, and labels that a cut takes away, with the name to give the new part.
+- `json` can switch `binaryCallTargets` in config.json, and lists the routines to type in the same step.
+- `trace` and `census` read the playthrough recordings of GaiaMesen (`.gmap`), and `trace` keeps where calls and interrupts entered code.
+- `audit` and `census` warn when the extract is older than the map.
+
 ## 0.3.1 (2026-12-27)
 
 - Release core 1.1.1

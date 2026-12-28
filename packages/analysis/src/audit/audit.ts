@@ -38,6 +38,7 @@ import type { OverrideAudit } from './overrides.ts';
 import type { FileTypeEntry } from './assets.ts';
 import type { SanityPart, SanityReport } from './sanity.ts';
 import { span } from '../lib/timing.ts';
+import { extractAgeWarning } from '../lib/extract-age.ts';
 
 export interface AuditOptions {
     group?: string;
@@ -172,6 +173,17 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
     const state = project.core.readExtractState(extractedDir);
     if (state === null) console.warn(`! ${project.extracted}/ has no .extract-state.json marker; run '${project.commands.extractTagged}' for a trustworthy tree.`);
     else if (state.status !== 'complete') { console.error(`${project.extracted}/ is incomplete (.extract-state.json says '${state.status}'); run ${project.commands.extractTagged}`); return false; }
+    // a blocks, names or merge step since the last extract: the counts below are of the map before it (dkc-F3)
+    const stale = extractAgeWarning(project, 'this audit');
+    if (stale) console.warn(stale);
+    const ok = auditTree(project, options);
+    if (stale) console.warn(stale);
+    return ok;
+}
+
+function auditTree(project: Project, options: AuditOptions): boolean {
+    const state = project.core.readExtractState(project.extractedDir);
+    const extractedDir = project.extractedDir;
 
     const tree = loadAsmTree(extractedDir);
     if (tree.files.size === 0) { console.error(`${project.extracted}/ has no .asm files; run ${project.commands.extractTagged}`); return false; }

@@ -235,8 +235,10 @@ export class ReferenceManager {
     if (type !== AddressType.Address && !(bankOnly && this.root.config.bankMirror !== undefined)) return '';
     const written = Address.fromLocation(location, this.root.config.memoryMode, this.root.config.cpuMode, this.root.config.bankMirror).bank;
     const encoded = (snes >> 16) & 0xFF;
-    if ((written & 0xC0) === (encoded & 0xC0)) return '';
-    return `${RomProcessingConstants.BANK_MIRROR_SUFFIX}${(encoded & 0xC0).toString(16).toUpperCase().padStart(2, '0')}`;
+    // a bank past the end of the ROM (a jump that mirrors a bank in it): the bits of the bank the label's does not have
+    const beyond = encoded & 0x3F & ~written;
+    if ((written & 0xC0) === (encoded & 0xC0) && !beyond) return '';
+    return `${RomProcessingConstants.BANK_MIRROR_SUFFIX}${((encoded & 0xC0) | beyond).toString(16).toUpperCase().padStart(2, '0')}`;
   }
 
   public findClosestReference(location: number): { name: string; label: string; location: number } | undefined {

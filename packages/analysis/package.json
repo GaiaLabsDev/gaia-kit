@@ -1,6 +1,6 @@
 {
   "name": "@gaialabs/analysis",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Tools for AI agents and people who map and audit SNES ROMs with GaiaLabs: notes, names, block regrouping, audit",
   "funding": [
     "https://github.com/sponsors/GaiaLabsDev",
@@ -24,7 +24,7 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=22.18"
+    "node": ">=24"
   },
   "repository": {
     "type": "git",
@@ -40,7 +40,7 @@
     "test": "node --test \"test/*.test.ts\""
   },
   "peerDependencies": {
-    "@gaialabs/core": "^1.1.1"
+    "@gaialabs/core": "^1.2.0"
   },
   "keywords": [
     "rom-hacking",
@@ -50,6 +50,6 @@
   ],
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "@gaialabs/view": "^0.2.0"
+    "@gaialabs/view": "^0.3.0"
   }
 }

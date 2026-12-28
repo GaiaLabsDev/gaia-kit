@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 (2026-12-28)
+
+- A game folder may now hold the playthrough mapping pack of GaiaMesen (`regions/<region>/mapping.json`); before, a region with one did not load.
+- A long jump into a bank past the end of the ROM now refers to the place it mirrors, and keeps the bank the ROM encodes as a `.bXX` suffix, so the rebuilt ROM stays byte-identical.
+- New in config.json: `"binaryCallTargets": "label"` keeps a call target inside `Binary` data as `Binary` with its label, instead of reading it as code.
+- New in structs.json: `delimiterSize: 2` for lists that end at a two-byte delimiter such as 0000.
+- The extraction warns once for each jump table that no type declares.
+- A build that fails with many errors carries every message in the error's `errors` property, not only the first 50.
+
 ## 1.1.1 (2026-12-27)
 
 - metrics: +1 of a Word array read with the index of +0 is its high byte

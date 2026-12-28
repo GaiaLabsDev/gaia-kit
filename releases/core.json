@@ -1,10 +1,10 @@
 {
   "format": 1,
   "package": "core",
-  "version": "1.1.1",
-  "date": "2026-12-27",
-  "folder": "f8b96af6e702392458c432b4e3b3d7b87dc55ebb",
-  "gamesCommit": "ac58d8a70a30e4544ecb864858b56d7a242c5b3a",
+  "version": "1.2.0",
+  "date": "2026-12-28",
+  "folder": "d188f2502b888a4000b4072e351d2fcd8cccd6ca",
+  "gamesCommit": "4075f52d17507cb544a0ffe0625df0d3a654de54 with changes",
   "games": {
     "blazer": {
       "us": "pass",
@@ -14,7 +14,10 @@
       "us": "pass",
       "jp": "pass"
     },
-    "demoncrest": {
+    "demonscrest": {
+      "us": "pass"
+    },
+    "dkc": {
       "us": "pass"
     },
     "evermore": {
@@ -26,6 +29,9 @@
     "iog": {
       "us": "pass",
       "jp": "pass"
+    },
+    "mariokart": {
+      "us": "pass"
     },
     "robotrek": {
       "us": "pass",

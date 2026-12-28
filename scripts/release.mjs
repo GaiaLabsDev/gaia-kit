@@ -1,7 +1,12 @@
 // Prepares a release of a package on a computer with ROMs, and checks and stages it on GitHub, which has none.
 //
 //   npm run release <core|view|analysis> [patch|minor|major|x.y.z]   test, write the report, commit (-- --dry-run: change nothing)
+//   npm run release:notes [core|view|analysis]                  what the changelog of the next release would say, and which commits have no note
 //   npm run release:check                                       what would be published, and what keeps it from it
+//
+// The changelog is for people who use the package. It comes from the `Change-<package>:` lines of the commit messages since
+// the last release, or from `## Unreleased` when that is written by hand. Without either, a release stops, unless
+// `-- --internal` says that nothing changes for them. The website shows these texts as news.
 //
 // A release raises the range of the kit packages that depend on it and changed since their own last release (raiseDependents)
 //
@@ -134,14 +139,86 @@ export function raiseDependents(root, id, version) {
     return raised;
 }
 
-/** `## Unreleased` of CHANGELOG.md gets the version. Without that section, the commits since the last report are listed. */
-export function changelogWith(text, version, date, commits) {
-    const heading = `## ${version} (${date})`, old = text ?? '# Changelog\n';
-    if (old.includes(`\n## ${version} (`)) return old;   // the same version again, after a change
-    if (/^## Unreleased[ \t]*$/m.test(old)) return old.replace(/^## Unreleased[ \t]*$/m, () => heading);
-    const entry = `${heading}\n\n${commits.length ? commits.map(c => `- ${c}`).join('\n') : '- First release from gaia-kit'}\n`;
-    const at = old.search(/^## /m);
-    return at < 0 ? `${old.trimEnd()}\n\n${entry}` : `${old.slice(0, at)}${entry}\n${old.slice(at)}`;
+/** The notes for a package in a commit message: `Change-core: <text>`, and indented lines that go on with it. They count anywhere
+ * in the message, not only where Git looks for trailers: one in the wrong paragraph would get lost without a word */
+export function changeNotes(message, id) {
+    return [...message.replace(/\r\n/g, '\n').matchAll(/^Change-(\w+):[ \t]*(.*(?:\n[ \t]+\S.*)*)/gm)]
+        .filter(([, name]) => name === id).map(([, , text]) => text.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+}
+
+/** What the commits since the last release of a package say about it: { first, notes, silent }. `silent` are those that change
+ * its folder and have a note for no package, the newest first; `first` is true when it was never released from here; `oldest` is the date of the oldest note */
+export function notesSince(root, id) {
+    const last = git(root, ['log', '-1', '--format=%H', '--', reportPath(id)]), notes = new Set(), silent = [];
+    let oldest = null;
+    if (!last) return { first: true, notes: [], silent };
+    const touching = new Set(git(root, ['log', '--format=%H', '--no-merges', `${last}..HEAD`, '--', `packages/${id}`]).split('\n'));
+    for (const entry of git(root, ['log', '--format=%H%x00%cI%x00%B%x01', `${last}..HEAD`]).split('\x01')) {
+        const [hash, date, message] = entry.trim().split('\x00');
+        if (!message) continue;
+        for (const note of changeNotes(message, id)) { notes.add(note); if (!oldest || Date.parse(date) < Date.parse(oldest)) oldest = date; }
+        const subject = message.split('\n')[0];
+        if (touching.has(hash) && !/^Release \w+ \d/.test(subject) && !PACKAGES.some(p => changeNotes(message, p).length)) silent.push(`${hash.slice(0, 7)} ${subject}`);
+    }
+    return { first: false, notes: [...notes], silent, oldest };
+}
+
+const UNRELEASED = /^## Unreleased[ \t]*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m;
+/** The text under `## Unreleased`, or '' */
+export const unreleased = text => UNRELEASED.exec((text ?? '').replace(/\r\n/g, '\n'))?.[1].trim() ?? '';
+
+/** The changelog with the section of a version: the text of `## Unreleased` as it is, or else the notes. When the version is
+ * there already (released again after a change, before npm had it), they are added to its section. */
+export function changelogWith(text, version, date, notes) {
+    const old = (text ?? '# Changelog\n').replace(/\r\n/g, '\n'), body = unreleased(old) || notes.map(n => `- ${n}`).join('\n');
+    const rest = old.replace(UNRELEASED, ''), start = rest.indexOf(`\n## ${version} (`);
+    if (start >= 0) {
+        if (!body) return rest;
+        const next = rest.indexOf('\n## ', start + 1), end = next < 0 ? rest.length : next;
+        return `${rest.slice(0, end).trimEnd()}\n${body}\n${rest.slice(end)}`;
+    }
+    const entry = `## ${version} (${date})\n\n${body}\n`, at = rest.search(/^## /m);
+    return at < 0 ? `${rest.trimEnd()}\n\n${entry}` : `${rest.slice(0, at)}${entry}\n${rest.slice(at)}`;
+}
+
+/** The notes of a release, or an error that says what to do when there are none */
+export function notesFor(id, version, text, { first, notes, silent }, internal) {
+    if (notes.length || unreleased(text) || (text ?? '').includes(`\n## ${version} (`)) return notes;
+    if (first) return ['First release from gaia-kit'];
+    if (internal) return ['Maintenance: nothing changes for users'];
+    throw new Error(`no release: nothing says what changes in ${id} for the people who use it.${silent.length ? `\n  Commits without a note:\n    ${silent.join('\n    ')}` : ''}
+  Write it under "## Unreleased" in packages/${id}/CHANGELOG.md and commit that. If nothing changes for them: npm run release ${id} ... -- --internal`);
+}
+
+/** When a release is due: this many change notes, or one that has waited this many days */
+const DUE = { notes: 5, days: 14 };
+
+/** Why the next release of a package is due, or null: [reasons]. A script says when, so that no agent has to judge it. A release that
+ * was never made from here is not proposed: the first one is by hand. @param now milliseconds, for tests */
+export function releaseDue(root, id, now = Date.now()) {
+    const path = join(root, 'packages', id, 'CHANGELOG.md'), { first, notes, oldest } = notesSince(root, id), reasons = [];
+    if (first) return null;
+    if (unreleased(existsSync(path) ? readFileSync(path, 'utf-8') : '')) reasons.push('its text is ready');
+    if (notes.length >= DUE.notes) reasons.push(`${notes.length} change notes`);
+    else if (notes.length && now - Date.parse(oldest) > DUE.days * 86_400_000) reasons.push(`a change note from ${oldest.slice(0, 10)}`);
+    return reasons.length ? reasons : null;
+}
+
+/** "core 1.1.1: release due (5 change notes)" for each that is due */
+export const dueLines = (root, ids, now) => ids.flatMap(id => {
+    const reasons = releaseDue(root, id, now);
+    return reasons ? [`${id} ${readJson(join(root, reportPath(id))).version}: release due (${reasons.join('; ')})`] : [];
+});
+
+/** `npm run release:notes`: the section of the next release of each package as it stands, to read before a release */
+export function showNotes(root, ids, say = console.log) {
+    for (const id of ids) {
+        const path = join(root, 'packages', id, 'CHANGELOG.md'), hand = unreleased(existsSync(path) ? readFileSync(path, 'utf-8') : ''), { first, notes, silent } = notesSince(root, id);
+        const list = notes.map(n => `- ${n}`).join('\n');
+        say(`\n${id}${hand ? ', from ## Unreleased' : ''}\n${hand || list || (first ? '- First release from gaia-kit' : silent.length ? '(no notes)' : '(nothing new)')}`);
+        if (hand && list) say(`\n  Not used, because ## Unreleased is there. Notes of the commits:\n${list.replace(/^/gm, '    ')}`);
+        if (silent.length) say(`\n  Commits without a note:\n    ${silent.join('\n    ')}`);
+    }
 }
 
 /** The byte-exact test of every region in gaia-games, with the core of this folder */
@@ -158,13 +235,15 @@ function testGames(root, temp) {
     return { commit: git(games, ['rev-parse', 'HEAD']) + (git(games, ['status', '--porcelain', '--', 'games']) ? ' with changes' : ''), states };
 }
 
-function release(root, id, step, dryRun) {
+function release(root, id, step, dryRun, internal) {
     if (!PACKAGES.includes(id)) throw new Error(`there is no package '${id ?? ''}' (there is ${PACKAGES.join(', ')})`);
     if (git(root, ['status', '--porcelain'])) throw new Error('there are uncommitted changes: commit them first');
     const folder = join(root, 'packages', id), { name, version: current } = readJson(join(folder, 'package.json')), version = nextVersion(current, step);
     const parts = v => v.split('.').map(Number), older = parts(version).map((n, i) => n - parts(current)[i]).find(Boolean) < 0;
     if (older) throw new Error(`${version} is older than ${current}`);
     if (npmVersions(name).includes(version)) throw new Error(`${name} ${version} is on npm already: npm run release ${id} patch (or minor, major)`);
+    // Before the tests, which take minutes
+    const log = join(folder, 'CHANGELOG.md'), changelog = existsSync(log) ? readFileSync(log, 'utf-8') : undefined, notes = notesFor(id, version, changelog, notesSince(root, id), internal);
 
     const temp = mkdtempSync(join(tmpdir(), 'gaia-release-'));
     const files = [join(folder, 'package.json'), join(folder, 'CHANGELOG.md'), ...(id === 'core' ? [join(folder, 'src/version.ts')] : []), join(root, reportPath(id)), ...PACKAGES.filter(p => p !== id).map(p => join(root, 'packages', p, 'package.json'))];
@@ -172,11 +251,9 @@ function release(root, id, step, dryRun) {
     const run = (...args) => { if (npm(args, { cwd: root, stdio: 'inherit' }).status !== 0) throw new Error(`no release: npm ${args.join(' ')} failed`); };
     let done = false;
     try {
-        const date = new Date().toISOString().slice(0, 10), log = join(folder, 'CHANGELOG.md');
+        const date = new Date().toISOString().slice(0, 10);
         writeFileSync(join(folder, 'package.json'), readFileSync(join(folder, 'package.json'), 'utf-8').replace(/^(\s*"version":\s*")[^"]+"/m, (_, start) => `${start}${version}"`));
-        const last = git(root, ['log', '-1', '--format=%H', '--', reportPath(id)]);
-        const commits = last ? git(root, ['log', '--format=%s', '--no-merges', `${last}..HEAD`, '--', `packages/${id}`]).split('\n').filter(Boolean) : [];
-        writeFileSync(log, changelogWith(existsSync(log) ? readFileSync(log, 'utf-8') : undefined, version, date, commits));
+        writeFileSync(log, changelogWith(changelog, version, date, notes));
         const raised = raiseDependents(root, id, version);
         for (const r of raised) console.log(`${r.id} changed since its last release: its ${r.field} on ${name} goes from ${r.from} to ${r.to}`);
         run('run', 'build');   // also writes src/version.ts
@@ -259,8 +336,8 @@ export async function tag(root, { wait = 0, versionsOf = npmVersions, github = g
 if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
     const root = resolve(import.meta.dirname, '..'), [command, id, step] = process.argv.slice(2).filter(a => !a.startsWith('--'));
     try {
-        const run = { prepare: () => release(root, id, step, process.argv.includes('--dry-run')), check: () => check(root, false), stage: () => check(root, true), tag: () => tag(root, { wait: Number(process.argv.find(a => a.startsWith('--wait='))?.slice(7) ?? 0) }) }[command];
-        if (!run) throw new Error('usage: npm run release <core|view|analysis> [patch|minor|major|x.y.z], npm run release:check');
+        const run = { prepare: () => release(root, id, step, process.argv.includes('--dry-run'), process.argv.includes('--internal')), notes: () => { if (id && !PACKAGES.includes(id)) throw new Error(`there is no package '${id}' (there is ${PACKAGES.join(', ')})`); showNotes(root, id ? [id] : PACKAGES); return true; }, check: () => check(root, false), stage: () => check(root, true), tag: () => tag(root, { wait: Number(process.argv.find(a => a.startsWith('--wait='))?.slice(7) ?? 0) }) }[command];
+        if (!run) throw new Error('usage: npm run release <core|view|analysis> [patch|minor|major|x.y.z], npm run release:notes, npm run release:check');
         if (!await run()) process.exitCode = 1;
     } catch (error) {
         console.error(`Error: ${error.message}${error.stderr ? `\n${error.stderr}` : ''}`);

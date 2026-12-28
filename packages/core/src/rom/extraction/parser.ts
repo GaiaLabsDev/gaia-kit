@@ -282,7 +282,7 @@ export class TypeParser {
     const at = this._romDataReader.position;
     const data = this._romDataReader.romData;
     const delimiterFollows = delimiter !== undefined && (delimiter >= BlockReaderConstants.BYTE_DELIMITER_THRESHOLD
-      ? (data[at] | (data[at + 1] << 8)) === delimiter
+      ? (data[at] | (data[at + 1] << 8)) === (delimiter & 0xFFFF)
       : data[at] === delimiter);
     if (delimiter !== undefined && !single && !delReached
       && (at >= this._blockReader._partEnd ? !delimiterFollows : this._referenceManager.containsStruct(at))) {

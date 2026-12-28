@@ -3,7 +3,7 @@
  * so it proves nothing about that. These checks find places where the map contradicts itself or leaves out what it knows.
  * Each has the reason why it is not acceptable and what to do, since a count alone invites hiding it.
  */
-import type { AsmTree } from '../lib/asm-index.ts';
+import type { AsmTree, AsmUnit } from '../lib/asm-index.ts';
 import { assetChecks, type FileTypeEntry } from './assets.ts';
 
 export interface SanityPart { name: string; block: string; start: number; end: number; type: string }
@@ -60,6 +60,26 @@ export function reachesCode(type: string, structs: SanityInput['structs'], seen 
     return false;
 }
 
+/** A unit printed as hex. One $00 byte alone is a BRK trap that a failed check branches to: code, which the assembler
+ *  cannot write as one byte, so it stays a 1-byte Binary part (evermore-R6) */
+function isHexUnit(unit: AsmUnit): boolean {
+    return /^\w+\s+#[0-9A-F]*/.test(unit.body[0]) && !(/^\w+\s+#00\s*(?:;.*)?$/.test(unit.body[0]) && unit.body.filter(l => l.trim() && !l.trim().startsWith(';')).length === 1);
+}
+
+/**
+ * called-hex: labels printed as hex that code jumps to or calls (JSR, JSL, JMP, JML, a branch), each with its first
+ * caller. Also for the dry run of a change (blocks, json), which lists those the change adds (demonscrest-F6).
+ */
+export function calledHex(tree: AsmTree, offsetOf: (label: string) => number | undefined = l => { const m = /_([0-9A-F]{6})$/.exec(l); return m ? parseInt(m[1], 16) : undefined; }, hexUnits?: ReadonlySet<string>): Map<string, SanityHit> {
+    const hexes = hexUnits ?? new Set([...tree.files.values()].flatMap(f => f.units.filter(isHexUnit).map(u => u.label)));
+    const called = new Map<string, SanityHit>();
+    for (const file of tree.files.values()) for (const unit of file.units) if (unit.kind === 'code') for (const line of unit.body) {
+        const label = FLOW.exec(line)?.[1];
+        if (label && hexes.has(label) && !called.has(label)) called.set(label, { at: offsetOf(label) ?? -1, label, text: `${line.trim().split(/\s/)[0]} in ${unit.label}` });
+    }
+    return called;
+}
+
 export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStructs, offsets, explained, deadOverrides = [], fileTypes }: SanityInput): SanityReport {
     const sorted = [...parts].sort((a, b) => a.start - b.start);
     const byStart = new Map(sorted.map(p => [p.start, p]));
@@ -78,9 +98,7 @@ export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStruc
         const own = offsetOf(unit.label);
         if (own !== undefined && i > 0 && hexUnits.has(file.units[i - 1].label)) afterHex.add(own);
         for (const label of [unit.label, ...unit.subLabels]) { const at = offsetOf(label); if (at !== undefined) labelled.add(at); }
-        // one $00 byte alone is a BRK trap that a failed check branches to: code, which the assembler cannot write as
-        // one byte, so it stays a 1-byte Binary part (evermore-R6)
-        if (/^\w+\s+#[0-9A-F]*/.test(unit.body[0]) && !(/^\w+\s+#00\s*(?:;.*)?$/.test(unit.body[0]) && unit.body.filter(l => l.trim() && !l.trim().startsWith(';')).length === 1)) hexUnits.add(unit.label);
+        if (isHexUnit(unit)) hexUnits.add(unit.label);
         const prev = file.units[i - 1];
         if (own !== undefined && i > 0 && hexUnits.has(unit.label)) {
             if (hexUnits.has(prev.label)) {
@@ -115,11 +133,7 @@ export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStruc
         if (types[String(h.at)] === 'Binary' && part?.type === 'Code' && part.start !== h.at) binaryInCode.push({ at: h.at, label: h.label, text: `in ${part.name}, after '${h.last}' of ${h.before}` });
     }
 
-    const called = new Map<string, SanityHit>();
-    for (const file of tree.files.values()) for (const unit of file.units) if (unit.kind === 'code') for (const line of unit.body) {
-        const label = FLOW.exec(line)?.[1];
-        if (label && hexUnits.has(label) && !called.has(label)) called.set(label, { at: offsetOf(label) ?? -1, label, text: `${line.trim().split(/\s/)[0]} in ${unit.label}` });
-    }
+    const called = calledHex(tree, offsetOf, hexUnits);
 
     const misnamed: SanityHit[] = [], islands: SanityHit[] = [], binary: SanityHit[] = [];
     let bytes = 0, binaryBytes = 0;
@@ -197,6 +211,17 @@ export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStruc
     checks.push(...assetChecks(sorted, structs, fileTypes));
     for (const c of checks) c.hits.sort((a, b) => a.at - b.at);
     return { checks, counts: Object.fromEntries(checks.map(c => [c.id, c.hits.length])), bytes, binaryBytes };
+}
+
+/**
+ * The offsets of `types` that `audit --sanity` calls orphan-types in this extract: Binary entries inside a Binary part,
+ * after hex, that nothing refers to. `blocks` is blocks.json in its `parts` form (census --resolve, dkc-F2).
+ */
+export function orphanTypes(tree: AsmTree, blocks: Record<string, Record<string, { parts?: Record<string, { start: number; end: number; type: string }> }>>, types: Readonly<Record<string, string>>): number[] {
+    const parts: SanityPart[] = [];
+    for (const members of Object.values(blocks)) for (const [block, b] of Object.entries(members)) for (const [name, p] of Object.entries(b.parts ?? {})) parts.push({ name, block, start: p.start, end: p.end, type: p.type });
+    const report = mapSanity({ tree, parts, types, structs: {}, ownStructs: [], offsets: new Map(parts.map(p => [p.name, p.start])), explained: () => true });
+    return report.checks.find(c => c.id === 'orphan-types')!.hits.map(h => h.at);
 }
 
 /** The report as text: a line for each check that found something, its reason, what to do, and the first places */

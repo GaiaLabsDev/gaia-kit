@@ -7,7 +7,8 @@
  *              reference), and only from a trace that ran no code the map does not know: every byte it ran is an
  *              instruction of the extract. Such a read is not followed: what the data points at is not reached by it
  *   reference  code that is itself reached from the CPU vectors or from traced code leads to it: control flow for code,
- *              an operand or a pointer table for data, text and files; and the range fits its type
+ *              an operand or a pointer table for data, text and files; and the range fits its type. A bank byte alone
+ *              leads nowhere, except to what starts its bank half when its routine has no constant for the low word (iog-F9)
  *   check      the bytes prove it themselves: the header, and filler that is one value throughout
  *   review     somebody read it and said why it is right although nothing leads to it (`review`)
  *   twin       the region it extends has the same bytes or the same code there, with the same type, and verified (`metrics`
@@ -89,6 +90,8 @@ export interface Evidence {
      * called: call it after the twins are marked
      */
     unverified(): Unverified[];
+    /** Bytes that a trace ran and the map does not have as code (data, Binary, or no entry), by the part that holds them, the largest first: the exit check of M4 */
+    outsideCode: { bytes: number; places: { name: string; at: number; bytes: number }[] };
 }
 
 /**
@@ -112,6 +115,8 @@ const TAGGED = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/, SUB = /^\s{2}(\w+):\s*(?:
 /** BRA, BRL, JMP, JML, RTI, RTS, RTL, STP */
 const ENDS = new Set([0x80, 0x82, 0x4C, 0x5C, 0x6C, 0x7C, 0xDC, 0x40, 0x60, 0x6B, 0xDB]);
 const FLOW = new Set([0x80, 0x82, 0x4C, 0x5C, 0x6C, 0x7C, 0xDC, 0x20, 0x22, 0xFC, 0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xD0, 0xF0]);
+/** LDA, LDX, LDY, ADC, SBC, ORA immediate: the instructions that put a constant into an address (iog-F9) */
+const BUILDS = new Set([0xA9, 0xA2, 0xA0, 0x69, 0xE9, 0x09]);
 const COP = 0x02, BRK = 0x00, PEA = 0xF4, PEI = 0xD4, PER = 0x62;
 /** COP, BRK, ABORT, NMI, IRQ in native mode, and COP, ABORT, NMI, RESET, IRQ in emulation mode. The others are not wired */
 const VECTORS = [0xE4, 0xE6, 0xE8, 0xEA, 0xEE, 0xF4, 0xF8, 0xFA, 0xFC, 0xFE];
@@ -244,7 +249,17 @@ export function collectEvidence(input: EvidenceInput): Evidence {
         if (bytes) disputed.push({ name, at: f.start, bytes, why });
     }
     const ran = new Uint8Array(size);
-    for (const [from, to] of input.executed) ran.fill(1, from, to);
+    for (const [from, to] of input.executed) ran.fill(1, from, Math.min(to, size));
+    const outside = new Map<string, { name: string; at: number; bytes: number }>();
+    let outsideBytes = 0;
+    for (let at = 0; at < size; at++) {
+        if (!ran[at] || isCode[at]) continue;
+        const entry = map.owner[at] ? map.entries[map.owner[at] - 1] : null;
+        if (entry?.source === 'header') continue;
+        outsideBytes++;
+        const name = entry?.name ?? '(no entry)', found = outside.get(name);
+        if (found) found.bytes++; else outside.set(name, { name, at, bytes: 1 });
+    }
     const ranAsData = new Map<number, { at: number; bytes: number }>();
     for (let at = 0; at < size; at++) if (ran[at] && map.typed[at] && !isCode[at] && map.entries[map.owner[at] - 1].source !== 'header') {
         const found = ranAsData.get(map.owner[at]);
@@ -309,6 +324,32 @@ export function collectEvidence(input: EvidenceInput): Evidence {
         for (const [s, e] of f.ranges) mark(s, e, REFERENCE);
         for (const r of assetRefs.get(name) ?? []) if (r.form !== 'bank') reach(r.label);
     };
+    // iog-F9: a bank byte says what when the target starts its bank half (offset 0 of $8000 bytes) and the routine
+    // builds the low word without a constant that could be an address in the ROM (LoROM: $8001-$FFFF; HiROM: above
+    // $FF, but not a start of a half) in an LDA, LDX, LDY, ADC, SBC or ORA: the address is then computed from 0, and the
+    // start of the half is the target. A mask (AND #$01FF) or a compare builds no address
+    const constantOf = new Map<number, boolean>();
+    const hasAddressConstant = (unit: number) => {
+        let found = constantOf.get(unit);
+        if (found === undefined) {
+            found = false;
+            for (const c of code.values()) {
+                if (c.unit !== unit || !BUILDS.has(c.op)) continue;
+                const m = /^#\$([0-9A-F]{4})$/.exec(c.text);
+                const n = m ? parseInt(m[1], 16) : -1;
+                if (n >= 0 && (n & 0x7FFF) !== 0 && (loRom ? n >= 0x8000 : n > 0xFF)) { found = true; break; }
+            }
+            constantOf.set(unit, found);
+        }
+        return found;
+    };
+    const bankSaysWhat = (i: Instruction, label: string) => {
+        const info = labels.get(label);
+        if (!info || info.sub) return false;
+        const start = assets.has(info.file) ? assets.get(info.file)!.start : units[unitOf.get(label) ?? -1]?.start ?? -1;
+        if (assets.has(info.file) ? info.file !== label : units[unitOf.get(label) ?? -1]?.label !== label) return false;
+        return start >= 0 && start % 0x8000 === 0 && !hasAddressConstant(i.unit);
+    };
     const step = (i: Instruction) => {
         mark(i.at, i.end, ran[i.at] ? TRACE : REFERENCE);
         const ends = ENDS.has(i.op) || (i.op === COP && input.halts(rom[i.at + 1])) || (i.op === BRK && !input.brk);
@@ -317,7 +358,7 @@ export function collectEvidence(input: EvidenceInput): Evidence {
         else if (!ends) runCode(i.end);
         const through = /^[(\[]/.test(i.text), pushes = i.op === COP || i.op === PEA || i.op === PEI || i.op === PER || i.text.startsWith('#');
         for (const { label, form } of i.refs) {
-            if (form === 'bank') continue;   // a bank byte alone says where, not what
+            if (form === 'bank') { if (bankSaysWhat(i, label)) reach(label); continue; }   // else a bank byte alone says where, not what
             const asCode = codeAt(label) !== undefined && !assets.has(labels.get(label)!.file);
             if (FLOW.has(i.op) && !through) { if (asCode) reach(label); }   // a jump into data verifies neither side
             else if (!asCode || pushes) reach(label);
@@ -430,7 +471,7 @@ export function collectEvidence(input: EvidenceInput): Evidence {
         const through = /^[(\[]/.test(i.text), pushes = i.op === COP || i.op === PEA || i.op === PEI || i.op === PER || i.text.startsWith('#');
         for (const { label, form } of i.refs) {
             const asCode = codeAt(label) !== undefined && !assets.has(labels.get(label)!.file);
-            refer(targetOf(label), from, reached, form === 'bank' ? BANK
+            refer(targetOf(label), from, reached, form === 'bank' ? (bankSaysWhat(i, label) ? null : BANK)
                 : FLOW.has(i.op) && !through ? (asCode ? null : 'a jump or branch into data, which verifies neither side')
                 : asCode && !pushes ? 'an operand that names code without a jump to it or a push of it' : null);
         }
@@ -503,5 +544,5 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
     unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
     const inline = { calls: inlineTable.size, tables: new Set([...inlineTable.values()].filter(t => t >= 0)).size, unknown: unknownInline };
-    return { state, disputed, unfit, unreferenced, inline, reads, unverified, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
+    return { state, disputed, unfit, unreferenced, inline, reads, unverified, outsideCode: { bytes: outsideBytes, places: [...outside.values()].sort((a, b) => b.bytes - a.bytes) }, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
 }

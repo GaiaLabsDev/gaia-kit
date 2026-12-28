@@ -256,3 +256,35 @@ describe('json: stringTypes', () => {
 test('json: diffLines shows the changed lines with their numbers', () => {
     assert.deepEqual(diffLines('a\nb\nc\n', 'a\nB\nc\n'), ['-2: b', '+2: B']);
 });
+
+test('json: config.json takes binaryCallTargets alone, and the scratch check reads it (demonscrest-F6)', () => {
+    const p = makeProject();
+    try {
+        const e = new JsonEdits(p.project), errors: string[] = [];
+        const lines = e.apply({ file: 'config', path: ['binaryCallTargets'], set: 'label' }, 'op 1', errors);
+        assert.deepEqual(errors, []);
+        assert.match(lines[0], /json config binaryCallTargets: \(none\) -> "label"/);
+        assert.equal(JSON.parse(e.writes()[0][2]).binaryCallTargets, 'label');
+        assert.equal(JSON.parse(e.writes()[0][2]).memoryMode, 'Hi', 'the rest of the file stays');
+        const db = { blocks: {}, config: { memoryMode: 'Hi', nativeNmi: 43382 } } as any;
+        const module = e.module(db);
+        assert.deepEqual((module as any).config, { memoryMode: 'Hi', nativeNmi: 43382, binaryCallTargets: 'label' }, 'the loaded config with the one key');
+        const extracted = moduleOf(db, { blocks: {}, transforms: {}, blockNotes: {}, module });
+        assert.equal((extracted.config as any).binaryCallTargets, 'label');
+        assert.equal((extracted.config as any).emitLineTracking, true);
+        for (const [op, re] of [
+            [{ file: 'config', path: ['memoryMode'], set: 'Lo' }, /'path' must be \["binaryCallTargets"\]: the rest of config.json is a hand edit/],
+            [{ file: 'config', path: ['binaryCallTargets'], set: 'yes' }, /binaryCallTargets is "label" or "decode"/],
+        ] as const) {
+            const errs: string[] = [];
+            new JsonEdits(p.project).apply(op, 'op', errs);
+            assert.match(errs.join('\n'), re);
+        }
+        const back: string[] = [];
+        const r = new JsonEdits(p.project);
+        r.apply({ file: 'config', path: ['binaryCallTargets'], set: 'label' }, 'op 1', back);
+        r.apply({ file: 'config', path: ['binaryCallTargets'], remove: true }, 'op 2', back);
+        assert.deepEqual(back, []);
+        assert.equal(r.size, 0, 'set and removed again: nothing to change');
+    } finally { p.cleanup(); }
+});

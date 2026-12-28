@@ -29,12 +29,15 @@ import type { MapInput, RawBlock, RomMap } from './map.ts';
 import { currentReviews, readReviews } from './review.ts';
 import { inlineTablesPath, readInlineTables } from './inline-tables.ts';
 import { readTraces, traceFiles, tracesDir } from './trace.ts';
+import type { TraceRun } from './trace.ts';
 import { checkFillers } from './filler-check.ts';
 import { innerReferences } from './inner-refs.ts';
 import { noteProblem } from '../audit/note-floor.ts';
 import type { InnerReferences } from './inner-refs.ts';
 import { span } from '../lib/timing.ts';
 import type { FillerCheck } from './filler-check.ts';
+import { factsOf, milestoneOf, milestoneTitle, readThresholds } from './milestone.ts';
+import type { Milestone, MilestoneFacts, MilestoneId } from './milestone.ts';
 
 export const METRICS_FORMAT = 2;
 /** Bytes of one cell of the map picture (`cells`), and the longest list of data without a reference in a report */
@@ -123,6 +126,8 @@ export interface MetricsReport {
     reads?: TraceReadResult[];
     /** One line for each 64 KiB, one letter for each 512 bytes: `v` verified, `t` typed, `d` disputed, `.` not mapped */
     cells: string[];
+    /** The rung of the milestone ladder this region stands on, each rung with its check, and the recorded evidence (milestone.ts). Reports before 2026-12-28 lack it */
+    milestone?: Milestone;
 }
 
 const readJson = (path: string): any => existsSync(path) ? JSON.parse(readFileSync(path, 'utf-8').replace(/^\uFEFF/, '')) : {};
@@ -254,6 +259,8 @@ export interface MeasureOptions {
     traces?: string;
     /** false: no "by twin" evidence from the region this one extends */
     twin?: boolean;
+    /** The counts of `audit --sanity` that the milestone reads (milestone.ts sanityFacts); without them M4 and M5 are not known */
+    sanity?: { wrong: number; calledHex: number } | null;
 }
 
 /** The map of a region with what supports it. Needs its ROM and a complete extract that is as new as the map. */
@@ -302,7 +309,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     }));
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, textDelimiters: strings.map(s => s.delimiter), inner, explained };
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained };
 }
 
 /**
@@ -340,7 +347,7 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, textDelimiters, inner, explained } = await span('evidence', () => evidenceOf(project, options));
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained } = await span('evidence', () => evidenceOf(project, options));
     const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
     const unverified = span('unverified units', () => evidence.unverified());
 
@@ -401,7 +408,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         agreement = { with: main, shared: found.shared, conflicts: conflicts.length };
     }
 
-    return {
+    const report: MetricsReport = {
         format: METRICS_FORMAT, game: project.game?.id ?? '', region: project.region, date: options.date ?? new Date().toISOString().slice(0, 10), folder: options.folder ?? null,
         core: options.core ?? { version: null, build: null }, rom: { sha1, size: rom.length },
         stage: hasStarted(map) ? 'started' : 'setup', test: options.test ?? null,
@@ -427,6 +434,69 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         unverified: { places: unverified.length, bytes: unverified.reduce((n, f) => n + f.bytes, 0) },
         traces, ...(evidence.reads.length ? { reads: evidence.reads } : {}), cells,
     };
+    report.milestone = milestoneOfRegion(project, report, {
+        outsideCode: { bytes: evidence.outsideCode.bytes, places: evidence.outsideCode.places.slice(0, 20) },
+        executed: executedBytes(executed, rom.length),
+        vectors: numberVectors(readJson(join(project.dbDir, 'config.json')), rom, project.memoryMode === 'Lo', runs),
+        sanity: options.sanity ?? null,
+    });
+    return report;
+}
+
+/** Vectors that the handlers of the CPU use, in config.json */
+const VECTOR_NAMES = ['nativeCop', 'nativeBrk', 'nativeAbort', 'nativeNmi', 'nativeIrq', 'emulationCop', 'emulationAbort', 'emulationNmi', 'emulationReset', 'emulationBrk'];
+
+/** Bytes that at least one trace ran */
+export function executedBytes(executed: readonly (readonly [number, number])[], size: number): number {
+    const ran = new Uint8Array(size);
+    for (const [from, to] of executed) ran.fill(1, from, Math.min(to, size));
+    return ran.reduce((n, b) => n + b, 0);
+}
+
+/**
+ * Vectors of config.json that are still numbers where the CPU takes them in this game: M4 wants a label there.
+ * A filler vector of a handler the game never has stays an integer (core guide 12, "Vectors"). One counts when
+ * - it is emulationReset: the CPU takes it at every power-on;
+ * - it is no ABORT vector (the SNES has no source of ABORT), and a trace records that code was entered at its target
+ *   (the entry point flag of the log, which Mesen2 sets where an interrupt or a call entered);
+ * - only for traces made before they recorded entries: it is a native vector, its target ran, and that byte is no RTI.
+ *   An emulation vector counts there never: a game leaves emulation mode in its first instructions, so a value that
+ *   ran is the middle of other code (terranigma eu), and an RTI that ran is the end of another handler (harvestmoon us).
+ */
+export function numberVectors(config: Record<string, unknown>, rom: Uint8Array, loRom: boolean, runs: readonly TraceRun[]): string[] {
+    const ran = new Uint8Array(rom.length), entered = new Uint8Array(rom.length);
+    for (const t of runs) {
+        if (t.entered) { for (const at of t.entered) if (at < rom.length) entered[at] = 1; continue; }
+        for (const [from, to] of t.executed) ran.fill(1, from, Math.min(to, rom.length));
+    }
+    const RTI = 0x40;
+    return VECTOR_NAMES.filter(name => {
+        const value = config[name];
+        if (typeof value !== 'number' || value < 0x8000) return false;
+        const at = loRom ? value - 0x8000 : value;
+        if (at >= rom.length) return false;
+        if (name === 'emulationReset') return true;
+        if (name.endsWith('Abort')) return false;
+        if (entered[at]) return true;
+        return name.startsWith('native') && ran[at] === 1 && rom[at] !== RTI;
+    });
+}
+
+/**
+ * The milestone of a region from its report: the evidence and the day of the last report of metrics/<game>/<region>.json
+ * stay, a region that extends another reads that one's milestone, and metrics/settings.json gives the thresholds
+ */
+export function milestoneOfRegion(project: Project, report: MetricsReport, more: Partial<MilestoneFacts>): Milestone {
+    const dir = project.game ? join(project.root, 'metrics', project.game.id) : null, previous = dir ? readJson(join(dir, `${project.region}.json`)) : {};
+    let base: MilestoneFacts['base'] = null;
+    const from = project.game ? project.core.readGameManifest(project.game.folder).regions[project.region]?.extends : undefined;
+    if (from) {
+        const other = dir ? readJson(join(dir, `${from}.json`)) : {};
+        const reached: MilestoneId | null = other.milestone ? other.milestone.reached : other.mapped ? milestoneOf(factsOf(other), { ladder: 'base', thresholds: readThresholds(project.root) }).reached : null;
+        base = { region: from, reached };
+    }
+    const facts = factsOf(report, { ...more, base, evidence: { ...previous.milestone?.evidence } });
+    return milestoneOf(facts, { ladder: from ? 'port' : 'base', thresholds: readThresholds(project.root), previous: previous.milestone ?? null, date: report.date });
 }
 
 const labelTop = (tree: AsmTree, label: string) => tree.labels.get(label)?.top;
@@ -446,9 +516,16 @@ export function metricsLine(r: MetricsReport): string {
     return `Mapped ${percent(r.mapped.bytes, r.mapped.of)}, accuracy ${percent(r.verified.bytes, accuracyBase(r))}, named ${percent(r.documented.named.labels, r.documented.named.of)}${r.documented.of ? `, documented ${percent(r.documented.bytes ?? 0, r.documented.of)}` : ''}${r.verified.disputed ? `, ${r.verified.disputed} bytes disputed` : ''}`;
 }
 
+/** "  Milestone  M3 Traced; next M4 Code reached: 48,210 executed bytes outside Code ..." */
+export function milestoneLine(m: Milestone): string {
+    const next = m.next ? m.rungs.find(r => r.id === m.next) : null;
+    return `  Milestone  ${milestoneTitle(m.reached)}${m.since ? ` since ${m.since}` : ''}${next ? `; next ${milestoneTitle(next.id)}: ${next.now}` : '; the ladder is done'}${m.unknown?.length ? ` (not known in this report: ${m.unknown.join(', ')})` : ''}`;
+}
+
 export function printMetrics(r: MetricsReport, top = 10): string[] {
     const v = r.verified, d = r.documented, out = [
         `${r.game} ${r.region}: ${metricsLine(r)}`,
+        ...(r.milestone ? [milestoneLine(r.milestone)] : []),
         `  Mapped     ${percent(r.mapped.bytes, r.mapped.of).padStart(7)}  ${r.mapped.bytes} of ${r.mapped.of} bytes have a type that says what they are; ${r.mapped.binary} are Binary${r.mapped.opaque ? `, ${r.mapped.opaque} in files whose type reads as Binary` : ''}${r.mapped.arrays ? `, ${r.mapped.arrays} in bare Byte or Word arrays of ${r.rawBlocks?.min ?? RAW_ARRAY_MIN} bytes or more` : ''}`,
         ...(r.rawBlocks?.count ? [`  Raw blocks ${String(r.rawBlocks.count).padStart(7)}  entries of ${r.rawBlocks.min} bytes or more that print as hex or as bare numbers, ${r.rawBlocks.bytes} bytes${r.rawBlocks.inner?.count ? `; ${r.rawBlocks.inner.count} of them have ${r.rawBlocks.inner.refs} references inside` : ''}. A finished region has none`] : []),
         `  Accuracy   ${percent(v.bytes, accuracyBase(r)).padStart(7)}  of those${r.mapped.opaque || r.mapped.arrays ? ' and the opaque files and bare arrays, which count as not verified' : ''}: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review${v.byTwin ? `, ${v.byTwin} by the twin in ${(r.twin as { with: string }).with}` : ''}; ${v.disputed} disputed`,
