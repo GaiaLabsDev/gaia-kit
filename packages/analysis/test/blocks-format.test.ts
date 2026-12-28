@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeCopdef } from '../src/lib/json-layout.ts';
 import { normalizeBlocks, planBlocks, applyBlocks, writeBlocks, serializeBlocks, serializeFiles, fileOverlaps, fileRanges, chainErrors, mentionRewrites, labelRenames, renamedLabelValues } from '../src/blocks/blocks-edit.ts';
 import { TYPE_NAME } from '../src/blocks/database-edit.ts';
-import { goneIntoNewFiles } from '../src/blocks/blocks-verify.ts';
+import { goneIntoNewFiles, withRenames } from '../src/blocks/blocks-verify.ts';
 import { makeProject, writeJson } from './helpers.ts';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -263,6 +263,23 @@ describe('blocks: file and add-block', () => {
             assert.equal(renamedLabelValues({ 14: '&b' }, renames), null);
             assert.equal(renamedLabelValues(labels, new Map()), null);
         } finally { r.cleanup(); }
+    });
+
+    test('a comment that names a renamed file is no text change (blazer-R4)', () => {
+        // the extract after the spec reads the comment from disk, where it still has the old name; the one before, with
+        // the renames applied, has the new name in the operand and in the comment
+        const renames = new Map([['graphics_04D000', 'shared_sprite_tiles']]);
+        const before = new Map([['LoadBootGraphicsBuffers', 'LDA #$&graphics_04D000+2 ; {160244} graphics_04D000: $2000 bytes, the same way']]);
+        const after = new Map([['LoadBootGraphicsBuffers', 'LDA #$&shared_sprite_tiles+2 ; {160244} graphics_04D000: $2000 bytes, the same way']]);
+        const tb = withRenames(before, renames), ta = withRenames(after, renames);
+        assert.equal(ta.get('LoadBootGraphicsBuffers'), tb.get('LoadBootGraphicsBuffers'));
+        assert.equal(tb.get('LoadBootGraphicsBuffers'), 'LDA #$&shared_sprite_tiles+2 ; {160244} shared_sprite_tiles: $2000 bytes, the same way');
+        // a label named after the old name takes the new one; another name that only contains it stays
+        assert.deepEqual([...withRenames(new Map([['graphics_04D000', 'x graphics_04D000_end']]), renames)], [['shared_sprite_tiles', 'x graphics_04D000_end']]);
+        // a real change of the text still differs
+        const changed = withRenames(new Map([['LoadBootGraphicsBuffers', 'LDA #$&shared_sprite_tiles+4 ; {160244} graphics_04D000: $2000 bytes, the same way']]), renames);
+        assert.notEqual(changed.get('LoadBootGraphicsBuffers'), tb.get('LoadBootGraphicsBuffers'));
+        assert.equal(withRenames(before, new Map()), before);
     });
 
     test('a rename after other file operations keeps them, also in the text that is written (rs1-R19)', async () => {

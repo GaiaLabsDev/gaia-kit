@@ -428,6 +428,15 @@ export function splitBackRules(binarySplits: ReadonlyMap<string, string>, partSt
 }
 
 /** The start of every part and file, before (preferred) and after: a file-tail cut names a file (brainlord-R4). */
+/**
+ * Label texts with renamed parts and files written with their new names, in the label and in the text. Both sides of the
+ * text check go through it: the extract after the spec still reads comments and notes from disk, where a comment that
+ * names a renamed file keeps the old name until the spec is written (blazer-R4).
+ */
+export function withRenames(m: Map<string, string>, renames: ReadonlyMap<string, string>): Map<string, string> {
+    return renames.size ? new Map([...m].map(([k, v]) => [renames.get(k) ?? k, replaceWords(v, renames)])) : m;
+}
+
 export function partStarts(before: Snapshot, after: Snapshot, moduleFiles?: Snapshot['files']): Map<string, number> {
     const partStart = new Map<string, number>();
     for (const s of [before, after]) for (const g of Object.values(s.blocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts)) if (!partStart.has(n) || s === before) partStart.set(n, q.start);
@@ -602,9 +611,9 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             return m;
         };
         const genKey = (m: Map<string, string>) => labelsMayAppear ? new Map([...m].map(([k, v]) => [k.replace(GEN, 'gen_$1'), v.replace(/\b(?:loc|code|sub)_([0-9A-F]{6})\b/g, 'gen_$1')])) : m;
-        // a part that took the generated name of its type (terranigma-R8): the old text reads with the new name
-        const renameOld = (m: Map<string, string>) => partRenames.size ? new Map([...m].map(([k, v]) => [partRenames.get(k) ?? k, replaceWords(v, partRenames)])) : m;
-        const tb = genKey(renameOld(textOf(b.tree))), ta = genKey(textOf(a.tree));
+        // a part that took the generated name of its type (terranigma-R8), or a renamed file (blazer-R4): the old text reads
+        // with the new name; so does the new one, whose comments are rewritten only when the spec is written
+        const tb = genKey(withRenames(textOf(b.tree), partRenames)), ta = genKey(withRenames(textOf(a.tree), partRenames));
         if (labelsMayAppear) for (const [l, u] of [...unitOf]) unitOf.set(l.replace(GEN, 'gen_$1'), u);
         // A Binary split gives the bytes at the cut a label, so a reference that read `source+N` now reads `name` (or
         // `name+M`): write such references back in the old form before comparing.
