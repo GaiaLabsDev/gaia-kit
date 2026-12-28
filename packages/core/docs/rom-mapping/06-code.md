@@ -111,7 +111,7 @@ Prefer few large parts. One `Code` part for a run of routines plus names is bett
 2. Map the NMI and IRQ handlers, then the frame dispatch: a state variable, a table of handlers, or objects that install each other.
 3. Add the executed ranges of the [code/data log](03-emulator-and-tracing.md#codedata-log) as `Code` parts, with M/X overrides at their starts. The gaps stay `Binary` only until step 5. `census` of @gaialabs/analysis writes this as a `blocks` spec from a Mesen2 log; with `--resolve` it also types `Binary` the never-run labels that decode as impossible code, until the byte-exact test passes.
    It also takes the branches that were not taken, and the routines called there, with their M and X. One census per log is enough.
-4. Extend by what it cannot follow: jump tables, installed handlers, pointers in COP operands. Such code goes into the `pointerTargets` and `branchTargets` of `census --targets`.
+4. Extend by what it cannot follow: installed handlers, pointers in COP operands, and the [jump tables](#jump-tables) that census leaves as they are or ends early. Such code goes into the `pointerTargets` and `branchTargets` of `census --targets`.
 5. [Read the gaps](#read-the-gaps), bank by bank. The census is not done before that: do not go on to the next phase, or to a second log, with its gaps unread.
 
 **Do not start with the vectors alone typed as `Code` and everything else `Binary`.** Discovery then runs into `Binary` parts without knowing M and X. RS1 got "Unknown COP command 95" on rebuild: data had been decoded as code.
@@ -138,7 +138,10 @@ Read a gap with `disassemble` or `trace_code` of the Mesen server ([03](03-emula
 
 **Not a result:** a type chosen since the decoder complained, since the test then passes, or since a log is silent. Each of those says something about the tool or the log. A script that decides code or data by a rule is not reading either: it may list candidates.
 
-## M and X
+## Jump tables
+
+A `JMP (a,X)` or `JSR (a,X)` reads its target from a table of words. A table that nothing types, core reads as `&Code` from the operand up to the next label: past its last entry into the code or data after it, where every word becomes a code label (`code_list_00ED47` with `&code_00A42E` inside an instruction), and not at all when the table lies in a `Binary` part before the code that uses it (`Invalid operand 'code_list_0084D0' ... there is no such label`). So each table gets a part of its own, typed `&Code`, that ends with its last entry. `census` does that for the code it types, and stops where the log stops speaking for the entries; its `--log` lists every table that ends early under "Jump tables". Where a table ends, the code that uses it tells: a `CMP #n` or `AND #n` on the index before the jump, the largest value the code stores in the index variable, or the next thing that is clearly no entry (a word outside the bank, a word into the middle of an instruction).
+
 
 The size of an immediate operand depends on M and X. Core follows `REP`, `SEP`, `PHP` and `PLP`, and passes the state along branches and calls. It cannot know the state where code is reached through a table, a computed jump or a stored handler address, or where two callers disagree.
 

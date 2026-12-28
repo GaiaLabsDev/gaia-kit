@@ -36,6 +36,11 @@ export function callTarget(rom: Uint8Array, at: number, loRom: boolean): number 
     return loRom ? (word < 0x8000 ? -1 : (at & ~0x7FFF) | (word & 0x7FFF)) : (at & ~0xFFFF) | word;
 }
 
+/** Where a JSL or JML (long) goes, as a file offset (past the end of the ROM for a bank the bus mirrors); -1 for any other instruction */
+export function longTarget(rom: Uint8Array, at: number, loRom: boolean): number {
+    return rom[at] === 0x22 || rom[at] === 0x5C ? longLocation(rom[at + 1] | (rom[at + 2] << 8) | (rom[at + 3] << 16), loRom) : -1;
+}
+
 /** The file offset of a 24-bit address, -1 for RAM and registers */
 function longLocation(address: number, loRom: boolean): number {
     const bank = (address >> 16) & 0xFF, offset = address & 0xFFFF;
@@ -134,8 +139,17 @@ export function followCode({ rom, flags: log, starts: ran, loRom, size, halts, i
             if ((op === 0x00 && !brk) || op === 0x42 || op === 0xDB) { why = `decodes ${op === 0 ? 'BRK' : op === 0x42 ? 'WDM' : 'STP'} (${hex(at)})`; break; }
             const n = size(at, (now & M8) !== 0, (now & X8) !== 0);
             if (n === null) { why = `decodes an unknown COP (${hex(at)})`; break; }
+            // an instruction whose operand bytes are known code: the path reads across the start of that code
+            for (let k = 1; k < n && !why; k++) if (at + k < rom.length && (flags[at + k] & CODE)) why = `runs into known code inside its instruction (${hex(at)} over ${hex(at + k)})`;
+            if (why) break;
             const inside = targets(at).find(t => t >= 0 && t < rom.length && (flags[t] & CODE) !== 0 && !starts.has(t));
             if (inside !== undefined) { why = `goes into an instruction of known code (${hex(at)} to ${hex(inside)})`; break; }
+            // a call or jump to a bank past the end of the ROM: the bus mirrors it, but core reads the operand as a
+            // location past the ROM and makes a label it can never place (mariokart-F5)
+            const outside = targets(at).find(t => t >= rom.length);
+            if (outside !== undefined) { why = `calls or jumps past the end of the ROM (${hex(at)} to ${hex(outside)})`; break; }
+            const into = targets(at).find(t => t >= 0 && t < rom.length && (flags[t] & DATA) !== 0 && !(flags[t] & CODE));
+            if (into !== undefined) { why = `calls or jumps into data (${hex(at)} to ${hex(into)})`; break; }
             path.push({ at, mx: now, size: op === 0x02 ? 2 : n });   // a log marks the operands of a COP as not run
             if (ENDS.has(op) || (op === 0x02 && halts(rom[at + 1]))) break;
             if (op === 0x28) break;   // PLP: the state is not known after it
@@ -143,6 +157,15 @@ export function followCode({ rom, flags: log, starts: ran, loRom, size, halts, i
             if (op === 0xC2) now &= ~rom[at + 1];
             if (op === 0xE2) now |= rom[at + 1] & (M8 | X8);
             at += n;
+        }
+        // a branch or jump of the path into the middle of one of its own instructions: the path reads its bytes wrongly
+        if (!why) {
+            const own = new Set(path.map(s => s.at)), lo = path.length ? Math.min(...path.map(s => s.at)) : 0;
+            const inPath = (t: number) => path.some(s => t > s.at && t < s.at + s.size);
+            for (const step of path) {
+                const t = targets(step.at).find(t => t >= lo && !own.has(t) && inPath(t));
+                if (t !== undefined) { why = `goes into the middle of its own instruction (${hex(step.at)} to ${hex(t)})`; break; }
+            }
         }
         if (why) { const l = { at: from, mx, why, by: [by] }; left.push(l); leftAt.set(from, l); continue; }
         for (const step of path) {
