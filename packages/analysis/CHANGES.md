@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · mariokart-F7 · blocks
+`GAIA_BLOCKS_KEEP=1` keeps the scratch folder of `blocks` and `json` in `local/<game>/kept/blocks-<date>-<time>-<x>/` (under `GAIA_LOCAL` when set), no longer in the system's temporary folder, which a cleanup may empty during a session. A `.gitignore` there keeps it out of every commit of `local/<game>/`. `GAIA_BLOCKS_KEEP=<folder>` keeps it in that folder instead. Delete a kept folder yourself when you are done: they are large.
+Run: `GAIA_BLOCKS_KEEP=1 npm run blocks -- <spec.json> --game=<id> --region=<region> --dry-run`. Expect: `scratch kept: ...\local\<game>\kept\blocks-... (stays until you remove it)`, and `git status` in `local/<game>` shows nothing of it.
+
 ## 2026-12-28 · mariokart-F3 · blocks
 A failed rebuild in `blocks` (and `json`) lists every error, up to 200, no longer the first 50 and "... and 12 more". Each error gets the place of the reference that produced it, from the scratch extract, and for a label that ends in its offset the first 8 bytes there: `[reference in engine_01.code_01A1B0 at 01A1BF; target 01A1C8: D6 A1 E2 A1 ...]`. `--errors=<file.json>` writes the errors of the run as JSON: `errors` (the lines of the report) and `rebuild` (per error `message`, `label`, `from` with `file`, `unit`, `line` and decimal `offset`, and `target` with `offset` and `bytes`). Needs the core of this change for the full list; with an older core it lists what the core's text holds. No extract and no build changes.
 Run: `npm run blocks -- <spec.json> --game=<id> --region=<region> --dry-run --errors=<file.json>` on a spec whose rebuild fails. Expect: `rebuild with the new blocks failed: N error(s):` with all N lines, each with `[reference in ...]`, and the line `errors   ... written to <file.json>`.

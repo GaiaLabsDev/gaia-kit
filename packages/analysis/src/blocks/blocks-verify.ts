@@ -25,9 +25,9 @@
  *             first part, so this also catches a part moved into a block of another bank.
  */
 
-import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DbGameRomModule } from '@gaialabs/core';
 import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree, replaceWords } from '../lib/asm-index.ts';
@@ -491,6 +491,22 @@ export function goneIntoNewFiles(beforeLabels: readonly string[], afterLabels: {
 }
 
 /**
+ * The scratch folder of a verification. GAIA_BLOCKS_KEEP keeps it (mariokart-F7): `1` in local/<game>/kept/, which a
+ * `.gitignore` of its own keeps out of every commit, and which no cleanup of the system removes; a path puts it there
+ * instead. A project without local/<game> (gaia.config.ts) keeps it in the system's temporary folder, and says so.
+ */
+export function scratchFolder(project: Pick<Project, 'localDir'>, keep = process.env.GAIA_BLOCKS_KEEP, now = new Date()): { dir: string; note: string } {
+    if (!keep) return { dir: mkdtempSync(join(tmpdir(), 'gaia-blocks-')), note: '' };
+    const named = !/^(1|true|yes)$/i.test(keep);
+    const parent = named ? resolve(keep) : project.localDir ? join(project.localDir, 'kept') : null;
+    if (!parent) return { dir: mkdtempSync(join(tmpdir(), 'gaia-blocks-')), note: ' (a temporary folder: the system may remove it; GAIA_BLOCKS_KEEP=<folder> keeps it there)' };
+    mkdirSync(parent, { recursive: true });
+    if (!named && !existsSync(join(parent, '.gitignore'))) writeFileSync(join(parent, '.gitignore'), '# Scratch folders that GAIA_BLOCKS_KEEP kept (npm run blocks, npm run json): never committed\n*\n');
+    const stamp = now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+    return { dir: mkdtempSync(join(parent, `blocks-${stamp}-`)), note: ' (stays until you remove it)' };
+}
+
+/**
  * Compares the state before and after in a scratch folder. When the state before does not extract or rebuild there is
  * nothing to compare with, whatever the operations are: the new state alone must then extract, rebuild and pass the
  * byte-exact test.
@@ -500,7 +516,7 @@ export function goneIntoNewFiles(beforeLabels: readonly string[], afterLabels: {
  */
 export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false, partRenames: ReadonlyMap<string, string> = new Map()): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
-    const scratch = mkdtempSync(join(tmpdir(), 'gaia-blocks-'));
+    const { dir: scratch, note: keptNote } = scratchFolder(project);
     try {
         let b: Build | undefined, a: Build;
         let beforeFailure: string | null = null;
@@ -799,7 +815,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         report.info.push(`banks: ${checked} 2-byte references with a bank guarantee checked, ${broken.size + pinLost.size} broken${paired ? `; ${paired} left out, their routine also loads the bank of the same label` : ''}`);
     } finally {
         // GAIA_BLOCKS_KEEP=1 keeps the scratch extracts, ROMs and the tools' logs (extract.log, rebuild.log, byte-exact.log), to look at what failed
-        if (process.env.GAIA_BLOCKS_KEEP) console.log(`  scratch kept: ${scratch}`);
+        if (process.env.GAIA_BLOCKS_KEEP) console.log(`  scratch kept: ${scratch}${keptNote}`);
         else try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp dir cleanup is best effort */ }
     }
     return report;
