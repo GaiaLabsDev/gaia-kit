@@ -20,7 +20,7 @@ Questions, ideas or bug reports? Join the [GaiaLabs Discord](https://discord.com
 
 ## Setup in a baserom
 
-Needs Node 22.18 or later and `@gaialabs/core` 1.0.14 or later.
+Needs Node 24 or later and `@gaialabs/core` 1.0.14 or later.
 
 ```
 npm install --save-dev @gaialabs/analysis
