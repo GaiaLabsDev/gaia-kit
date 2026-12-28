@@ -88,14 +88,14 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     census: {
-        usage: 'census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--log=<file.md>] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>]]',
+        usage: 'census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--log=<file.md>] [--keep-overrides] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>]]',
         summary: 'turn a Mesen2 code/data log into a blocks spec: Code parts, M/X overrides, label types',
-        options: { out: text, gap: text, targets: text, resolve: flag, max: text, 'no-unreached': flag, 'unreached-max': text, log: text },
+        options: { out: text, gap: text, targets: text, resolve: flag, max: text, 'no-unreached': flag, 'unreached-max': text, log: text, 'keep-overrides': flag },
         async run(project, args, v) {
             const num = (s: string | boolean | undefined) => (typeof s === 'string' ? Number(s) : undefined);
             const gap = num(v.gap), max = num(v.max);
             if (args.length !== 1 || typeof v.out !== 'string' || [gap, max].some(n => n !== undefined && (!Number.isInteger(n) || n < 0))) return null;
-            return runCensus(project, args[0], { out: v.out, gap, max, targets: str(v.targets), resolve: v.resolve === true, unreached: v['no-unreached'] !== true, unreachedMax: num(v['unreached-max']), log: str(v.log) });
+            return runCensus(project, args[0], { out: v.out, gap, max, targets: str(v.targets), resolve: v.resolve === true, unreached: v['no-unreached'] !== true, unreachedMax: num(v['unreached-max']), log: str(v.log), trim: v['keep-overrides'] !== true });
         },
     },
     metrics: {

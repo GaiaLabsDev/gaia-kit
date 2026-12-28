@@ -1,10 +1,12 @@
 /** The census helpers (CDL, instruction and COP operand sizes) and the database operations of `blocks`. */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, gapJoins, grownChunk, labelsAtOffsets, lastSection, leftOutTable, opcodeTable, readCdl, referenceOf } from '../src/census/census.ts';
+import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, gapJoins, grownChunk, labelsAtOffsets, lastSection, leftOutTable, opcodeTable, readCdl, referenceOf, trimOverrides } from '../src/census/census.ts';
+import { createHash } from 'node:crypto';
+import { loadGameProject } from '../src/project.ts';
 import { findJumpTables } from '../src/census/tables.ts';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -354,5 +356,37 @@ describe('census --resolve: what an error of the build says', () => {
         assert.equal(lastSection('# Code census\n\n| a |\n'), 'Label types');
         assert.equal(lastSection('# x\n\n## Paths left out (a.cdl, 3)\n\n| a |\n'), 'Paths left out');
         assert.equal(lastSection('# x\n\n## Jump tables (a.cdl, 2)\n\n## Label types (b.cdl)\n'), 'Label types');
+    });
+});
+
+describe('census: M/X entries that change nothing (harvestmoon-F6)', () => {
+    test('an entry the state already arrives with is left out; one that changes the asm stays', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'gaia-census-trim-')), rom = Buffer.alloc(0x8000, 0xEA);
+        rom.fill(0, 0x7FC0);
+        // 0 REP #$20; 2 LDA #$1234; 5 SEP #$20; 7 LDA #$01; 9 RTS
+        rom.set([0xC2, 0x20, 0xA9, 0x34, 0x12, 0xE2, 0x20, 0xA9, 0x01, 0x60], 0);
+        rom.writeUInt16LE(0x8000, 0x7FFC);
+        const sha1 = createHash('sha1').update(rom).digest('hex');
+        try {
+            writeJson(root, 'games/toy/game.json', { format: 1, id: 'toy', title: 'Toy', version: '0.1.0', credits: [], regions: { us: { sha1 } } });
+            writeJson(root, 'games/toy/regions/us/config.json', { memoryMode: 'Lo', cpuMode: 'Slow', chipset: 0, ramSize: 0, countryCode: 1, developerId: 1, gameTitle: 'TOY', gameVersion: 0, compression: null, emulationReset: 0x8000 });
+            writeJson(root, 'games/toy/regions/us/blocks.json', { g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Binary' } } } } });
+            writeJson(root, 'games/toy/regions/us/fileTypes.json', { Assembly: { extension: 'asm', type: 'Assembly', isBlock: true } });
+            writeJson(root, 'games/toy/regions/us/overrides.json', { 5: { M: 1 } });
+            mkdirSync(join(root, 'local'), { recursive: true });
+            writeFileSync(join(root, 'local/toy.sfc'), rom);
+            process.env.TOY_US_ROM = join(root, 'local/toy.sfc');
+            const project = await loadGameProject(join(root, 'games/toy'), { region: 'us' });
+            const db = await project.loadDb();
+            db.config.emitLineTracking = true;
+            await core.DbRootUtils.extractAllContent(core.DbRootUtils.fromGameModule(db), project.romPath(), project.extractedDir);
+            core.writeExtractState(project.extractedDir, { status: 'complete' } as any);
+            // 2: M = 1 reads LDA #$34 (the asm changes: stays); 7: M = 1 after SEP #$20 (nothing changes: goes);
+            // 5: the map's entry, which the spec sets to what arrives there anyway: it goes from the map
+            const ops: Record<string, unknown>[] = [{ op: 'overrides', set: { 2: { M: 1 }, 5: { M: 0 }, 7: { M: 1 } } }];
+            const r = await trimOverrides(project, ops);
+            assert.deepEqual(r, { removed: 1, trimmed: 0, ofMap: 1, kept: 0, total: 3 });
+            assert.deepEqual(ops, [{ op: 'overrides', set: { 2: { M: 1 }, 5: null } }]);
+        } finally { delete process.env.TOY_US_ROM; rmSync(root, { recursive: true, force: true }); }
     });
 });

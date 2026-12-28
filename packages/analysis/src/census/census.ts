@@ -41,6 +41,7 @@ import { callTarget, followCode, longTarget } from './follow.ts';
 import { findJumpTables, inBank } from './tables.ts';
 import { inlineTableOffsets, readInlineTables } from '../metrics/inline-tables.ts';
 import { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
+import { overrideStates } from '../audit/override-state.ts';
 export { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
 
 export interface CensusOptions {
@@ -53,6 +54,8 @@ export interface CensusOptions {
     /** Percent of the decoded labels that the "not reached" pass may type Binary before it is skipped as a sign of a thin log (default 25) */
     unreachedMax?: number;
     log?: string;
+    /** false (--keep-overrides): keep the M/X entries that change nothing */
+    trim?: boolean;
 }
 
 const CODE = 0x01, DATA = 0x02, JUMP = 0x04, ENTRY = 0x08, X8 = 0x10, M8 = 0x20;
@@ -391,7 +394,9 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
         if ([0x20, 0x22, 0xFC].includes(rom[i]) && !callsInline(i)) { const n = i + instrLen(i, true, true); if (n < b && (f[n] & CODE) && starts.has(n)) { overrides[n] = mx(n); entries++; } }
     }
     const current = (db.overrides ?? {}) as Record<string, unknown>;
-    const overrideSet = Object.fromEntries(Object.entries(overrides).filter(([k, v]) => JSON.stringify(current[k]) !== JSON.stringify(v)).sort((x, y) => +x[0] - +y[0]));
+    // an entry of the map stays where the log did not see the code run: the state of followed code is a guess, the
+    // map's entry may be a reading (demonscrest 0x7AB3: LDX #$20, LDA #$1A, JSL with M=1, which a followed path reached with M=0)
+    const overrideSet = Object.fromEntries(Object.entries(overrides).filter(([k, v]) => JSON.stringify(current[k]) !== JSON.stringify(v) && (current[k] === undefined || (log[+k] & CODE) !== 0)).sort((x, y) => +x[0] - +y[0]));
     if (Object.keys(overrideSet).length) ops.push({ op: 'overrides', set: overrideSet });
     // a PEA in the code that pushes no return address: core reads its word + 1 as the place an RTS goes on at and makes a
     // label there, which it cannot place inside an instruction or in data. A labels.json entry "" reads the word as the
@@ -662,6 +667,36 @@ export function lastSection(text: string): string {
     return heads.length ? heads[heads.length - 1][1].trim() : 'Label types';
 }
 
+/**
+ * Leaves out the M/X entries of the spec that change nothing (harvestmoon-F6), judged with core's override diagnostic on
+ * the map as the spec leaves it (types of --resolve included), removed or trimmed in rounds, each checked to leave the asm
+ * of every block the same (as `audit --overrides --state --spec`). An entry of the spec that replaces one of the map with
+ * values the state already arrives with removes that entry (`null`, or its other keys, such as `B`). Entries of the map
+ * that the spec does not touch stay. Returns the counts, or why it could not judge them.
+ */
+export async function trimOverrides(project: Project, ops: Record<string, unknown>[]): Promise<{ removed: number; trimmed: number; ofMap: number; kept: number; total: number } | string> {
+    const i = ops.findIndex(o => o.op === 'overrides');
+    if (i < 0) return { removed: 0, trimmed: 0, ofMap: 0, kept: 0, total: 0 };
+    const set = ops[i].set as Record<string, Record<string, unknown> | null>;
+    const own = new Set(Object.keys(set).filter(k => set[k] !== null).map(Number));
+    if (!own.size) return { removed: 0, trimmed: 0, ofMap: 0, kept: 0, total: 0 };
+    const current = ((await project.loadDb()).overrides ?? {}) as Record<string, unknown>;
+    const errors: string[] = [], warnings: string[] = [];
+    const plan = await quiet(() => planBlocks(project, ops, errors, warnings));
+    if (!plan) return `the spec does not apply: ${errors[0] ?? 'unknown error'}`;
+    const { db, w } = plan;
+    const module = moduleOf(db, { blocks: w.blocks, transforms: w.transforms, blockNotes: Object.fromEntries(w.notes), files: w.files, types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels') });
+    const report = overrideStates(project, module, new Uint8Array(readFileSync(project.romPath())), true, () => {}, own);
+    let removed = 0, trimmed = 0, ofMap = 0;
+    for (const [k, v] of Object.entries(report.spec?.set ?? {})) {
+        // an entry of the map that the spec changed: it goes, or keeps its other keys
+        if (current[k] !== undefined) { set[k] = v; ofMap++; }
+        else if (v === null) { delete set[k]; removed++; } else { set[k] = v; trimmed++; }
+    }
+    if (!Object.keys(set).length) ops.splice(i, 1);
+    return { removed, trimmed, ofMap, kept: report.spec?.kept.length ?? 0, total: own.size };
+}
+
 const LOG_HEAD = '# Code census: label types\n\nWritten by `gaia-analysis census --resolve`.\n\n| Offset | Type | Why |\n|---|---|---|\n';
 
 /** The paths left out, as a Markdown section of the --log file */
@@ -699,6 +734,12 @@ export async function runCensus(project: Project, cdlPath: string, options: Cens
             console.log(`  decisions: ${options.log}`);
         }
         ok = r.passed;
+    }
+    if (options.trim !== false) {
+        // the M/X entries that change nothing do not go into the spec (harvestmoon-F6)
+        const t = await trimOverrides(project, ops);
+        if (typeof t === 'string') console.log(`  M/X entries not checked for effect: ${t}`);
+        else if (t.removed + t.trimmed + t.ofMap) console.log(`  M/X entries that change nothing, since the state already arrives there with those values: ${t.removed} of ${t.total} left out, ${t.trimmed} trimmed${t.ofMap ? `, ${t.ofMap} of the map that the log contradicts removed or trimmed (the state arrives with what the log saw)` : ''}; the asm of every block is the same${t.kept ? `; ${t.kept} kept since removing them alters the asm` : ''}`);
     }
     if (options.log && left.length) {
         // the paths the census did not take over, each with the instructions that lead there: places to read (harvestmoon-F5)
