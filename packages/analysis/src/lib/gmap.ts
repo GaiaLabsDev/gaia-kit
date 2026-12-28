@@ -34,8 +34,13 @@ export interface GmapManifest {
     region?: string;
     pack?: { version: number; source: string };
     counts?: Record<string, number>;
+    /** Work RAM bytes that changed rarely and mostly around loads (new code, large DMA): likely scene or mode variables */
+    variableCandidates?: GmapVariableCandidate[];
+    loads?: number;
     [key: string]: unknown;
 }
+
+export interface GmapVariableCandidate { ram: number; hex: string; changes: number; nearLoads: number; share: number; distinctValues: string; values?: number[] }
 
 export interface GmapSegment {
     index: number;

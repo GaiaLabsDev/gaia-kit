@@ -133,11 +133,13 @@ describe('trace and bundles', () => {
         const a = new Uint8Array(rom.length), b = new Uint8Array(rom.length);
         a.fill(1, 0, 0x10); b.fill(1, 0x10, 0x20); b.fill(1, 0x400, 0x401);
         mkdirSync(join(root, 'local/toy/sessions'), { recursive: true });
-        writeFileSync(join(root, 'local/toy/sessions/a.gmap'), bundle(rom, a, [segment(0, 'scene=1', [[0, 0x10]])]));
+        writeJson(root, 'games/toy/regions/us/mnemonics.json', { '1604': 'sceneCurrent' });
+        writeFileSync(join(root, 'local/toy/sessions/a.gmap'), bundle(rom, a, [segment(0, 'scene=1', [[0, 0x10]])], {}, { variableCandidates: [{ ram: 1604, hex: '$0644', changes: 4, nearLoads: 4, share: 1, distinctValues: '3', values: [1, 2, 3] }, { ram: 32, hex: '$0020', changes: 4, nearLoads: 3, share: 0.75, distinctValues: '2', values: [0, 1] }] }));
         writeFileSync(join(root, 'local/toy/sessions/b.gmap'), bundle(rom, b, [segment(0, 'scene=1', [[0x10, 0x20]]), segment(1, 'scene=9', [[0x400, 0x401]], ['memoryWrite'])]));
         const report = await buildBundlesReport(await load(), [join(root, 'local/toy/sessions')], { helpWanted: true });
         assert.deepEqual([report.bundles.length, report.codeBytes, report.moments], [2, 0x20, [{ label: 'scene=1', segments: 2, frames: 200 }]]);
         assert.deepEqual(report.helpWanted?.map(h => [h.part, h.bytes]), [['menu', 0x300], ['ending', 0x100]]);
+        assert.deepEqual(report.variables.map(v => [v.hex, v.name, v.values]), [['$0644', 'sceneCurrent', [1, 2, 3]], ['$0020', null, [0, 1]]]);
         const all = await buildBundlesReport(await load(), [join(root, 'local/toy/sessions')], { helpWanted: true, includeTainted: true });
         assert.deepEqual(all.helpWanted?.map(h => h.part), ['menu']);
     }));
