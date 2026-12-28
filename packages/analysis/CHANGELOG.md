@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-28)
 
 - **Changed:** needs Node 24 or later, as `@gaialabs/core` already does.
 - `metrics` reports the milestone of each region, from M0 Set up to M9 Finished, with the check of each step and its current number.
