@@ -121,6 +121,16 @@ Prefer few large parts. One `Code` part for a run of routines plus names is bett
 
 **A game that is new to mapping sets `"binaryCallTargets": "label"` in config.json from the start** ([01](01-project-setup.md#3-create-the-folder)). A call target inside a `Binary` part then gets its label and stays `Binary` until you type it; nothing is read as code that you did not type. Demon's Crest's routine above passed its dry run with it. A place that types.json or overrides.json types is read as before, and M and X are no better known: a target that runs with 8-bit registers still needs its override. Do not set it in a finished map: there, code that only discovery found becomes `Binary` (Secret of Evermore lost 517 lines of code this way, byte-exact all the same).
 
+### Switch binaryCallTargets in a map
+
+In a map that already has code, the switch turns every call target that discovery read as code inside a `Binary` part into hex: Demon's Crest went from 0 to 11 `called-hex` (wrong) at once. Make it one planned step:
+
+1. Dry-run the switch alone, with a `json` spec `[{ "file": "config", "path": ["binaryCallTargets"], "set": "label" }]`: `npm run json -- <spec.json> --dry-run --game=<game> --region=<region>`. It lists what the switch leaves as hex: `N label(s) that code calls or jumps to print as hex after the change (audit --sanity: called-hex, wrong): code_0011C7 in binary_0011BF (JSR in code_000BED); ...`.
+2. Read each listed target with its caller, and find where the routine starts and ends.
+3. Put the switch into a `blocks` spec as `{ "op": "json", "file": "config", "path": ["binaryCallTargets"], "set": "label" }`, with a `split-part` at each target (named with its label, `code_0011C7`), one where the routine ends, and a `type` Code of the routine part, in the same spec. Dry-run it until the warning is gone, then apply it.
+
+**Type a called target by cutting at its real start**, not by typing the whole `Binary` part that holds it. Typing `binary_3F8410` of Donkey Kong Country whole, for one target at `3F845F`, decoded 14 `JML` stubs before it to unrelated targets in bank `$B6` and added 13 `called-hex`. Split at `3F845F` and type only `code_3F845F`; what lies before it stays `Binary` until you have read it.
+
 **Nor with whole ranges typed `Code` that nobody checked**, such as a region carried over from an older tool. `census` cuts only `Binary` parts, so it adds nothing there, and the extraction decodes the data in those ranges as code. Soul Blader (JP) had 73 COP ids without a definition this way. The extraction warns at each one (`Warning: COP #$BF at 0108F5 in code_010000 has no copdef entry`); retype such ranges `Binary` and map them again from the log and by hand.
 
 A census of a short run (title, a few rooms) is thin: most real code is "not reached". Its summary prints how much of the code the map has ran; keep `--no-unreached` until the log covers the game.
@@ -148,6 +158,10 @@ Read a gap with `disassemble` or `trace_code` of the Mesen server ([03](03-emula
 A `JMP (a,X)` or `JSR (a,X)` reads its target from a table of words. A table that nothing types, core reads as `&Code` from the operand up to the next label: past its last entry into the code or data after it, where every word becomes a code label (`code_list_00ED47` with `&code_00A42E` inside an instruction), and not at all when the table lies in a `Binary` part before the code that uses it (`Invalid operand 'code_list_0084D0' ... there is no such label`). So each table gets a part of its own, typed `&Code`, that ends with its last entry. `census` does that for the code it types, and stops where the log stops speaking for the entries; its `--log` lists every table that ends early under "Jump tables". Where a table ends, the code that uses it tells: a `CMP #n` or `AND #n` on the index before the jump, the largest value the code stores in the index variable, or the next thing that is clearly no entry (a word outside the bank, a word into the middle of an instruction).
 
 ### Settle the errors of a census
+
+`--resolve` leaves out of its spec the `Binary` types that end up as orphans: an entry for a label that misread code referred to, once that code is `Binary` too, is the only reason for its label and only cuts data into raw pieces. Its summary says how many (`23917 Binary type(s) of the passes left out: nothing refers to their labels any more`, Donkey Kong Country's first log; 120 entries were left of 24,037). Each round is checked by the byte-exact test (it must give what it gave with them); where it does not, they stay and the summary says why.
+
+**A cut at a label keeps the label's name.** A `split-part` at `code_398582` that names the new part `binary_398582` takes the label away from the code that calls it: the dry run fails with `'code_398582' disappears: the part 'binary_398582' now starts at 398582 and N reference(s) use 'code_398582'`. Name the new part `code_398582` and type it `Code`; give it a real name with `names` afterwards.
 
 `census --resolve` settles what it can and lists the rest; `blocks <spec> --dry-run` then fails with them. Work through them in this order, one spec at a time, with `--dry-run` after each:
 

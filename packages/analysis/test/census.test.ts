@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, gapJoins, grownChunk, labelsAtOffsets, lastSection, leftOutTable, opcodeTable, readCdl, referenceOf, trimOverrides } from '../src/census/census.ts';
+import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, gapJoins, grownChunk, labelsAtOffsets, lastSection, leftOutTable, opcodeTable, pruneOrphanTypes, readCdl, referenceOf, trimOverrides } from '../src/census/census.ts';
 import { createHash } from 'node:crypto';
 import { loadGameProject } from '../src/project.ts';
 import { findJumpTables } from '../src/census/tables.ts';
@@ -388,5 +388,54 @@ describe('census: M/X entries that change nothing (harvestmoon-F6)', () => {
             assert.deepEqual(r, { removed: 1, trimmed: 0, ofMap: 1, kept: 0, total: 3 });
             assert.deepEqual(ops, [{ op: 'overrides', set: { 2: { M: 1 }, 5: null } }]);
         } finally { delete process.env.TOY_US_ROM; rmSync(root, { recursive: true, force: true }); }
+    });
+});
+
+describe('census --resolve: Binary types that nothing refers to any more (dkc-F2)', () => {
+    // Main refers to 0x44; 0x46 lies after hex and nothing refers to it; 0x4A ends the code before it
+    const asm = 'Main {\n    LDA $@binary_000044 ; {0}\n    RTS ; {4}\n}\n\nbinary_000040 #01\n\nbinary_000044 #02\n\nbinary_000046 #03\n\ncode_000048 {\n    RTS ; {72}\n}\n\nbinary_00004A #04\n';
+    const blocks = { g: { chunk: { parts: { Main: { start: 0, end: 8, type: 'Code' }, binary_000040: { start: 64, end: 80, type: 'Binary' } } } } };
+    const setup = () => {
+        const dir = mkdtempSync(join(tmpdir(), 'gaia-census-orphans-'));
+        mkdirSync(join(dir, 'g'));
+        writeFileSync(join(dir, 'g', 'chunk.asm'), `?BANK 00\n\n-----\n\n${asm}`);
+        const added: Record<string, string> = { 68: 'Binary', 70: 'Binary', 74: 'Binary', 72: 'Code' };
+        const decisions = ['| 000044 | Binary | a |', '| 000046 | Binary | b |', '| 00004A | Binary | c |', '| 000048 | Code | d |'];
+        return { dir, added, decisions };
+    };
+    test('an entry the passes added that only makes its own label goes, checked by the test', async () => {
+        const { dir, added, decisions } = setup();
+        try {
+            const checked: Record<string, string>[] = [], lines: string[] = [];
+            const n = await pruneOrphanTypes({ dir, types: { ...added, 99: 'Binary' }, added, decisions, blocks, before: { passed: true, message: '' }, log: l => lines.push(l),
+                check: async types => { checked.push(types); return { passed: true, message: '', dir }; } });
+            assert.equal(n, 1);
+            assert.deepEqual(added, { 68: 'Binary', 74: 'Binary', 72: 'Code' }, 'one that is referred to, or that ends code, stays; so does one of the map (99)');
+            assert.equal(checked.length, 1);
+            assert.equal(checked[0][70], undefined);
+            assert.deepEqual(decisions.slice(0, 3), ['| 000044 | Binary | a |', '| 00004A | Binary | c |', '| 000048 | Code | d |']);
+            assert.match(decisions[3], /1 Binary type\(s\) of the passes left out/);
+            assert.match(lines[0], /1 Binary type\(s\) left out that nothing refers to any more \(orphan-types\); the test still passes/);
+        } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+    test('the same errors at other lines count as the same', async () => {
+        const { dir, added, decisions } = setup();
+        try {
+            const n = await pruneOrphanTypes({ dir, types: { ...added }, added, decisions, blocks, before: { passed: false, message: '1 errors:\n  Error processing chunk at line 352: Unknown COP command 57' }, log: () => {},
+                check: async () => ({ passed: false, message: '1 errors:\n  Error processing chunk at line 350: Unknown COP command 57', dir }) });
+            assert.equal(n, 1);
+        } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+    test('they stay when the test does not give what it gave with them', async () => {
+        const { dir, added, decisions } = setup();
+        try {
+            const lines: string[] = [];
+            const n = await pruneOrphanTypes({ dir, types: { ...added }, added, decisions, blocks, before: { passed: false, message: '1 reference(s) to another bank' }, log: l => lines.push(l),
+                check: async () => ({ passed: false, message: '2 errors:\n  x\n  y', dir }) });
+            assert.equal(n, 0);
+            assert.equal(added[70], 'Binary');
+            assert.equal(decisions.length, 4);
+            assert.match(lines[0], /1 Binary type\(s\) that nothing refers to stay: without them 2 errors:/);
+        } finally { rmSync(dir, { recursive: true, force: true }); }
     });
 });
