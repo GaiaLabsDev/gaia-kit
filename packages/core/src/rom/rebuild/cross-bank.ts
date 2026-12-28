@@ -228,9 +228,10 @@ export class CrossBankCheck {
     if (!this.errors.length) return;
     const shown = this.errors.slice(0, 50);
     if (this.errors.length > shown.length) shown.push(`... and ${this.errors.length - shown.length} more`);
-    throw new Error(
+    // `errors`: every message, also those past the first 50 of the text
+    throw Object.assign(new Error(
       `${this.errors.length} reference(s) to another bank with a 2-byte address:\n  ${shown.join('\n  ')}\n` +
       `Keep both files in one bank (files.json \`sameBank\`), use a 3-byte reference, or declare the bank in copdef.json (&Type$8, &Type$*8).`
-    );
+    ), { errors: [...this.errors] });
   }
 }

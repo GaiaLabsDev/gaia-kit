@@ -316,7 +316,7 @@ If an orphan still holds a fact, move it with a `merge` spec before you prune it
 ## blocks
 
 ```
-blocks <spec.json> [--dry-run]
+blocks <spec.json> [--dry-run] [--errors=<file.json>]
 ```
 
 The spec is an array of operations, applied in order. The tool extracts and rebuilds the project twice in a temporary folder, before and after, and runs the byte-exact test on each. It refuses the change when a label is lost, its text changes, the normal rebuild fails, the byte-exact test passed before and fails after, or a 2-byte reference could leave its bank. A 2-byte load whose routine also loads the bank of the same label (`#$&label` and `#$^label`, a long pointer) moves with its bank and is left out of that check; the `banks` line counts them. It needs the ROM. A project whose test needs a `mapping` (gaia-core `testByteExact`) gives it as `byteExact` in the region of `gaia.config.ts`.
@@ -341,6 +341,8 @@ The spec is an array of operations, applied in order. The tool extracts and rebu
 Splitting data, `type`, `join-parts`, `to-file` and `file-tail` require the byte-exact test to pass.
 
 When the region does not extract or rebuild yet (a region still being mapped) there is nothing to compare with, so any spec is checked on the state after it alone: it must extract, rebuild and pass the byte-exact test, without duplicate labels or dangling includes. Until it does nothing is written, and `--dry-run` lists the errors of the step that fails: one per file while assembling, one per label while writing, then the places where the bytes differ. Fix all of them in the spec before the next run.
+
+A failed rebuild lists every error, up to 200 (past that: `... and N more: --errors=<file.json> writes them all`). Each gets the place of the reference that produced it, from the scratch extract, and for a label that ends in its offset the first bytes there: `Invalid operand 'code_list_01A1C8' (JMP AbsoluteIndexedIndirect) in code_01A1B0: there is no such label [reference in engine_01.code_01A1B0 at 01A1BF; target 01A1C8: D6 A1 E2 A1 ...]`. `--errors=<file.json>` writes the run's errors as JSON: `errors` (every line of the report) and `rebuild` (each error of the rebuild with `message`, `label`, `from` `{ file, unit, line, offset }` and `target` `{ offset, bytes }`, as far as known; offsets are decimal file offsets). It is written on every run, with empty lists when there was no error. Read it instead of scanning the kept extract with a script of your own.
 
 When a change makes a block grow, the error says where: "No bank has room for chunk_0E8000 (32770 bytes) (it grows at JSR at 0EC11E in code_0EC11A: 3 bytes, 1 before the next line)". In LoROM, and in HiROM for a chunk larger than a bank, the same growth reads "larger than a page and cannot be placed: chunk_008000 (32769 bytes) (it grows at LDA at 00AAB5 in loc_00AAA7: 2 bytes, 1 before the next line)". Without an "it grows at" the growth is not an instruction that runs past its part: look for data that rebuilds longer than the ROM has it. That is code decoded up to the end of a part, whose last instruction needs bytes of the next part (here a never-executed label that the new code made: type it `Binary` with a `types` entry), or a COP whose operands, as copdef reads them, run past the part.
 

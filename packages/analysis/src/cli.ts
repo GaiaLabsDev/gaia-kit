@@ -71,11 +71,11 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     blocks: {
-        usage: 'blocks <spec.json> [--dry-run]',
+        usage: 'blocks <spec.json> [--dry-run] [--errors=<file.json>]',
         summary: 'regroup, cut, retype and rename blocks, and change types, overrides and copdef, verified by a scratch rebuild',
-        options: { 'dry-run': flag },
+        options: { 'dry-run': flag, errors: text },
         async run(project, args, v) {
-            return args.length !== 1 ? null : (await applyBlocks(project, args[0], { dryRun: v['dry-run'] === true })).ok;
+            return args.length !== 1 ? null : (await applyBlocks(project, args[0], { dryRun: v['dry-run'] === true, errors: str(v.errors) })).ok;
         },
     },
     json: {
