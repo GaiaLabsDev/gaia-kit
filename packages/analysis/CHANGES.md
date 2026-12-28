@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · iog-F9 · metrics
+A bank byte (`#$^font`, `#$*font`) now verifies its target when that is a file or unit that starts its bank half (offset 0 of $8000 bytes) and the routine of the bank byte loads or adds no 16-bit constant that could be an address in the ROM (an LDA, LDX, LDY, ADC, SBC or ORA immediate: $8001-$FFFF in LoROM, above $00FF in HiROM, not a start of a half). The code then builds the address from 0, as the glyph loaders of Illusion of Gaia (JP) do for their fonts. Before, it said "refers to it, but by a bank byte". Measured: iog jp accuracy 97.4 % -> 99.4 % (the five fonts, 42,048 bytes), robotrek us 95.9 % -> 96.4 % (rawbitmap_080000); rs1 jp stays 96.1 % (49,568 bytes now by reference rather than by a review or trace); all others unchanged. Core guide 04, "Mapped, accuracy, named".
+Run: `npm run metrics <game> <region>`. Expect: a font or table that only a bank byte names, at the start of its bank half, no longer listed as unverified "by a bank byte"; a routine with an address constant still lists it.
+
 ## 2026-12-28 · mariokart-F1 · extraction
 A `JSL`, `JML` or `JMP` long to a bank past the end of the ROM (a mirror: `JSL $088554` in a 512 KiB HiROM ROM) leads to the place in the ROM it mirrors. That place gets its label and can be typed `Code`; the operand is written `JSL $@code_008554.b08`, where the suffix keeps the bits of the bank that the label's bank lacks. Before, the target was a label outside the ROM (`code_088554`), and the rebuild failed with "there is no such label". No finished region changes (0 lines in all 15). Core guide 08, "Bank mirrors".
 Run: the dry run of a spec that types code with such a jump (mariokart us boot and census specs). Expect: no "Invalid operand 'code_08…'" or 'code_09…' errors; the target is a label in the ROM.
