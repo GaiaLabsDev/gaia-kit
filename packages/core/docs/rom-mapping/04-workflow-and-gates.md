@@ -21,6 +21,8 @@ The numbers are those of `metrics/settings.json` in gaia-games: `port` for M5 an
 
 **A second region** (one that `extends` another in `game.json`) has its own short ladder: M0 Set up, **P1 Ported** (the base at M6 or later, the exact matches of `port` applied, 0 names that mean something else in the base, 0 disputed), **P2 Differences** (a page of the differences, each `missing` and `similar` of `port` read or noted; recorded: `... differences -- --evidence="..."`), then M7 to M9 as above. See [Second region](#second-region).
 
+**The milestones also set the version of a game's release**, which a tools agent computes: below 1.0.0 the minor is the milestone of the base region (M5 Typed → 0.5.0), 1.0.0 at M9; from 1.0.0 a milestone reached in any region is a minor release. You never write a version; the measured milestone does it ("Versions" in the README of gaia-games).
+
 Notes on the order:
 
 - **The log comes before any static typing of code (M3 before M4).** Do not type the vectors and the boot code by reading first: typed boot code calls into large `Binary` parts, extraction then decodes each target to the end of its part, and that gives COP errors, tens of thousands of new labels and failed dry runs (it cost two games a session each). With a log, `census` types what ran, and the boot code comes with it. When no emulator runs the game yet, M2 and the header can go on; static typing waits, or is done one routine at a time with `trace_code`, which shows where a routine ends.
