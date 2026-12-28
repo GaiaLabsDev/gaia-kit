@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · mariokart-F1 · extraction
+A `JSL`, `JML` or `JMP` long to a bank past the end of the ROM (a mirror: `JSL $088554` in a 512 KiB HiROM ROM) leads to the place in the ROM it mirrors. That place gets its label and can be typed `Code`; the operand is written `JSL $@code_008554.b08`, where the suffix keeps the bits of the bank that the label's bank lacks. Before, the target was a label outside the ROM (`code_088554`), and the rebuild failed with "there is no such label". No finished region changes (0 lines in all 15). Core guide 08, "Bank mirrors".
+Run: the dry run of a spec that types code with such a jump (mariokart us boot and census specs). Expect: no "Invalid operand 'code_08…'" or 'code_09…' errors; the target is a label in the ROM.
+
 ## 2026-12-28 · iog-F8 · structs
 Opt-in: `"delimiterSize": 2` in a struct of structs.json makes a delimiter below 256 a word, so a list of byte pairs ends at 0000 and not at the first 00. It needs gaia-games schema/v1 with `delimiterSize`. Measured on 2026-12-28: no region's asm changes without it; iog us `forced_walk_pan_table` typed `&pan-step` (`Byte, Byte`, delimiter 0, size 2) passes the dry run with 0 new labels, against 16 new empty lists with the one-byte delimiter. Core guide 07, the table of struct properties.
 Run: the dry run of a `json` operation that adds `delimiterSize: 2` and the `type` of the table, in one `blocks` spec. Expect: each list ends at its 0000, no `[ ]` lists after them, byte-exact.
