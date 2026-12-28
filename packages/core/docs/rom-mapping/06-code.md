@@ -134,7 +134,7 @@ A log says what ran. What did not run is code that was not played, a table, text
 | Words that all lie in one bank, near each other | Pointers. Type them as such, and their targets follow |
 | `00` or `FF` to the end of the bank | Padding |
 
-The same place in another region, and the same routine in another game of the same studio, answer most of what is left. Then type it, with one spec for one stretch. What you cannot settle gets a part note: what it looks like, and what would settle it.
+Read a gap with `disassemble` or `trace_code` of the Mesen server ([03](03-emulator-and-tracing.md#read-code-with-the-server)), not with a script of your own: they decode with the M and X the log saw, and `trace_code` shows where a branch or jump leads. The same place in another region, and the same routine in another game of the same studio, answer most of what is left. Then type it, with one spec for one stretch. What you cannot settle gets a part note: what it looks like, and what would settle it.
 
 **Not a result:** a type chosen since the decoder complained, since the test then passes, or since a log is silent. Each of those says something about the tool or the log. A script that decides code or data by a rule is not reading either: it may list candidates.
 
@@ -175,7 +175,7 @@ It is wrong, or a sign of something missing, when:
 
 `audit --overrides` lists the last kind from the extract. `audit --overrides --state` runs the extractor with core's override diagnostic and gives every entry a verdict: `needed` (some read arrives with another value, or none known), `partly` (some keys needed: trim to those), `redundant` (every read already has the values) or `dead` (never read). `--spec=<path>` writes a `blocks` spec of one `overrides` operation that removes and trims them, made in rounds and checked after each that the asm of every block stays the same; its dry run checks the bytes and the labels once more. A `blocks` dry run that adds an entry which changes nothing says so in a warning. After the clean-up, `needed` entries at places a reference could reach are the next work: find the reference, type it, and see whether the entry becomes redundant.
 
-Check in bulk rather than by eye. `check-immediates.mjs` (Brain Lord) compares every immediate with the logged state; it confirmed 89,844 instructions with 0 errors.
+Check in bulk rather than by eye. `get_run_facts` of the Mesen server compares the M/X of every executed instruction in a range with `overrides.json`, and lists the places after a call or a fall-through where the run's state differs from the one before ([03](03-emulator-and-tracing.md#read-code-with-the-server)). `check-immediates.mjs` (Brain Lord) did the same by script; it confirmed 89,844 instructions with 0 errors.
 
 The `type` and `name` keys of an override are deprecated. The code still reads them, so an old entry has an effect: move it to `types.json` or the names files.
 

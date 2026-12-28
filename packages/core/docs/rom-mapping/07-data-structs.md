@@ -72,7 +72,7 @@ The end of a table is the end of its last entry, never "up to the next part I kn
 
 ### Find the layout from the reader
 
-Take the layout from the code that reads the table, not from the look of the bytes. The step between records gives the size, `LDA` with M=1 or M=0 the width, use as an address the pointer kind, and a compare followed by an exit the end mark. Use a read breakpoint to find the code, see [03](03-emulator-and-tracing.md#finding-the-reader-of-a-table).
+Take the layout from the code that reads the table, not from the look of the bytes. The step between records gives the size, `LDA` with M=1 or M=0 the width, use as an address the pointer kind, and a compare followed by an exit the end mark. Use a read breakpoint to find the code, see [03](03-emulator-and-tracing.md#finding-the-reader-of-a-table). Then `get_addressing_stats` over those routines lists every offset they use with `,X`, `,Y` or through a pointer `(dp),Y`, with its width, reads and writes ([03](03-emulator-and-tracing.md#read-code-with-the-server)): fields that several routines agree on are the layout. Read the routines before you write the type.
 
 | Reader | Type |
 |---|---|
