@@ -693,6 +693,8 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             const named = lost.filter(l => !/_[0-9A-F]{6}$/.test(l));
             if (named.length) report.errors.push(`${named.length} named label(s) disappear: ${sample(named)}`);
             report.info.push(`labels: ${lost.length} generated label(s) gone, ${gained.length} new (types, overrides or copdef changed; checked by the byte-exact test)`);
+            // a generated label that a cut took away is no matter of the types: say it as without them (dkc-F6)
+            for (const e of cutRenamedLabels(lost, after.blocks, b.tree.refs).slice(0, SHOW)) report.warnings.push(e);
         }
         else if (lost.length) {
             report.errors.push(`${lost.length} label(s) disappear: ${sample(lost)}`);
