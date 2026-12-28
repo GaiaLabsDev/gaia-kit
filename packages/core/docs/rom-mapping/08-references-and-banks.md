@@ -126,6 +126,8 @@ The same ROM byte is visible in several banks. The rebuild computes the bank fro
 
 Where the ROM used another mirror, the extraction adds a suffix with the high two bits: `$@routine.bC0`, `.b80`, `.b40`, `.b00`. The suffix keeps the rebuild exact while the reference still follows its label. The analysis commands (`metrics`, `audit`, `blocks`) read `label.b80` as a reference to `label`, like one without the suffix.
 
+**A bank past the end of the ROM** is a mirror too: in a 512 KiB HiROM ROM, bank `$08` shows bank `$00` again. A `JSL`, `JML` or `JMP` long to such a bank leads to the place it mirrors (the SNES repeats a ROM of a power-of-two size; of another size, the part above the largest power of two). That place gets its label and can be typed `Code`. The operand keeps the bank it encodes with the bits the label's bank lacks in its suffix: `JSL $088554` in Super Mario Kart is written `JSL $@code_008554.b08`, and `.b48` adds both `$40` and `$08`. Other long operands past the ROM (`LDA $088000`) are read as before, without the fold.
+
 If most references carry the same suffix, set it as the default: `"bankMirror": "C0"`. Only the exceptions keep one. In Brain Lord 8,168 suffixes went and 53 stayed.
 
 **HiROM games that use `$C0`–`$FF` for everything need `bankMirror` for `^` references.** Only with it do `^label` and `*label` carry suffixes. Without it, a bank byte for the upper half of a bank is written as `$80+`.

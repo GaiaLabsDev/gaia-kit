@@ -111,6 +111,10 @@ export class BlockReader {
   /** Targets of member types that declare `target` (TypeParser.parseModuleMember); re-read if they lie inside Binary read before */
   public _memberTargets = new Set<number>();
   public _enrichedChunks: ChunkFile[] = [];
+  /** Locations that types.json or overrides.json type: read as typed also inside Binary (config.binaryCallTargets) */
+  public _declaredStructs = new Set<number>();
+  /** Tables of JMP/JSR (abs,X) that no type declares, warned once each */
+  private _untypedJumpTables = new Set<number>();
 
   constructor(romData: Uint8Array, root: DbRoot) {
     this._root = root;
@@ -152,6 +156,7 @@ export class BlockReader {
           }
           case 'type':
             this._referenceManager.tryAddStruct(parseInt(location), value);
+            this._declaredStructs.add(parseInt(location));
             break;
           case 'name':
             this._referenceManager.tryAddName(parseInt(location), value);
@@ -164,6 +169,7 @@ export class BlockReader {
     }
     for (const [location, value] of Object.entries(this._root.types)) {
       this._referenceManager.tryAddStruct(parseInt(location), value);
+      this._declaredStructs.add(parseInt(location));
     }
   }
 
@@ -259,6 +265,19 @@ export class BlockReader {
   /**
    * Notes a type at a location and manages chunk references
    */
+  /**
+   * The table of a `JMP (abs,X)` or `JSR (abs,X)` at `at`: when no type declares it, warns once. The extractor reads it as
+   * a list of code pointers up to the next label, also over the code or data after the table (mariokart-F4).
+   */
+  public noteJumpTable(loc: number, at: number, mnemonic: string): void {
+    if (this._untypedJumpTables.has(loc)) return;
+    const declared = this._referenceManager.tryGetStruct(loc);
+    if (declared.found && !declared.isSoft) return;
+    this._untypedJumpTables.add(loc);
+    const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+    console.warn(`Warning: ${mnemonic} (abs,X) at ${hex(at)} reads a table at ${hex(loc)} that no type declares: a list of code pointers is read up to the next label; give it its type and end (a part "&Code", or types.json)`);
+  }
+
   public noteType(loc: number, type: string, silent: boolean = false, reg?: Registers): string {
     const typeName = RomProcessingConstants.stripMarkers(type);
     //const isSoft = type[0] === '~';
@@ -369,7 +388,7 @@ export class BlockReader {
     }
 
     if (delimiter >= BlockReaderConstants.BYTE_DELIMITER_THRESHOLD) {
-      if (this._romDataReader.peekShort() === delimiter) {
+      if (this._romDataReader.peekShort() === (delimiter & 0xFFFF)) {
         this._romDataReader.position += 2;
         return true;
       }
@@ -451,7 +470,12 @@ export class BlockReader {
     this._romDataReader.position = part.location;
     this._partEnd = part.location + part.size;
 
-    let currentStruct = RomProcessingConstants.stripMarkers(part.structName || BlockReaderConstants.CODE_TYPE);
+    const base = RomProcessingConstants.stripMarkers(part.structName || BlockReaderConstants.CODE_TYPE);
+    let currentStruct = base;
+    // config.binaryCallTargets: how far a call target found inside a Binary part is read as code
+    const binaryCalls = base.name === 'Binary' ? this._root.config.binaryCallTargets ?? 'decode' : 'decode';
+    // the entry before was code, so a soft label (after an RTS or a JMP) goes on as code
+    let inCode = false;
 
     const chunks: TableEntry[] = [];
     const reg = new Registers(this._root.config.memoryMode); //platform.createRegisters()
@@ -460,11 +484,17 @@ export class BlockReader {
 
     while (this._romDataReader.position < this._partEnd) {
       this.hydrateRegisters(reg);
-  
+
       const structResult = this._referenceManager.tryGetStruct(this._romDataReader.position);
       if (structResult.found) {
         currentStruct = { raw: structResult.rawType!, name: structResult.chunkType!, isSoft: structResult.isSoft!, isRaw: structResult.isRaw! };
         //current = structResult.isSoft ? "~" + structResult.chunkType! : structResult.chunkType!;
+        const isCode = currentStruct.name === BlockReaderConstants.CODE_TYPE || currentStruct.name === 'Branch';
+        if (isCode && binaryCalls !== 'decode' && !this._declaredStructs.has(this._romDataReader.position)) {
+          // "label": a call target inside Binary keeps its label and stays Binary; a soft one (after an RTS, a branch
+          // target) is code only while the code before it goes on (a place that types.json or overrides.json types)
+          if (!currentStruct.isSoft || !inCode) currentStruct = base;
+        }
       } else if (last !== null && !this._root.stringTypes[currentStruct.name]) {
         this.processContinuousEntry(currentStruct.raw, reg, bank, last);
         continue;
@@ -477,6 +507,7 @@ export class BlockReader {
       last = new TableEntry(this._romDataReader.position);
       chunks.push(last);
       this.processNewEntry(currentStruct.raw, reg, bank, last);
+      inCode = currentStruct.name === BlockReaderConstants.CODE_TYPE;
     }
 
     part.objList = chunks;
@@ -604,10 +635,15 @@ export class BlockReader {
           }
           // a member type's target that lies inside Binary read before the member was (a target before its pointer)
           let lateTarget = false;
-          if (this._memberTargets.size) for (const entry of part.objList) {
+          // config.binaryCallTargets: a call or branch target found after a Binary part was read lies inside one of its
+          // Binary entries without a label; the part is read again so that the target starts an entry
+          const binaryCalls = RomProcessingConstants.stripMarkers(part.structName || BlockReaderConstants.CODE_TYPE).name === 'Binary'
+            && (this._root.config.binaryCallTargets ?? 'decode') !== 'decode';
+          if (this._memberTargets.size || binaryCalls) for (const entry of part.objList) {
             if (!(entry instanceof TableEntry) || !(entry.object instanceof Uint8Array)) continue;
             const binaryEnd = entry.location + entry.object.length;
             for (let i = firstAtOrAfter(entry.location + 1); i < keys.length && keys[i] < binaryEnd; i++) {
+              if (binaryCalls) { lateTarget = true; break; }
               if (!this._memberTargets.has(keys[i])) continue;
               const registered = this._referenceManager.tryGetStruct(keys[i]);
               if (!registered.isSoft && registered.chunkType !== 'Binary') { lateTarget = true; break; }

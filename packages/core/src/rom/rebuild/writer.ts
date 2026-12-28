@@ -521,11 +521,12 @@ export class RomWriter {
               label = label.substring(ix);
             }
 
-            // bank-mirror suffix ($@label.bC0, #$^label.bC0): high bits of the bank byte the original ROM used
+            // bank-mirror suffix ($@label.bC0, #$^label.bC0): high bits of the bank byte the original ROM used, and
+            // the bits a bank past the end of the ROM adds ($@label.b08: the label's bank | $08)
             let bankMirror: number | null = null;
             const mirrorMatch = RomProcessingConstants.BANK_MIRROR_REGEX.exec(label);
             if (mirrorMatch) {
-              bankMirror = parseInt(mirrorMatch[1], 16) & 0xC0;
+              bankMirror = parseInt(mirrorMatch[1], 16);
               label = label.substring(0, label.length - mirrorMatch[0].length);
             }
 

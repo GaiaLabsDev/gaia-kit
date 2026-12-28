@@ -362,7 +362,7 @@ export class AssemblerState {
           if (this.delimiter != null) {
             if (this.delimiter >= 0x100) {
               // When over the word boundary use two bytes
-              this.context.currentBlock!.objList.push(new Word(this.delimiter, true));
+              this.context.currentBlock!.objList.push(new Word(this.delimiter & 0xFFFF, true));
               this.context.currentBlock!.size += 2;
             } else {
               // Otherwise default to single byte

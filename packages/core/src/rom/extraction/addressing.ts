@@ -181,7 +181,11 @@ export class AddressingModeHandler {
     const address = new Address(bank, refLoc, reg.mode);
 
     if (address.isROM) {
-      const wrapper = new LocationWrapper(address.toLocation(), AddressType.Address, address.toInt());
+      // a jump to a bank past the end of the ROM reaches the bank it mirrors: its target is a place in the ROM, and the
+      // operand keeps the bank it encodes with a .bXX suffix (ReferenceManager.bankMirrorSuffix)
+      let location = address.toLocation();
+      if (this.isJumpInstruction(mnemonic)) location = Address.mirrorLocation(location, this._blockReader._romDataReader.romData.length);
+      const wrapper = new LocationWrapper(location, AddressType.Address, address.toInt());
       if (this.isJumpInstruction(mnemonic) && !(mnemonic === 'JML' && this.markInsideJump(wrapper.location, reg, true))) {
         this._blockReader.noteType(wrapper.location, 'Code', false, reg);
       }
@@ -358,6 +362,7 @@ export class AddressingModeHandler {
       if (mnemonic === 'JMP' && !isIndexedIndirect && this.markInsideJump(wrapper.location, registers, true)) {
         this._blockReader._referenceManager.tryAddStruct(this._dataReader.position, '~Code');
       } else if (isJump) {
+        if (isIndexedIndirect) this._blockReader.noteJumpTable(wrapper.location, this._dataReader.position - 3, mnemonic);
         const type = isIndexedIndirect ? '&Code' : 'Code';
         const name = this._blockReader.noteType(wrapper.location, type, isPush, registers);
         if(mnemonic === 'JMP') this._blockReader._referenceManager.tryAddStruct(this._dataReader.position, '~Code');

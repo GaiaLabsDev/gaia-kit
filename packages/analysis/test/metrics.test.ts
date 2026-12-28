@@ -188,6 +188,19 @@ describe('Accuracy', () => {
         assert.deepEqual(e.unreferenced, [], 'both have a reference, so neither is lost');
     });
 
+    test('a bank byte verifies what starts its bank half when the routine has no constant for the low word (iog-F9)', () => {
+        // Main at $80EA, an entry point; font at offset 0, the start of the bank half
+        const asm = (low: string, mnemonic: string) => `font [\n  #$0001   ;00\n]\n\nMain {\n    LDA #$^font ; {234}\n    ${mnemonic} #$${low} ; {237}\n    RTS ; {240}\n}\n`;
+        const run = (low: string, mnemonic = 'LDA') => evidence(asm(low, mnemonic), { font: [0, 2, 'Word'], Main: [234, 241, 'Code'] }, { 234: [0xA9], 237: [mnemonic === 'AND' ? 0x29 : 0xA9], 240: [0x60], 0x7FE0: [0xEA, 0x80] }, { entryPoints: [0x7FE0] });
+        const computed = run('00FF');
+        assert.deepEqual(computed.at(234, 0), [REFERENCE, REFERENCE], '$00FF is no address in LoROM: the low word is computed from 0');
+        assert.deepEqual(computed.unverified().map(f => f.name), []);
+        assert.deepEqual(run('9000', 'AND').at(0), [REFERENCE], 'a mask builds no address');
+        const constant = run('9000');
+        assert.deepEqual(constant.at(234, 0), [REFERENCE, NOTHING], 'with $9000 the bank byte may lead into the middle of the half');
+        assert.equal(constant.unverified().find(f => f.name === 'font')?.why, 'Main is reached and refers to it, but by a bank byte, which alone says where, not what');
+    });
+
     test('a reference through another bank mirror (label.b80) refers to the label (brainlord-R5)', () => {
         const asm = 'Main {\n    LDA $@ids.b80, X ; {0}\n    LDA $@more.bC0 ; {3}\n    RTS ; {6}\n}\n\nids [\n  #$0001   ;00\n]\n\nmore [\n  #$0002   ;00\n]\n';
         const e = evidence(asm, { Main: [0, 7, 'Code'], ids: [32, 34, 'Word'], more: [40, 42, 'Word'] }, { 0: [0xBD], 3: [0xA9], 6: [0x60] });
