@@ -45,6 +45,7 @@ import { inlineTableOffsets, readInlineTables } from '../metrics/inline-tables.t
 import { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
 import { overrideStates } from '../audit/override-state.ts';
 import { orphanTypes } from '../audit/sanity.ts';
+import { extractAgeWarning } from '../lib/extract-age.ts';
 export { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
 
 export interface CensusOptions {
@@ -326,6 +327,9 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
 
     // name the cuts; a cut at a label the current extract already has keeps that label
     if (!existsSync(project.extractedDir)) throw new Error(`there is no extract at ${project.extracted}: run ${project.commands.extractTagged} first`);
+    // a blocks step since the last extract: the cuts would be named after the labels of the map before it (dkc-F3)
+    const stale = extractAgeWarning(project, 'the census (the names of its cuts)');
+    if (stale) console.warn(stale);
     const known = new Set([...loadAsmTree(project.extractedDir).labels.keys()]);
     const cutName = labelsAtOffsets(known, project.namesDir, hex);
     const parts: Part[] = [];

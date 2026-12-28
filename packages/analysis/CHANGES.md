@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · dkc-F3 · audit, census
+`audit` and `census` say when the extract is older than the map: a file of `regions/<region>/` or `notes/<region>/` changed after the extraction began (`.extract-state.json`), as after a `blocks`, `names` or `merge` step. `audit` prints it before and after its report: `! local/<game>/extracted/<region>/ is older than the map: games/<game>/regions/<region>/blocks.json changed at ..., the extract was made at ... (UTC). This audit reads the old extract, not the map as it is now. Run npm run extract <game> <region> first.` The report itself is unchanged.
+Run: `npm run blocks -- <spec.json>`, then `npm run audit -- --sanity` before `npm run extract`. Expect: the warning; after `npm run extract`, none.
+
 ## 2026-12-28 · dkc-F2 · census
 `census --resolve` leaves out the `Binary` types of its passes that nothing refers to any more: an entry for a label that misread code referred to, once that code is `Binary` too, only cut data into raw pieces (`orphan-types` of `audit --sanity`). They go in up to three rounds, each checked by an extraction and the byte-exact test, which must give what it gave with them (also when the test does not pass yet, or the passes run out). Measured on the first log of each game, from its set-up map: dkc us 24,037 types entries (23,997 Binary) -> 120 (80), raw blocks 14,418 -> 328; mariokart us 2,001 (1,975) -> 156 (130), raw blocks 1,386 -> 212; demonscrest us 7,142 (7,083) -> 388 (329), raw blocks 5,020 -> 375, where the passes ran out (30) before the test passed. Core guide 06, "Settle the errors of a census".
 Run: `census <log> --out=<spec.json> --resolve` on your next log. Expect: `N Binary type(s) of the passes left out: nothing refers to their labels any more`, and no `orphan-types` from the spec in `audit --sanity`.

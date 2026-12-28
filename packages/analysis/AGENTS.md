@@ -73,7 +73,7 @@ npm run names -- <spec.json> --game=terranigma --region=eu --dry-run
 
 ## audit
 
-Read-only. Run it first to choose what to work on, and again to measure progress.
+Read-only. Run it first to choose what to work on, and again to measure progress. It reads the extract: after a `blocks`, `names` or `merge` step, run `npm run extract` first. When a file of the map or the notes changed after the extract was made, `audit` says so before and after its report (`! .../extracted/us/ is older than the map: regions/us/blocks.json changed at ..., the extract was made at ... This audit reads the old extract ... Run npm run extract <game> <region> first.`); `census` says the same, since it names its cuts after the labels of the extract.
 
 ```
 audit                    summary: coverage per group, most referenced labels, group matrix, findings
