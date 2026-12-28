@@ -199,6 +199,17 @@ export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStruc
     return { checks, counts: Object.fromEntries(checks.map(c => [c.id, c.hits.length])), bytes, binaryBytes };
 }
 
+/**
+ * The offsets of `types` that `audit --sanity` calls orphan-types in this extract: Binary entries inside a Binary part,
+ * after hex, that nothing refers to. `blocks` is blocks.json in its `parts` form (census --resolve, dkc-F2).
+ */
+export function orphanTypes(tree: AsmTree, blocks: Record<string, Record<string, { parts?: Record<string, { start: number; end: number; type: string }> }>>, types: Readonly<Record<string, string>>): number[] {
+    const parts: SanityPart[] = [];
+    for (const members of Object.values(blocks)) for (const [block, b] of Object.entries(members)) for (const [name, p] of Object.entries(b.parts ?? {})) parts.push({ name, block, start: p.start, end: p.end, type: p.type });
+    const report = mapSanity({ tree, parts, types, structs: {}, ownStructs: [], offsets: new Map(parts.map(p => [p.name, p.start])), explained: () => true });
+    return report.checks.find(c => c.id === 'orphan-types')!.hits.map(h => h.at);
+}
+
 /** The report as text: a line for each check that found something, its reason, what to do, and the first places */
 export function printSanity(report: SanityReport, top = 5): string[] {
     const { checks, bytes, binaryBytes } = report, out = [`Sanity: ${((100 * binaryBytes) / (bytes || 1)).toFixed(1)} % of the bytes in blocks.json are Binary (${binaryBytes} of ${bytes})`];

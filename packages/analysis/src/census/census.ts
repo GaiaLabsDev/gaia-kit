@@ -44,6 +44,7 @@ import { findJumpTables, inBank } from './tables.ts';
 import { inlineTableOffsets, readInlineTables } from '../metrics/inline-tables.ts';
 import { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
 import { overrideStates } from '../audit/override-state.ts';
+import { orphanTypes } from '../audit/sanity.ts';
 export { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
 
 export interface CensusOptions {
@@ -443,6 +444,44 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     return { ops, summary, skipped, flags: log, typeSet, hints, brk: followed.brk, left: followed.left, tableNotes };
 }
 
+/**
+ * Leaves out the Binary types of `--resolve` that end up as orphans (dkc-F2): a label inside a Binary part, after hex,
+ * that nothing in the extract refers to. Such an entry was made for a label that misread code referred to; once that code
+ * is Binary too, the entry is the only reason for its label and cuts data into raw pieces (24,000 of them on dkc's first
+ * log). Only types the passes added (`added`) go, in rounds, each checked by `check` (an extraction and the byte-exact
+ * test of the map without them): it must give what the test gave `before` (passes, or the same errors). Removes them
+ * from `added` and their rows from `decisions`, and returns how many went.
+ */
+export async function pruneOrphanTypes(input: {
+    dir: string; types: Record<string, string>; added: Record<string, string>; decisions: string[];
+    blocks: Parameters<typeof orphanTypes>[1]; before: { passed: boolean; message: string };
+    check(types: Record<string, string>, round: number): Promise<{ passed: boolean; message: string; dir: string }>;
+    log(line: string): void;
+}): Promise<number> {
+    const { added, decisions, blocks, before, check, log } = input;
+    let { dir, types } = input, total = 0;
+    for (let round = 1; round <= 3; round++) {
+        const orphans = orphanTypes(loadAsmTree(dir), blocks, types).filter(at => added[at] === 'Binary');
+        if (!orphans.length) break;
+        const fewer = { ...types };
+        for (const at of orphans) delete fewer[at];
+        const r = await check(fewer, round);
+        // the same errors: a label less moves the lines of its file, so the line numbers do not count
+        const errorsOf = (m: string) => m.replace(/ at line \d+/g, '');
+        if (r.passed !== before.passed || errorsOf(r.message) !== errorsOf(before.message)) { const said = (x: { passed: boolean; message: string }) => x.passed ? 'the test passes' : x.message.split(/\r?\n/).slice(0, 3).join(' / ');
+            log(`${orphans.length} Binary type(s) that nothing refers to stay: without them ${said(r)}; with them ${said(before)}`); break; }
+        const gone = new Set(orphans.map(at => hex(at)));
+        for (const at of orphans) delete added[at];
+        for (let i = decisions.length - 1; i >= 0; i--) { const m = /^\| ([0-9A-F]{6}) \| Binary \|/.exec(decisions[i]); if (m && gone.has(m[1])) decisions.splice(i, 1); }
+        const same = before.passed ? 'still passes' : 'gives the same errors';
+        decisions.push(`| | | ${orphans.length} Binary type(s) of the passes left out: inside a Binary part, after hex, and nothing refers to them any more (orphan-types); the test ${same} without them |`);
+        log(`${orphans.length} Binary type(s) left out that nothing refers to any more (orphan-types); the test ${same}`);
+        total += orphans.length;
+        types = fewer; dir = r.dir;
+    }
+    return total;
+}
+
 /** Instructions that go on at their operand (PEA: core reads its word as a return address) */
 const FLOW = /^(JSR|JSL|JMP|JML|BRL|BRA|B[A-Z]{2}|PER|PEA)$/;
 
@@ -480,15 +519,27 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
     const { DbRootUtils, extractWithSweep, testByteExact } = project.core;
     const romBytes = new Uint8Array(readFileSync(project.romPath())), opcodes = opcodeTable(project.core.snes.addressingModes as any);
     const loRom = project.memoryMode === 'Lo', inline = inlineTableOffsets(readInlineTables(project), (db.names ?? {}) as Record<string, string>).offsets;
+    const moduleWith = (types: Record<string, string>) => moduleOf(db, { blocks: w.blocks, transforms: w.transforms, blockNotes: Object.fromEntries(w.notes), files: w.files, types, overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels') });
+    const extractTo = (module: ReturnType<typeof moduleWith>, dir: string) => quiet(async () => extractWithSweep(dir, 'tagged', () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(module), project.romPath(), dir)));
+    /** The byte-exact test of a module extracted to dir: passes, or the message of its failure */
+    const testOf = async (module: ReturnType<typeof moduleWith>, dir: string): Promise<{ passed: boolean; message: string }> => {
+        try {
+            const r = await quiet(() => testByteExact(module, { romPath: project.romPath(), extractedPath: dir, outPath: join(scratch, 'pinned-test.sfc'), mapping: project.byteExact }));
+            return { passed: r.passed, message: r.passed ? '' : `${r.differing} bytes differ` };
+        } catch (e) { return { passed: false, message: e instanceof Error ? e.message : String(e) }; }
+    };
+    const pruneOrphans = (dir: string, types: Record<string, string>, pass: number, before: { passed: boolean; message: string } = { passed: true, message: '' }) =>
+        pruneOrphanTypes({ dir, types, added, decisions, blocks: w.blocks, before, log: line => console.log(`pass ${pass}: ${line}`),
+            check: async (fewer, round) => { const module = moduleWith(fewer), next = join(scratch, `pass${pass}-orphans${round}`); await extractTo(module, next); return { ...(await testOf(module, next)), dir: next }; } });
     try {
         for (let pass = 1; pass <= (options.max ?? 30); pass++) {
             const given = (w.database.after('types') ?? db.types ?? {}) as Record<string, string>;
             const types = { ...given, ...added } as Record<string, string>;
             /** Code that may not be typed Binary: it ran, or the map or the spec types it Code (not a decision of an earlier pass) */
             const fixed = (first: number) => (flags[first] & CODE) !== 0 || given[first] === 'Code';
-            const module = moduleOf(db, { blocks: w.blocks, transforms: w.transforms, blockNotes: Object.fromEntries(w.notes), files: w.files, types, overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels') });
+            const module = moduleWith(types);
             const extracted = join(scratch, `pass${pass}`);
-            await quiet(async () => extractWithSweep(extracted, 'tagged', () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(module), project.romPath(), extracted)));
+            await extractTo(module, extracted);
             const codeTyped = new Set(Object.entries(types).filter(([, v]) => v === 'Code').map(([k]) => +k));
             const found = new Map<number, string>();
             const labels: { label: string; first: number; last: number; file: string }[] = [];
@@ -573,12 +624,13 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                 console.log(`pass ${pass}: ${found.size} label(s) typed Binary`);
                 continue;
             }
-            let message: string;
-            try {
-                const r = await quiet(() => testByteExact(module, { romPath: project.romPath(), extractedPath: extracted, outPath: join(scratch, 'pinned-test.sfc'), mapping: project.byteExact }));
-                if (r.passed) { console.log(`pass ${pass}: the byte-exact test passes`); return { added, decisions, passed: true }; }
-                message = `${r.differing} bytes differ`;
-            } catch (e) { message = e instanceof Error ? e.message : String(e); }
+            const tested = await testOf(module, extracted);
+            if (tested.passed) {
+                console.log(`pass ${pass}: the byte-exact test passes`);
+                const pruned = await pruneOrphans(extracted, types, pass);
+                return { added, decisions, passed: true, pruned };
+            }
+            const message = tested.message;
             // a failed build lists every error; each one that can be settled is, and the next pass shows what is left
             const errors = /^\d+ errors:/.test(message) ? message.split(/\r?\n/).slice(1).map(l => l.trim()).filter(l => l && !l.startsWith('... and')) : [message];
             const settled = new Map<number, string>();
@@ -592,7 +644,10 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                     decisions.push(`| ${hex(at)} | ${type} | ${reason} |`);
                 }
             }
-            if (!settled.size) return { added, decisions, passed: false, message: open.join('\n  ') };
+            if (!settled.size) {
+                const pruned = await pruneOrphans(extracted, types, pass, tested);
+                return { added, decisions, passed: false, message: open.join('\n  '), pruned };
+            }
             console.log(`pass ${pass}: ${errors.length} error(s) of the test, ${settled.size} label(s) typed${open.length ? `, ${open.length} error(s) open` : ''}`);
 
             /** The label types that settle one error, or the error with what is known about it, for a person */
@@ -671,7 +726,12 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                 return [[+first[3], 'Binary', `test: ${m[3]} in ${label}, never executed`]];
             }
         }
-        return { added, decisions, passed: false, message: `stopped after ${options.max ?? 30} passes` };
+        // the passes ran out: the orphans of the state they reached go too, checked against the test of that state
+        const types = { ...((w.database.after('types') ?? db.types ?? {}) as Record<string, string>), ...added };
+        const module = moduleWith(types), last = join(scratch, 'last');
+        await extractTo(module, last);
+        const pruned = await pruneOrphans(last, types, (options.max ?? 30) + 1, await testOf(module, last));
+        return { added, decisions, passed: false, message: `stopped after ${options.max ?? 30} passes`, pruned };
     } finally {
         try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* best effort */ }
     }
@@ -736,6 +796,7 @@ export async function runCensus(project: Project, cdlPath: string, options: Cens
             if (i >= 0) ops[i] = { op: 'types', set }; else ops.push({ op: 'types', set });
         }
         console.log(`Resolve: ${Object.keys(r.added).length} label type(s); byte-exact test ${r.passed ? 'passes' : `does not pass yet: ${r.message}`}`);
+        if (r.pruned) console.log(`  ${r.pruned} Binary type(s) of the passes left out: nothing refers to their labels any more (audit --sanity would call them orphan-types)`);
         const binary = Object.values(r.added).filter(t => t === 'Binary').length;
         if (binary) console.log(`  ${binary} of them Binary: "not executed" or "not reached" is no evidence that a place is data. Read them, and the gaps between the runs, before the census step counts as done (audit --sanity)`);
         if (options.log) {
