@@ -62,6 +62,7 @@ test('own keeps a shared file from being inherited', () => {
 test('wrong folders are refused', () => {
   assert.throws(() => gameModuleFromFiles(files(), 'eu'), /no region 'eu' \(it has us, jp\)/);
   assert.throws(() => gameModuleFromFiles(files({ 'regions/us/bloks.json': {} }), 'us'), /bloks\.json is not a file of format 1/);
+  assert.doesNotThrow(() => gameModuleFromFiles(files({ 'regions/us/mapping.json': { segments: [] } }), 'us'), 'mapping.json is for GaiaMesen');
   assert.throws(() => gameModuleFromFiles(files({ 'regions/us/names/bank02.json': { 1: 'x' } }), 'us'), /bank02\.json: 1 is also in .*bank00/);
   assert.throws(() => gameModuleFromFiles(files({ 'regions/us/blocks.json': [] }), 'us'), /must hold an object/);
   assert.throws(() => parseGameManifest(manifest({ format: 2 })), /format 2 is not supported/);

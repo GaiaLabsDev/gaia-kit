@@ -2,7 +2,8 @@
  * Game folders (format version 1): a game as data, loaded without a `src/index.ts` of its own.
  *
  *   game.json                    id, format, version, regions
- *   regions/<region>/*.json      the mapping of one ROM (`REGION_FILES`), names/*.json, byteExact.json, aliases.json
+ *   regions/<region>/*.json      the mapping of one ROM (`REGION_FILES`), names/*.json, byteExact.json, aliases.json;
+ *                                mapping.json is for GaiaMesen and is ignored here
  *   notes/<region>/<kind>/*.json blockNotes, partNotes, comments
  *   patches/<region>/            assembly and files applied by a normal rebuild
  *   types/                       code for value types only this game uses, declared as `code` in game.json
@@ -92,6 +93,8 @@ const OWN_FILES = {
     rewrites: 'rewrites', types: 'types', transforms: 'transforms',
 } as const;
 const REGION_FILES = new Set([...Object.keys(SHARED_FILES), ...Object.keys(OWN_FILES), 'byteExact', 'aliases']);
+/** Files of a region that other tools read and the engine leaves alone: mapping.json, the pack of GaiaMesen's playthrough mapping */
+const OTHER_FILES = new Set(['mapping']);
 /** Notes on a block or label go by its name, so a region takes them over; comments go by address and stay with their ROM */
 const NAMED_NOTES = ['blockNotes', 'partNotes'] as const;
 /** A name the extractor made from an address (`code_0080DF`): the same name in another ROM is something else */
@@ -159,7 +162,7 @@ export function gameModuleFromFiles(files: Record<string, unknown>, region: stri
         for (const path of Object.keys(files)) {
             if (!path.startsWith(prefix)) continue;
             const file = path.slice(prefix.length).replace(/\.json$/, '');
-            if (!REGION_FILES.has(file) && !/^names\/[^/]+$/.test(file)) throw new Error(`${path} is not a file of format ${GAME_FORMAT}`);
+            if (!REGION_FILES.has(file) && !OTHER_FILES.has(file) && !/^names\/[^/]+$/.test(file)) throw new Error(`${path} is not a file of format ${GAME_FORMAT}`);
         }
     }
 
