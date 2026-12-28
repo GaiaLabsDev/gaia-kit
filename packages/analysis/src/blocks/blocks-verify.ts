@@ -178,6 +178,37 @@ function firstLines(message: string): string {
  * a pointer's target only when it knows the target before it reads the data, which it does not for a target that lies
  * before its pointer. A `types` entry of "Binary" at the target tells it in time. Returns the hint, or undefined.
  */
+/**
+ * Calls and jumps (JSR, JSL, JMP, JML) of Code parts whose target lies inside a part typed Binary: target offset -> the
+ * offset of the first call and the Binary part. The extractor reads such a target as code up to the next label or the end
+ * of the part (mariokart-F1, demonscrest-F4). Only generated target labels count (they end in their file offset).
+ */
+export function binaryCallees(tree: AsmTree, blocks: BlocksFile, types: Readonly<Record<string, string>> = {}): Map<number, { from: number; part: string }> {
+    const binary: [number, number, string][] = [], code: [number, number][] = [];
+    for (const group of Object.values(blocks)) for (const [blockName, block] of Object.entries<any>(group)) {
+        for (const [name, p] of Object.entries<any>(block.parts ?? { [blockName]: block })) {
+            if (typeof p?.start !== 'number') continue;
+            if (p.type === 'Binary') binary.push([p.start, p.end, name]);
+            else if (p.type === 'Code') code.push([p.start, p.end]);
+        }
+    }
+    const inside = (ranges: [number, number, ...unknown[]][], n: number) => ranges.find(r => n >= r[0] && n < r[1]);
+    const out = new Map<number, { from: number; part: string }>();
+    if (!binary.length || !code.length) return out;
+    const CALL = /^\s+J(?:SR|SL|MP|ML)\s+\$?[&@]?(\w+)\b[^;]*;\s*\{(\d+)\}/;
+    for (const file of tree.files.values()) for (const unit of file.units) for (const line of unit.body) {
+        const m = CALL.exec(line);
+        if (!m) continue;
+        const from = Number(m[2]), target = /_([0-9A-F]{6})$/.exec(m[1]);
+        if (!target || !inside(code, from)) continue;
+        const to = parseInt(target[1], 16), part = inside(binary, to);
+        // the first byte of a Binary part keeps its type: only a target after it is read as code
+        // a types entry decides how the target is read
+        if (part && to > part[0] && types[String(to)] === undefined && !out.has(to)) out.set(to, { from, part: part[2] as string });
+    }
+    return out;
+}
+
 export function missingBinaryTargets(tree: AsmTree, failure: string | undefined | null, files?: Snapshot['files']): string | undefined {
     if (!failure || !/binary_[0-9A-F]{6}/i.test(failure)) return undefined;
     // target -> the place of its first pointer
@@ -511,6 +542,17 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         }
 
         farLabels(project, db, before, after, a.tree, report, b.tree);
+
+        // calls into Binary parts that the change adds: the extractor reads each target as code to the next label
+        const calleesBefore = binaryCallees(b.tree, before.blocks, before.types ?? (db.types as Record<string, string>));
+        const callees = [...binaryCallees(a.tree, after.blocks, after.types ?? (db.types as Record<string, string>))].filter(([to]) => !calleesBefore.has(to)).sort((x, y) => x[0] - y[0]);
+        if (callees.length) {
+            const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+            const mode = (db.config as { binaryCallTargets?: string } | undefined)?.binaryCallTargets ?? 'decode';
+            const reads = mode === 'label' ? 'keeps each Binary, with a label' : mode === 'routine' ? 'reads each as code up to the end of its routine' : 'reads each as code up to the next label';
+            report.warnings.push(`${callees.length} call target(s) of Code parts lie inside Binary parts, and the extractor ${reads}: ` +
+                `${sample(callees.map(([to, c]) => `${hex(to)} in ${c.part} (from ${hex(c.from)})`))}. Cut each routine out and type it (split-part, type), or keep the call target Binary with a types entry, in the same spec`);
+        }
 
         // ---------------------------------------------------------------- rebuild
         if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);

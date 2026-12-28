@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { runAudit } from '../src/audit/audit.ts';
-import { addressing, bankPaired, joinBack, missingBinaryTargets, partStarts, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped, joinedTargets } from '../src/blocks/blocks-verify.ts';
+import { addressing, bankPaired, binaryCallees, joinBack, missingBinaryTargets, partStarts, newClosureGaps, placementOf, splitBackRules, unitsInsideRetyped, joinedTargets } from '../src/blocks/blocks-verify.ts';
 import { joinedNameStarts, keepJoinedNames } from '../src/blocks/blocks-edit.ts';
 import { loadAsmTree, parseAsmFile } from '../src/lib/asm-index.ts';
 import { addStringDelimiters, bankFromDirective, TOP_LABEL } from '../src/lib/notes-common.ts';
@@ -307,6 +307,14 @@ describe('asm index and audit', () => {
         assert.match(inFile!, /\n1 pointer target\(s\) lie inside a file of files.json.*: 00BBFD in file bitmap_00BB80 \(pointer: tbl in a\)\./);
         assert.equal(missingBinaryTargets(tree, "Unknown label '!code_008000' in x"), undefined);
         assert.equal(missingBinaryTargets(tree, null), undefined);
+    }));
+
+    test('calls of Code parts into Binary parts are listed, not those into a part start or a typed place (mariokart-F1)', withProject(({ root }) => {
+        writeText(root, 'tree/g/a.asm', '---------------------------------------------\nmain {\n    JSR $&code_008010 ; {32768}\n    JSL $@binary_008004 ; {32771}\n    JSR $&code_008018 ; {32775}\n    RTS ; {32778}\n}\n---------------------------------------------\nbinary_008004 #00\n\ncode_008010 {\n    JSR $&code_008014 ; {32784}\n    RTS ; {32787}\n}\n');
+        const tree = loadAsmTree(join(root, 'tree'));
+        const blocks = { g: { a: { parts: { main: { start: 0x8000, end: 0x8004, type: 'Code' }, binary_008004: { start: 0x8004, end: 0x8020, type: 'Binary' } } } } };
+        const found = binaryCallees(tree, blocks, { [0x8018]: 'Binary' });
+        assert.deepEqual([...found], [[0x8010, { from: 0x8000, part: 'binary_008004' }]], 'not the part start, not the typed place, not a call from the decoded routine');
     }));
 
     test('the command of a COP line is not a reference to the routine of that name', withProject(({ root }) => {
