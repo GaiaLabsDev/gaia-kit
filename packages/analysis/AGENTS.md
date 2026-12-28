@@ -298,6 +298,7 @@ merge --prune <orphans.json> [--dry-run]
 }
 ```
 
+- Labels are those of the extract. After `names`, run `npm run extract <game> <region>` before a merge whose notes use the new names: until then it refuses each of them with `label 'new_name' not found: names/ gives it to 03BD08, but the extract is older than the names`. `names` says so after it writes.
 - File keys are relative to `extracted/`. Comment keys are `; {n}` offsets. A file that is not `.asm` (graphics, palettes, data: `system/graphics/bank0c_tiles_c000.bin`) takes a `blockNote` only, stored under its name without extension.
 - A text is a string or an array of lines (strings only). `null` removes the entry.
 - `expect` is text that the instruction line must contain. Use it on every comment: it catches an offset that is off by one line.

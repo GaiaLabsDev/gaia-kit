@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · brainlord-F17 · merge, names
+A `merge` whose notes use a name that names/ has and the extract does not yet says why: `label 'new_name' not found: names/ gives it to 03BD08, but the extract is older than the names. Run npm run extract <game> <region>, then this merge again`. `names` says after it writes that such a merge refuses the new names until the extract has run. Nothing else changes: merge still takes only the labels of the extract.
+Run: `names` with a new name, then at once `merge` of a note on it. Expect: that line, not a bare `not found`; after `npm run extract <game> <region>` the merge passes.
+
 ## 2026-12-28 · mariokart-F7 · blocks
 `GAIA_BLOCKS_KEEP=1` keeps the scratch folder of `blocks` and `json` in `local/<game>/kept/blocks-<date>-<time>-<x>/` (under `GAIA_LOCAL` when set), no longer in the system's temporary folder, which a cleanup may empty during a session. A `.gitignore` there keeps it out of every commit of `local/<game>/`. `GAIA_BLOCKS_KEEP=<folder>` keeps it in that folder instead. Delete a kept folder yourself when you are done: they are large.
 Run: `GAIA_BLOCKS_KEEP=1 npm run blocks -- <spec.json> --game=<id> --region=<region> --dry-run`. Expect: `scratch kept: ...\local\<game>\kept\blocks-... (stays until you remove it)`, and `git status` in `local/<game>` shows nothing of it.

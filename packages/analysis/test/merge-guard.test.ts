@@ -311,3 +311,16 @@ describe('--add-only (blazer-F8)', () => {
         assert.match(addOnlyRefusal('a', null)!, /remove/);
     });
 });
+
+describe('a name that names/ has and the extract does not yet (brainlord-F17)', () => {
+    test('merge says that the extract is older than the names, and what to run', () => {
+        const p = makeProject();
+        try {
+            writeJson(p.root, 'db-us/names/bank03.json', { 244008: 'dialogstring_03B928', 245000: 'menu_cursor_move' });
+            const r = run(p.root, { 'engine/alpha_block.asm': { partNotes: { menu_cursor_move: 'Moves the cursor.', no_such_label: 'x' } } }, true).value;
+            assert.equal(r.ok, false);
+            assert.match(r.errors.join('\n'), /label 'menu_cursor_move' not found: names\/ gives it to 03BD08, but the extract is older than the names\. Run .*extract.*, then this merge again/);
+            assert.match(r.errors.join('\n'), /label 'no_such_label' not found\./);
+        } finally { p.cleanup(); }
+    });
+});
