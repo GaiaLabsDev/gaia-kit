@@ -211,7 +211,7 @@ npm run merge -- --prune <orphans.json> [--dry-run] # remove listed orphans (or 
 | # | Check | Result |
 |---|-------|--------|
 | 1 | Comment key: exactly one extracted line carries `; {key}`, and the key is in `bankFloor(key / 65536)` | error; no tag = **orphan** (the message says which `blocks.json` block, part and offset hold the address and whether the part is code or data) |
-| 2 | Part-note key: a top-level label or sub-label of an extracted file, or the old name of a transform rename rule whose new name is printed | error = **orphan**; for `<prefix>_<6 hex digits>` the message adds `names maps <address> to '<name>'` |
+| 2 | Part-note key: a top-level label or sub-label of an extracted file, or the old name of a transform rename rule whose new name is printed; stored in the bank of that file | no label: error = **orphan**; for `<prefix>_<6 hex digits>` the message adds `names maps <address> to '<name>'`. Another bank: error (`stored in bank09 but <file> resolves to bank00`), since 2026-12-28; it was a warning, and the engine never finds such a note |
 | 3 | Block-note key: an extracted file that is also a block in `blocks.json` / `files.json`, stored in the bank of the block's start | no file = **orphan**; wrong bank = error |
 | 4 | A key lives in one bank file per kind | error with `bankNN.json:<line>` of every copy |
 | 5 | Bank rules per extracted file: `?BANK` equals the bank of the block in `blocks.json` / `files.json`; a file with neither is warned about with the strategy that guessed its bank | error / warning |
@@ -304,7 +304,7 @@ Implemented in gaia-core (`src/project/extract-state.ts`: `extractWithSweep`, `a
 
 1. `extracted/.extract-state.json` is written with `{ "status": "running", "mode": "tagged" | "plain", "startedAt": ... }` before the first file.
 2. The extractor writes every file it owns (it overwrites unconditionally: `saveFileAsText` / `saveFileAsBinary` in `DbRootUtils.extractAllContent`).
-3. Every file whose modification time is before the start of the run was not written by it (a block that no longer exists, a renamed file) and is removed with retries. Empty directories stay. The run prints `stale files removed: N` and the first 20 paths. A run that wrote no file refuses to sweep.
+3. Every file whose modification time is before the start of the run was not written by it (a block that no longer exists, a renamed file) and is removed with retries. Empty directories stay. The run prints `stale files removed: N` and the first 20 paths when it removed any (with `GAIA_VERBOSE=1` also `stale files removed: 0`). A run that wrote no file refuses to sweep.
 4. The marker becomes `{ "status": "complete", "mode": ..., "startedAt": ..., "files": N, "finishedAt": ... }`.
 
 `npm run rebuild` (and `rebuild-jp`) reads the marker first. `running` stops the build with `extracted/ is incomplete (.extract-state.json says 'running'); run npm run extract:lt` (an interrupted or still running extraction leaves `running`); a missing marker (a tree from before the marker existed) only prints a warning. `artifacts/crc.json` carries `mode`, detected from the extracted text (`tagged` when `; {n}` tags are present).

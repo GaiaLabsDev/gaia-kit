@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · merge --check
+A part note stored in another bank file than the file of its label (`! partNotes bank09 'X': stored in bank09 but <file> resolves to bank00`) is an error of `merge --check` now, not a warning: the engine looks a note up in the bank of its file and never finds it there. `merge --check` exits 1 on it, and the gate counts it as a warning of kind `note-bank` (gaia-games AGENTS.md, "The loop"): one that was there at the switch is recorded, a new one fails the gate until it is moved or accepted.
+Run: `npm run merge -- --check --game=<game> --region=<region>`. Expect: such a note under `Errors`; move it with a `merge` spec into the bank file the message names, and remove the old key with `merge --prune`.
+
 ## 2026-12-28 · extract, byte-exact test
 The extraction no longer prints its progress lines (`analyzeAndResolve started`, `createChunkFilesFromDatabase`, `Re-read N parts for records ...`, `stale files removed: 0` and the like); `GAIA_VERBOSE=1` brings them back. A count of stale files above 0 still prints. A warning of the extraction, such as `JMP (abs,X) at ... reads a table at ... that no type declares`, prints once per test: the second read of the byte-exact test, of the same ROM with the same map, no longer repeats it. What is left on the console of `npm run extract` and `npm test` is the warnings and the result.
 Run: `npm test <game> <region>`. Expect: each warning once, and no progress lines; with `GAIA_VERBOSE=1` in the environment, the progress lines as before.
