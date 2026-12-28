@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · dkc-F6 · blocks
+A `split-part` that names a new part otherwise than the generated label at its offset (`binary_398582` at `code_398582`) still fails the dry run with "N label(s) disappear", and now also says why and what to do: `'code_398582' disappears: the part 'binary_398582' now starts at 398582 and N reference(s) use 'code_398582'. A cut at a label must keep the label's name: name the new part 'code_398582' and type it Code ...`. Core guide 06, "Settle the errors of a census".
+Run: a dry run of such a split. Expect: the line for each label, with the part and the name to give it.
+
 ## 2026-12-28 · dkc-F3 · audit, census
 `audit` and `census` say when the extract is older than the map: a file of `regions/<region>/` or `notes/<region>/` changed after the extraction began (`.extract-state.json`), as after a `blocks`, `names` or `merge` step. `audit` prints it before and after its report: `! local/<game>/extracted/<region>/ is older than the map: games/<game>/regions/<region>/blocks.json changed at ..., the extract was made at ... (UTC). This audit reads the old extract, not the map as it is now. Run npm run extract <game> <region> first.` The report itself is unchanged.
 Run: `npm run blocks -- <spec.json>`, then `npm run audit -- --sanity` before `npm run extract`. Expect: the warning; after `npm run extract`, none.

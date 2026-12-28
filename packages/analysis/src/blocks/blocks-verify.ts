@@ -535,6 +535,29 @@ export function goneIntoNewFiles(beforeLabels: readonly string[], afterLabels: {
  * `.gitignore` of its own keeps out of every commit, and which no cleanup of the system removes; a path puts it there
  * instead. A project without local/<game> (gaia.config.ts) keeps it in the system's temporary folder, and says so.
  */
+/**
+ * Generated labels that disappear because a part now starts at their offset under another name (dkc-F6): a
+ * `split-part` at `code_398582` that names the new part `binary_398582` takes the label away from the code that
+ * refers to it. Each with the part, how many references it had, and what to name the part instead.
+ */
+export function cutRenamedLabels(lost: readonly string[], afterBlocks: BlocksFile, refs: readonly { to: string; fromLabel: string }[]): string[] {
+    const starts = new Map<number, string>();
+    for (const g of Object.values(afterBlocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts ?? {})) starts.set(q.start, n);
+    const uses = new Map<string, number>();
+    for (const r of refs) if (r.to !== r.fromLabel) uses.set(r.to, (uses.get(r.to) ?? 0) + 1);
+    const out: string[] = [];
+    for (const label of lost) {
+        const m = /^([a-z][a-z0-9_]*)_([0-9A-F]{6})$/.exec(label);
+        if (!m) continue;
+        const part = starts.get(parseInt(m[2], 16));
+        if (part === undefined || part === label) continue;
+        const n = uses.get(label) ?? 0;
+        const kind = m[1] === 'code' || m[1] === 'loc' || m[1] === 'sub' ? ` and type it Code (a part code_X typed Binary is a name-type error of audit --sanity)` : '';
+        out.push(`'${label}' disappears: the part '${part}' now starts at ${m[2]}${n ? ` and ${n} reference(s) use '${label}'` : ''}. A cut at a label must keep the label's name: name the new part '${label}'${kind}; give it a real name afterwards with names`);
+    }
+    return out;
+}
+
 export function scratchFolder(project: Pick<Project, 'localDir'>, keep = process.env.GAIA_BLOCKS_KEEP, now = new Date()): { dir: string; note: string } {
     if (!keep) return { dir: mkdtempSync(join(tmpdir(), 'gaia-blocks-')), note: '' };
     const named = !/^(1|true|yes)$/i.test(keep);
@@ -651,7 +674,10 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             if (named.length) report.errors.push(`${named.length} named label(s) disappear: ${sample(named)}`);
             report.info.push(`labels: ${lost.length} generated label(s) gone, ${gained.length} new (types, overrides or copdef changed; checked by the byte-exact test)`);
         }
-        else if (lost.length) report.errors.push(`${lost.length} label(s) disappear: ${sample(lost)}`);
+        else if (lost.length) {
+            report.errors.push(`${lost.length} label(s) disappear: ${sample(lost)}`);
+            for (const e of cutRenamedLabels(lost, after.blocks, b.tree.refs).slice(0, SHOW)) report.errors.push(e);
+        }
         if (databaseEdited) { /* reported above */ }
         else if (gained.length && labelsMayAppear && retyped.size) report.info.push(`labels: ${gained.length} new label(s) at targets of the retyped parts' pointers, checked by the byte-exact test`);
         else if (gained.length) report.errors.push(`${gained.length} label(s) appear: ${sample(gained)}`);

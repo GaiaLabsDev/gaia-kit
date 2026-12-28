@@ -151,6 +151,8 @@ A `JMP (a,X)` or `JSR (a,X)` reads its target from a table of words. A table tha
 
 `--resolve` leaves out of its spec the `Binary` types that end up as orphans: an entry for a label that misread code referred to, once that code is `Binary` too, is the only reason for its label and only cuts data into raw pieces. Its summary says how many (`23917 Binary type(s) of the passes left out: nothing refers to their labels any more`, Donkey Kong Country's first log; 120 entries were left of 24,037). Each round is checked by the byte-exact test (it must give what it gave with them); where it does not, they stay and the summary says why.
 
+**A cut at a label keeps the label's name.** A `split-part` at `code_398582` that names the new part `binary_398582` takes the label away from the code that calls it: the dry run fails with `'code_398582' disappears: the part 'binary_398582' now starts at 398582 and N reference(s) use 'code_398582'`. Name the new part `code_398582` and type it `Code`; give it a real name with `names` afterwards.
+
 `census --resolve` settles what it can and lists the rest; `blocks <spec> --dry-run` then fails with them. Work through them in this order, one spec at a time, with `--dry-run` after each:
 
 1. **Read the log of the census**, not only the summary: `--log=<file.md>` has "Errors left" (each error with what is known about it), "Jump tables" (each table that ends early, and why) and "Paths left out". The dry run prints at most 50 errors; the log of the census has every one the last pass saw.
