@@ -121,6 +121,16 @@ Prefer few large parts. One `Code` part for a run of routines plus names is bett
 
 **A game that is new to mapping sets `"binaryCallTargets": "label"` in config.json from the start** ([01](01-project-setup.md#3-create-the-folder)). A call target inside a `Binary` part then gets its label and stays `Binary` until you type it; nothing is read as code that you did not type. Demon's Crest's routine above passed its dry run with it. A place that types.json or overrides.json types is read as before, and M and X are no better known: a target that runs with 8-bit registers still needs its override. Do not set it in a finished map: there, code that only discovery found becomes `Binary` (Secret of Evermore lost 517 lines of code this way, byte-exact all the same).
 
+### Switch binaryCallTargets in a map
+
+In a map that already has code, the switch turns every call target that discovery read as code inside a `Binary` part into hex: Demon's Crest went from 0 to 11 `called-hex` (wrong) at once. Make it one planned step:
+
+1. Dry-run the switch alone, with a `json` spec `[{ "file": "config", "path": ["binaryCallTargets"], "set": "label" }]`: `npm run json -- <spec.json> --dry-run --game=<game> --region=<region>`. It lists what the switch leaves as hex: `N label(s) that code calls or jumps to print as hex after the change (audit --sanity: called-hex, wrong): code_0011C7 in binary_0011BF (JSR in code_000BED); ...`.
+2. Read each listed target with its caller, and find where the routine starts and ends.
+3. Put the switch into a `blocks` spec as `{ "op": "json", "file": "config", "path": ["binaryCallTargets"], "set": "label" }`, with a `split-part` at each target (named with its label, `code_0011C7`), one where the routine ends, and a `type` Code of the routine part, in the same spec. Dry-run it until the warning is gone, then apply it.
+
+**Type a called target by cutting at its real start**, not by typing the whole `Binary` part that holds it. Typing `binary_3F8410` of Donkey Kong Country whole, for one target at `3F845F`, decoded 14 `JML` stubs before it to unrelated targets in bank `$B6` and added 13 `called-hex`. Split at `3F845F` and type only `code_3F845F`; what lies before it stays `Binary` until you have read it.
+
 **Nor with whole ranges typed `Code` that nobody checked**, such as a region carried over from an older tool. `census` cuts only `Binary` parts, so it adds nothing there, and the extraction decodes the data in those ranges as code. Soul Blader (JP) had 73 COP ids without a definition this way. The extraction warns at each one (`Warning: COP #$BF at 0108F5 in code_010000 has no copdef entry`); retype such ranges `Binary` and map them again from the log and by hand.
 
 A census of a short run (title, a few rooms) is thin: most real code is "not reached". Its summary prints how much of the code the map has ran; keep `--no-unreached` until the log covers the game.

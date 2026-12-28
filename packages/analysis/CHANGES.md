@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · demonscrest-F6, dkc-F5 · json, blocks
+`binaryCallTargets` of config.json is set with `json` (`{ "file": "config", "path": ["binaryCallTargets"], "set": "label" }`), or as a `json` operation of a `blocks` spec; the rest of config.json stays a hand edit. The dry run of any change, `json` or `blocks`, lists the labels that code calls and that print as hex after it and did not before (what `audit --sanity` counts as `called-hex`): `N label(s) that code calls or jumps to print as hex after the change (audit --sanity: called-hex, wrong): code_0011C7 in binary_0011BF (JSR in code_000BED); ...`. So the switch in a map that has code is one planned step: dry-run it alone, read the list, then put it into a `blocks` spec with a split and a `type` Code for each helper (core guide 06, "Switch binaryCallTargets in a map"; guide 01). The same guide section says to type a called target by cutting at its real start, not by typing the whole `Binary` part (dkc-F5).
+Run: `npm run json -- <spec.json> --dry-run` with that one operation, in a region without the setting. Expect: the list of called-hex the switch makes; none once they are typed in the same spec.
+
 ## 2026-12-28 · dkc-F6 · blocks
 A `split-part` that names a new part otherwise than the generated label at its offset (`binary_398582` at `code_398582`) still fails the dry run with "N label(s) disappear", and now also says why and what to do: `'code_398582' disappears: the part 'binary_398582' now starts at 398582 and N reference(s) use 'code_398582'. A cut at a label must keep the label's name: name the new part 'code_398582' and type it Code ...`. Core guide 06, "Settle the errors of a census".
 Run: a dry run of such a split. Expect: the line for each label, with the part and the name to give it.

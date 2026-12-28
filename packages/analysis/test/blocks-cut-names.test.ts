@@ -1,11 +1,11 @@
-/** What the dry run of blocks says about a cut that takes a label away (dkc-F6). */
+/** What the dry run of blocks says about a cut that takes a label away (dkc-F6) and calls that print as hex after a change (demonscrest-F6). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
-import { cutRenamedLabels } from '../src/blocks/blocks-verify.ts';
+import { cutRenamedLabels, newCalledHex } from '../src/blocks/blocks-verify.ts';
 
 function tree(asm: string) {
     const dir = mkdtempSync(join(tmpdir(), 'gaia-cut-names-'));
@@ -27,3 +27,11 @@ test('a split at a referenced generated label names the label, the part and what
     assert.equal(data[0], "'word_398582' disappears: the part 'binary_398582' now starts at 398582. A cut at a label must keep the label's name: name the new part 'word_398582'; give it a real name afterwards with names");
 });
 
+test('calls that print as hex after a change, and not before, with their part and caller', () => {
+    const before = tree('Main {\n    JSR $&code_001010 ; {0}\n    JSL $@binary_001020 ; {3}\n    RTS ; {7}\n}\n\nbinary_001008 #01\n\ncode_001010 {\n    RTS ; {4112}\n}\n\nbinary_001020 #60\n');
+    // binaryCallTargets "label": the target the extractor read as code stays hex, with its label
+    const after = tree('Main {\n    JSR $&code_001010 ; {0}\n    JSL $@binary_001020 ; {3}\n    RTS ; {7}\n}\n\nbinary_001008 #01\n\ncode_001010 #60\n\nbinary_001020 #60\n');
+    const blocks = { g: { chunk: { parts: { Main: { start: 0x1000, end: 0x1008, type: 'Code' }, binary_001008: { start: 0x1008, end: 0x1030, type: 'Binary' } } } } };
+    assert.deepEqual(newCalledHex(before, after, blocks), ['code_001010 in binary_001008 (JSR in Main)'], 'binary_001020 was called hex before');
+    assert.deepEqual(newCalledHex(after, after, blocks), []);
+});

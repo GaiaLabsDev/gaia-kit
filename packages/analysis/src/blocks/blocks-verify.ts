@@ -38,6 +38,7 @@ import { listAsmFiles } from '../lib/notes-common.ts';
 import type { MemoryMode, Project } from '../project.ts';
 import { farLabelEntries, labelLocations, operandSizeEntries } from './label-reach.ts';
 import { failureText, rebuildErrorDetails, type RebuildErrorDetail } from './rebuild-errors.ts';
+import { calledHex } from '../audit/sanity.ts';
 
 /**
  * SNES addresses of file offsets. LoROM: $BB:8000-FFFF is offset (BB & $7F) * $8000. HiROM: the low 22 bits are the
@@ -278,7 +279,8 @@ export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
         ...(s.rewrites ? { rewrites: structuredClone(s.rewrites) } : {}),
         ...(s.labels ? { labels: structuredClone(s.labels) } : {}),
         ...(s.module ? structuredClone(s.module) : {}),
-        config: { ...db.config, emitLineTracking: true },
+        // a json op on config.json (binaryCallTargets) gives the config as it will be
+        config: { ...db.config, ...((s.module as { config?: object } | undefined)?.config ?? {}), emitLineTracking: true },
     };
 }
 
@@ -558,6 +560,18 @@ export function cutRenamedLabels(lost: readonly string[], afterBlocks: BlocksFil
     return out;
 }
 
+/**
+ * The labels of `after` that code calls and that print as hex, and that `before` did not have so: each as
+ * `<label> in <part> (<JSR> in <caller>)`.
+ */
+export function newCalledHex(before: AsmTree, after: AsmTree, afterBlocks: BlocksFile): string[] {
+    const was = calledHex(before);
+    const parts: [number, number, string][] = [];
+    for (const g of Object.values(afterBlocks)) for (const blk of Object.values(g as Record<string, any>)) for (const [n, q] of Object.entries<any>(blk.parts ?? {})) parts.push([q.start, q.end, n]);
+    return [...calledHex(after)].filter(([label]) => !was.has(label)).sort((x, y) => x[1].at - y[1].at)
+        .map(([label, h]) => { const p = parts.find(([s, e]) => h.at >= s && h.at < e); return `${label}${p && p[2] !== label ? ` in ${p[2]}` : ''} (${h.text})`; });
+}
+
 export function scratchFolder(project: Pick<Project, 'localDir'>, keep = process.env.GAIA_BLOCKS_KEEP, now = new Date()): { dir: string; note: string } {
     if (!keep) return { dir: mkdtempSync(join(tmpdir(), 'gaia-blocks-')), note: '' };
     const named = !/^(1|true|yes)$/i.test(keep);
@@ -614,6 +628,12 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
             report.warnings.push(`${callees.length} call target(s) of Code parts lie inside Binary parts, and the extractor ${reads}: ` +
                 `${sample(callees.map(([to, c]) => `${hex(to)} in ${c.part} (from ${hex(c.from)})`))}. Cut each routine out and type it (split-part, type), or keep the call target Binary with a types entry, in the same spec`);
         }
+
+        // labels that code calls and that print as hex after the change, and did not before: what audit --sanity counts as
+        // called-hex. A switch of config.json binaryCallTargets to "label" makes them all at once (demonscrest-F6)
+        const hexNow = newCalledHex(b.tree, a.tree, after.blocks);
+        if (hexNow.length) report.warnings.push(`${hexNow.length} label(s) that code calls or jumps to print as hex after the change (audit --sanity: called-hex, wrong): ${sample(hexNow)}. ` +
+            'Type each in the same spec: split-part at the target with its label as the name and type it Code up to where the routine ends (core guide 06, "Switch binaryCallTargets in a map"); or, if the caller is no code, type the caller data');
 
         // ---------------------------------------------------------------- rebuild
         if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);

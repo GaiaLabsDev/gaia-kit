@@ -39,8 +39,10 @@ const OTHER_COMMAND: Record<string, string> = {
     overrides: 'npm run blocks (op "overrides")', copdef: 'npm run blocks (op "copdef")', rewrites: 'npm run blocks (op "rewrites")',
     labels: 'npm run blocks (op "labels")', names: 'npm run names', aliases: 'npm run names', comments: 'npm run merge',
     blockNotes: 'npm run merge', partNotes: 'npm run merge', notes: 'npm run merge', byteExact: 'a hand edit, with a reason',
-    config: 'a hand edit', mnemonics: 'npm run names (RAM names)',
+    config: 'a hand edit (only "binaryCallTargets" is set here, so that its dry run lists the calls it turns into hex)', mnemonics: 'npm run names (RAM names)',
 };
+/** The one key of config.json that this command sets */
+const CONFIG_KEY = 'binaryCallTargets';
 export const JSON_OP_KEYS = ['file', 'path', 'set', 'remove', 'note', 'row'];
 
 export interface JsonOptions { dryRun?: boolean }
@@ -253,8 +255,15 @@ export class JsonEdits {
         const file = op.file;
         if (typeof file !== 'string' || !/^[A-Za-z][A-Za-z0-9]*(\.json)?$/.test(file)) { errors.push(`${where}: 'file' must be the name of a JSON file of the region, without folder (${Object.keys(JSON_FILES).join(', ')})`); return []; }
         const name = file.replace(/\.json$/, '');
-        if (Object.hasOwn(OTHER_COMMAND, name)) { errors.push(`${where}: ${name}.json is not edited here: use ${OTHER_COMMAND[name]}`); return []; }
-        if (!Object.hasOwn(JSON_FILES, name)) { errors.push(`${where}: ${name}.json: this command edits only ${Object.keys(JSON_FILES).map(f => f + '.json').join(', ')}`); return []; }
+        // config.json: binaryCallTargets alone, whose switch in a map that has code changes what the extract reads as code (demonscrest-F6)
+        const config = name === 'config';
+        if (config) {
+            const bad = !Array.isArray(op.path) || op.path.length !== 1 || op.path[0] !== CONFIG_KEY ? `'path' must be ["${CONFIG_KEY}"]: the rest of config.json is a hand edit`
+                : Object.hasOwn(op, 'set') && op.set !== 'label' && op.set !== 'decode' ? `${CONFIG_KEY} is "label" or "decode"` : null;
+            if (bad) { errors.push(`${where}: config.json: ${bad}`); return []; }
+        }
+        if (Object.hasOwn(OTHER_COMMAND, name) && !config) { errors.push(`${where}: ${name}.json is not edited here: use ${OTHER_COMMAND[name]}`); return []; }
+        if (!Object.hasOwn(JSON_FILES, name) && !config) { errors.push(`${where}: ${name}.json: this command edits only ${Object.keys(JSON_FILES).map(f => f + '.json').join(', ')}`); return []; }
         const abs = join(this.project.dbDir, `${name}.json`);
         // a region that extends another takes the file from there; a main region without the file starts one from {}
         const own = existsSync(abs);
@@ -282,7 +291,7 @@ export class JsonEdits {
             const edited = editText(t.after, path, hasSet ? { set: op.set } : { remove: true }, inlineDepth(layoutOf(name)));
             const next = canonicalText(name, t.after) === t.after ? canonicalText(name, edited) ?? edited : edited;
             const old = valueAt(t.after, path);
-            const shape = shapeProblem(root, JSON.parse(next));
+            const shape = config ? null : shapeProblem(root, JSON.parse(next));
             if (shape) { errors.push(`${where}: ${show(path)}: ${shape}`); return []; }
             const note = typeof op.note === 'string' ? `   ${op.note}` : '';
             const line = next === t.after ? `=json    ${name} ${show(path)} already ${JSON.stringify(op.set)}`
@@ -313,6 +322,13 @@ export class JsonEdits {
         const out: Partial<DbGameRomModule> = {};
         for (const t of this.files.values()) {
             if (t.after === t.before) continue;
+            if (t.name === 'config') {
+                // the loaded config with the one key this command sets: the rest of the file stays as core loaded it
+                const value = JSON.parse(t.after)[CONFIG_KEY], loaded: Record<string, unknown> = { ...((db as any).config ?? {}) };
+                if (value === undefined) delete loaded[CONFIG_KEY]; else loaded[CONFIG_KEY] = value;
+                (out as any).config = loaded;
+                continue;
+            }
             const value = JSON.parse(t.after), field = JSON_FILES[t.name];
             const loaded: Record<string, unknown> = { ...((db as any)[field] ?? {}) };
             for (const key of Object.keys(JSON.parse(t.before))) if (!Object.hasOwn(value, key)) delete loaded[key];
