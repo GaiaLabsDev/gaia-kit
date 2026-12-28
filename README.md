@@ -69,7 +69,7 @@ In gaia-games, `npm run compare <game> <region>` then shows what a change to cor
 
 ## Release
 
-For maintainers. Each package has its own version. An agent can write the text and propose the version: ask it to follow "Prepare a release" in [AGENTS.md](AGENTS.md#prepare-a-release). `npm start` lists what is due.
+For maintainers. Each package has its own version. `npm start` lists what is due. The tools agent prepares a release and runs steps 1 to 3 in a worktree of its own ("Prepare a release" in [AGENTS.md](AGENTS.md#prepare-a-release)); User merges and approves (step 4). Mapping agents never release.
 
 1. Commit your work on `dev`. Run `npm run release:notes`: it shows what the changelog of each package would say, from the `Change-<package>:` lines of the commits since its last release (AGENTS.md, "Change notes"), and which commits have no note. To say it differently, write the whole text under `## Unreleased` in the `CHANGELOG.md` of the package and commit that: it is then used in place of the notes. The website shows the changelog of a release as [news](https://gaialabsdev.github.io/news/).
 2. `npm run release core patch` (or `view`, `analysis`; or `minor`, `major`, a version, or nothing to keep the version). It sets the version, builds, and runs the tests. For core it also runs the byte-exact test of every region in `../gaia-games` (`GAIA_GAMES` names another place), which needs your ROMs. Then it writes `releases/<package>.json` and commits. If something fails, nothing changes.
@@ -78,12 +78,16 @@ For maintainers. Each package has its own version. An agent can write the text a
 
    A kit package that depends on the released one (analysis on view and core, view on core) and changed since its own last release gets `^<new version>` as its range, in the same commit: its new code may use what the release adds. Release it next, in the order core, view, analysis. A dependent that did not change keeps its range and its version.
 3. Push `dev` and open a pull request to `main`. The "Release check" lists what will be published.
-4. Merge. GitHub builds the package and puts it into npm's staging area. A maintainer approves it on npmjs.com. The Git tag and the GitHub release follow within minutes if you approve within an hour, otherwise within some hours, or at once with Actions, Tag releases, Run workflow.
+4. Merge. The workflow Publish builds and tests the packages and lists what is ready; with nothing ready it ends there. Otherwise its job `publish` waits in the GitHub environment `npm`: GitHub sends a mail, and the run shows **Review deployments**. Tick `npm` and click **Approve and deploy** (GitHub keeps it waiting for up to 30 days). The job then publishes each ready package on npm with provenance, in the order core, view, analysis, and the Git tag and GitHub release follow in the same run. Nothing is approved on npmjs.com.
+
+   If npm refuses, the summary of the run says why and what to run. Fallback: Actions, Publish, Run workflow on `main` with `stage` sends the ready packages to npm's staging area instead, to be approved on npmjs.com; Tag releases then adds the tag once a day, or at once with Run workflow.
 5. Measure the games with it, once npm has the new versions. In `../gaia-games`: pin them in `package.json` (exact versions), commit that on `dev`, and run `npm run snapshot -- --all`. It measures every game with the published packages and leaves a branch `snapshot/<date>-<commit>`, merged into the local `dev`. Then `npm run timings all -- --command=snapshot --runs=1` shows how long each game took with the release; note the total and the slowest steps in the pull request. Push `dev` and that branch, open a pull request from the branch to `main`, and merge it with a merge commit, not a squash (gaia-games README, "Send dev to main while agents work"). Until then the reports on `main` carry the older versions, and gaia-games `npm start` says so.
 
 The report holds Git's ID of the package folder, so any later change to the package makes it invalid: run step 2 again, without `patch`. GitHub cannot run the byte-exact tests, because it has no ROMs.
 
-**Once per package:** `npm trust github @gaialabs/core --file publish.yml --repo GaiaLabsDev/gaia-kit --allow-stage-publish`, and the same for `@gaialabs/view` and `@gaialabs/analysis`. npm drops the connection if nothing is published within two days, so do it right before a release.
+**Once per package:** `npm trust github @gaialabs/core --file publish.yml --repo GaiaLabsDev/gaia-kit --env npm --allow-publish --allow-stage-publish`, and the same for `@gaialabs/view` and `@gaialabs/analysis`. A package has one trusted publisher: if it has one already, `npm trust list <name>` shows its id, and `npm trust revoke <name> --id=<id>` removes it first. npm drops a connection that has published nothing within two days, so do it right before a release of that package.
+
+**Once per repository:** Settings, Environments, New environment `npm`: required reviewers User, deployment branches "Selected branches" with `main` only.
 
 ## Support
 

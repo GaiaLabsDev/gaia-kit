@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { changelogWith, changeNotes, dueLines, folderId, nextVersion, notesFor, notesSince, raiseDependents, refusal, releaseStates, showNotes, tag } from '../scripts/release.mjs';
+import { changelogWith, changeNotes, dueLines, folderId, nextVersion, notesFor, notesSince, raiseDependents, refusal, releaseStates, send, showNotes, tag, WORDS } from '../scripts/release.mjs';
 
 test('a report counts only for the folder and version it was made with, and core needs its games', t => {
     const root = mkdtempSync(join(tmpdir(), 'gaia-kit-test-'));
@@ -31,8 +31,32 @@ test('a report counts only for the folder and version it was made with, and core
 
 test('a refusal of npm says why', () => {
     const text = refusal('npm notice x\nnpm error code ENEEDAUTH\nnpm error need auth This command requires you to be logged in\nnpm error A complete log of this run can be found in: /x\n', '@x/demo');
-    assert.match(text, /^npm refused it: code ENEEDAUTH need auth This command.* npm trust github @x\/demo --file publish\.yml/);
+    assert.match(text, /^npm refused it: code ENEEDAUTH need auth This command.* npm trust github @x\/demo --file publish\.yml --repo GaiaLabsDev\/gaia-kit --env npm --allow-publish --allow-stage-publish \(first npm trust list @x\/demo/);
     assert.equal(refusal('npm error code E409\n', '@x/demo'), 'npm refused it: code E409');
+    const staging = refusal('npm error code E403\n', '@x/demo', 'stage');
+    assert.match(staging, /to stage publish yet: npm trust github @x\/demo .*--env npm --allow-stage-publish \(/);
+    assert.doesNotMatch(staging, /--allow-publish/);
+});
+
+test('publish sends the ready packages in order, and holds back those after a refusal', () => {
+    const fresh = () => [
+        { id: 'core', name: '@x/core', version: '1.1.0', state: 'ready', notes: [] },
+        { id: 'view', name: '@x/view', version: '1.0.0', state: 'published', notes: [] },
+        { id: 'analysis', name: '@x/analysis', version: '1.1.0', state: 'ready', notes: [] },
+    ];
+    const calls = [], ok = (args, options) => { calls.push([args.join(' '), options.cwd.replace(/\\/g, '/')]); return { status: 0, stdout: '', stderr: '' }; };
+    assert.deepEqual(send('/r', fresh(), 'publish', { run: ok, say: () => {} }).map(s => s.state), ['sent', 'published', 'sent']);
+    assert.deepEqual(calls, [['publish --access public --provenance --ignore-scripts', '/r/packages/core'], ['publish --access public --provenance --ignore-scripts', '/r/packages/analysis']]);
+    assert.equal(WORDS.sent, 'PUBLISHED');
+    calls.length = 0;
+    assert.deepEqual(send('/r', fresh(), 'stage', { run: ok, say: () => {} }).map(s => s.state), ['staged', 'published', 'staged']);
+    assert.equal(calls[0][0], 'stage publish --access public --ignore-scripts');
+
+    const said = [], refused = send('/r', fresh(), 'publish', { run: () => ({ status: 1, stdout: '', stderr: 'npm error code E404\nnpm error 404 Not Found - PUT https://registry.npmjs.org/@x%2fcore\n' }), say: text => said.push(text) });
+    assert.deepEqual(refused.map(s => s.state), ['failed', 'published', 'held']);
+    assert.match(refused[0].notes[0], /--allow-publish/);
+    assert.deepEqual(refused[2].notes, ['not sent: @x/core was refused first']);
+    assert.ok(said.some(line => line.startsWith('::error title=@x/core::npm refused it: code E404')));
 });
 
 test('versions and changelog', () => {
@@ -120,7 +144,13 @@ test('every version on npm gets a tag and a release, also one that was replaced 
         ['core-v1.3.0', '--target', commits[3], '--title', '@x/core 1.3.0', '--notes', '- Notes of 1.3.0'],
     ]);
     assert.equal(looked, 3, 'it stops waiting once npm has the newest');
-    assert.match(said[2], /^Waiting up to 5 minutes.*@x\/core 1\.3\.0/);
+    assert.match(said[2], /^Waiting up to 5 minutes for npm to show: @x\/core 1\.3\.0/);
+
+    // What Publish has just published counts as on npm, before npm shows it: no waiting
+    done.length = 0; done.push('core-v1.0.0', 'core-v1.1.0', 'core-v1.2.0'); calls.length = 0; said.length = 0;
+    assert.equal(await tag(root, { published: ['@x/other@1.3.0', '@x/core@1.3.0'], versionsOf: () => ['1.0.0', '1.1.0', '1.2.0'], github, pause: 1e9, log: text => said.push(text) }), true);
+    assert.deepEqual(calls, [['core-v1.3.0', '--target', commits[3], '--title', '@x/core 1.3.0', '--notes', '- Notes of 1.3.0']]);
+    assert.deepEqual(said, ['Released core-v1.3.0']);
 
     // One that GitHub refuses does not keep the others from it
     done.length = 0; said.length = 0;

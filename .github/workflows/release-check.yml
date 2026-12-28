@@ -1,4 +1,4 @@
-# Pull request to main: lists the packages that a merge would send to npm's staging area.
+# Pull request to main: lists the packages that a merge would publish on npm, once User approves the run.
 name: Release check
 on:
   pull_request:

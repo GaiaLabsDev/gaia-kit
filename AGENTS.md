@@ -164,7 +164,7 @@ Change-analysis: `port` no longer lists a part as missing when the other map has
 
 ## Prepare a release
 
-For the packages here and the games of gaia-games. Mapping agents do not do this: they only write change notes. `npm start` here lists what is due: a region that passes the byte-exact test for the first time, 5 change notes, a note older than 14 days, or a text that is ready. You prepare the release when User asks for it. **User** decides that there is one, runs `npm run release`, merges, and approves it on npmjs.com.
+For the packages here and the games of gaia-games. Mapping agents do not do this: they only write change notes. `npm start` here lists what is due: a region that passes the byte-exact test for the first time, 5 change notes, a note older than 14 days, or a text that is ready. You prepare the release when User asks for it, and run it (User decision 2026-12-28): `npm run release` in your worktree, push `dev`, open the pull request to `main`. **User** merges it and approves the publish in GitHub (the environment `npm` of the workflow Publish); nothing is approved on npmjs.com any more. A mapping agent never releases.
 
 1. **Branch** in a worktree of the repository that holds it: `tools/release-<name>` from `dev`. In gaia-games this is the one task for which you change `games/<game>/CHANGELOG.md` and `README.md`.
 2. **Collect.** `npm run release:notes <name>` shows the notes, and how many commits have none. Read those too: `git log --reverse --no-merges --format=%s <commit of the last release>..dev -- <folder>`, where that commit is `git log -1 --format=%H dev -- releases/<name>.json`. For a game also read `metrics/<game>/<region>.json`, `regions/<region>/aliases.json` (`unreleased`), and what changed in `minCore`, `patches/` and `docs/`.
@@ -178,7 +178,9 @@ For the packages here and the games of gaia-games. Mapping agents do not do this
 4. **Read the README** of the package or game, which npm shows. Its state must be true for this version; for a game compare the line `**State:**` with the metrics.
 5. **Propose the version:** patch for repairs; minor for anything new, and for renamed labels; major when people have to change their code or patches and nothing helps them do it. Below 1.0.0, minor stands for major too.
 6. **Check:** `npm run release:notes <name>` shows your text. In gaia-games also `npm run check`. Reports of a game whose README or changelog changed are outdated until they are measured again: the release does that by itself.
-7. **Commit** on the branch, and hand over to User: the text, the version, what you could not check, and the commands in their order. A package before the games that need it, in the order core, view, analysis. A game needs the published `@gaialabs/core`. Then as the README says: "Release" [here](README.md#release), "Release a game" in gaia-games.
+7. **Commit** on the branch, and tell User the text and the version, and what you could not check.
+8. **Release**, once User said yes to it: run `npm run release <name> [patch|minor|major]` on your branch in your worktree, never in the main checkout: while it runs it rewrites version files, `metrics/` and `releases/`, and rebuilds `packages/core/dist`, which the mapping agents and gaia-games use. This holds for `-- --dry-run` too. A package before the games that need it, in the order core, view, analysis; a game needs the published `@gaialabs/core`. Then push your branch as `dev` (`git push origin HEAD:dev`, which must be a fast-forward of `dev`) and open the pull request from `dev` to `main`, and check its "Release check". The steps are "Release" [here](README.md#release) and "Release a game" in gaia-games.
+9. **Hand over:** the pull request, and what User does: merge it, then in the run of Publish click **Review deployments**, tick `npm`, **Approve and deploy**. When npm refuses, the summary of the run names the `npm trust` command; that is User's to run.
 
 From `npm run release` until the merge to `main`, nothing may change in that folder: the report holds its Git ID, and any change makes it invalid. Tell User to let the mapping agent of that game pause for that time.
 
@@ -192,7 +194,7 @@ From `npm run release` until the merge to `main`, nothing may change in that fol
 | A game whose test passed before and fails now | Your change is wrong, or must be opt-in |
 | A question that only User can answer | Finish what does not depend on it, then ask that one question |
 
-**Only User** merges, pushes, tags, releases (`npm run release`), and builds or switches the main checkout.
+**Only User** merges, tags, changes npm or GitHub settings, approves a publish, and builds or switches the main checkout. You push only `dev` for a release that User said yes to ([Prepare a release](#prepare-a-release), step 8).
 
 ## Always
 
