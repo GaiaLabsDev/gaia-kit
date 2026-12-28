@@ -115,7 +115,7 @@ Set the view of a type with `json`, and that of a single file with `blocks`:
 
 ## Finding assets
 
-- **DMA.** Look for writes to `$43x2`–`$43x4` (source) and `$43x5` (size). `$43x1` tells the target: `$18` VRAM, `$22` palette, `$04` sprites. In Mesen, `get_dma_state` during a load shows it directly.
+- **DMA.** Look for writes to `$43x2`–`$43x4` (source) and `$43x5` (size). `$43x1` tells the target: `$18` VRAM, `$22` palette, `$04` sprites. In Mesen, `get_dma_state` during a load shows it directly, and the recipe `dma_census` logs every DMA of a load with its source offset, size and what the PPU uses it for: tiles with their bpp, tilemap, mode 7, palette, sprites ([03](03-emulator-and-tracing.md#what-a-dma-loads)).
 - **Source in RAM** means the data was unpacked or assembled first. Follow the writer: it may be a decompressor, see [11](11-compression.md).
 - **The scene loader** names most assets, with their sizes. Type its tables first and take the file list from them.
 - **Raw data** shows as repeating 16- or 32-byte patterns (tiles), or words below `$8000` (palette). High entropy suggests packed data or samples. `render --range` shows tiles at once: try 2, 4 and 8 bpp.
