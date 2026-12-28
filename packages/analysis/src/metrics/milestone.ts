@@ -140,6 +140,8 @@ export interface MilestoneFacts {
     named: { labels: number; of: number };
     documented: { bytes: number; of: number } | null;
     traces: number;
+    /** Bytes that the traces ran, whether or not the map has them as code. Null: not counted (an older report); then byTrace stands for it */
+    executed: number | null;
     byTrace: number;
     /** Bytes that a trace ran which the map has not as code (data, Binary, nothing), the largest places first */
     outsideCode: { bytes: number; places: { name: string; at: number; bytes: number }[] } | null;
@@ -195,7 +197,8 @@ export const milestoneSteps = (id: MilestoneId, game: string, region: string): s
 
 /** Each rung of the ladder, checked */
 export function rungsOf(f: MilestoneFacts, ladder: 'base' | 'port', t: MilestoneThresholds = DEFAULT_THRESHOLDS): Rung[] {
-    const traced = f.traces > 0 && f.byTrace > 0;
+    // mariokart-F8: what the logs ran, not what the map already types as code, which is M4's work
+    const ran = f.executed ?? f.byTrace, traced = f.traces > 0 && ran > 0;
     const recorded = (id: MilestoneId): Rung => {
         const kind = kindOf(id)!, e = f.evidence[kind];
         if (e) return { id, ok: true, now: `recorded ${e.date}: ${e.evidence}` };
@@ -210,7 +213,7 @@ export function rungsOf(f: MilestoneFacts, ladder: 'base' | 'port', t: Milestone
                 const r = recorded(id);
                 return f.documented && pct(f.documented.bytes, f.documented.of) < t.documented && r.ok ? { ...r, now: `${r.now}; documented is below ${t.documented} % again` } : r;
             }
-            case 'M3': return { id, ok: traced, now: `${f.traces} trace(s), ${num(f.byTrace)} bytes verified by a trace` };
+            case 'M3': return { id, ok: traced, now: `${f.traces} trace(s), ${f.executed === null ? `${num(f.byTrace)} bytes verified by a trace` : `${num(f.executed)} code bytes ran, ${num(f.byTrace)} mapped bytes verified by a trace`}` };
             case 'M4': {
                 const parts: string[] = [];
                 let ok: boolean | null = true;
@@ -221,7 +224,8 @@ export function rungsOf(f: MilestoneFacts, ladder: 'base' | 'port', t: Milestone
                 else if (f.vectors.length) { ok = false; parts.push(`vectors still numbers: ${f.vectors.join(', ')}`); }
                 if (f.sanity === null) { if (ok) ok = null; parts.push('called-hex not counted'); }
                 else if (f.sanity.calledHex) { ok = false; parts.push(`called-hex ${f.sanity.calledHex}`); }
-                if (!traced) { ok = false; parts.unshift('no trace yet'); }
+                if (!f.traces) { ok = false; parts.unshift('no trace kept yet (npm run trace)'); }
+                else if (!traced) { ok = false; parts.unshift(f.executed === null ? `${f.traces} trace(s), 0 bytes verified by a trace` : `${f.traces} trace(s), 0 code bytes ran`); }
                 return { id, ok, now: parts.join('; ') };
             }
             case 'M5': {
@@ -322,6 +326,7 @@ export function factsOf(r: any, more: Partial<MilestoneFacts> = {}): MilestoneFa
         named: { labels: doc.named?.labels ?? 0, of: doc.named?.of ?? 0 },
         documented: typeof doc.of === 'number' ? { bytes: doc.bytes ?? 0, of: doc.of } : null,
         traces: r.traces?.length ?? 0,
+        executed: null,
         byTrace: r.verified?.byTrace ?? 0,
         outsideCode: null, vectors: null, sanity: null, base: null,
         conflicts: r.agreement ? r.agreement.conflicts : null,

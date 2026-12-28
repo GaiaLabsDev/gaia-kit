@@ -435,6 +435,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     };
     report.milestone = milestoneOfRegion(project, report, {
         outsideCode: { bytes: evidence.outsideCode.bytes, places: evidence.outsideCode.places.slice(0, 20) },
+        executed: executedBytes(executed, rom.length),
         vectors: numberVectors(project, rom, executed),
         sanity: options.sanity ?? null,
     });
@@ -443,6 +444,13 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
 
 /** Vectors that the handlers of the CPU use, in config.json */
 const VECTOR_NAMES = ['nativeCop', 'nativeBrk', 'nativeAbort', 'nativeNmi', 'nativeIrq', 'emulationCop', 'emulationAbort', 'emulationNmi', 'emulationReset', 'emulationBrk'];
+
+/** Bytes that at least one trace ran */
+export function executedBytes(executed: readonly (readonly [number, number])[], size: number): number {
+    const ran = new Uint8Array(size);
+    for (const [from, to] of executed) ran.fill(1, from, Math.min(to, size));
+    return ran.reduce((n, b) => n + b, 0);
+}
 
 /** Vectors of the region's config.json that are still numbers and lead to code a trace ran: M4 wants a label there */
 export function numberVectors(project: Project, rom: Uint8Array, executed: readonly (readonly [number, number])[]): string[] {

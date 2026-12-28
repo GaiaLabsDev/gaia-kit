@@ -7,7 +7,7 @@ import type { MilestoneFacts } from '../src/metrics/milestone.ts';
 /** A region that passes every measured rung of the base ladder; each test takes one thing away */
 const done = (more: Partial<MilestoneFacts> = {}): MilestoneFacts => ({
     test: 'pass', mapped: { bytes: 990, of: 1000 }, accuracy: { bytes: 950, of: 1000 }, disputed: 0,
-    named: { labels: 95, of: 100 }, documented: { bytes: 92, of: 100 }, traces: 2, byTrace: 500,
+    named: { labels: 95, of: 100 }, documented: { bytes: 92, of: 100 }, traces: 2, executed: 600, byTrace: 500,
     outsideCode: { bytes: 0, places: [] }, vectors: [], sanity: { wrong: 0, calledHex: 0 }, base: null, conflicts: null,
     evidence: {}, ...more,
 });
@@ -30,6 +30,21 @@ describe('the base ladder, rung by rung', () => {
     test('M3: both recorded, no trace yet', () => {
         const ev = { date: '2026-12-28', evidence: 'x' };
         assert.deepEqual(at(done({ traces: 0, byTrace: 0, evidence: { boots: ev, researched: ev } })), ['M2', 'M3']);
+    });
+    test('M3 counts the code bytes the logs ran, not the mapped bytes a trace verifies (mariokart-F8)', () => {
+        // an all-Binary map with two logs kept: nothing is verified by a trace yet, and that is M4's work
+        const binary = done({ executed: 26965, byTrace: 0, outsideCode: { bytes: 26965, places: [{ name: 'binary_000000', at: 0, bytes: 26965 }] } });
+        assert.deepEqual(at(binary), ['M3', 'M4']);
+        const rungs = rungsOf(binary, 'base');
+        assert.equal(rungs[3].now, '2 trace(s), 26,965 code bytes ran, 0 mapped bytes verified by a trace');
+        assert.equal(rungs[4].now, '26,965 executed bytes outside Code, in 1 part(s) (binary_000000 26,965)');
+        // logs that ran nothing, and no log: M4 says which
+        assert.deepEqual(at(done({ executed: 0, byTrace: 0, evidence: { boots: { date: 'd', evidence: 'e' }, researched: { date: 'd', evidence: 'e' } } })), ['M2', 'M3']);
+        assert.match(rungsOf(done({ executed: 0, byTrace: 0 }), 'base')[4].now, /^2 trace\(s\), 0 code bytes ran/);
+        assert.match(rungsOf(done({ traces: 0, executed: 0, byTrace: 0 }), 'base')[4].now, /^no trace kept yet \(npm run trace\)/);
+        // a report that did not count what ran: the bytes verified by a trace stand for it
+        assert.deepEqual(at(done({ executed: null, byTrace: 0, evidence: { boots: { date: 'd', evidence: 'e' }, researched: { date: 'd', evidence: 'e' } } })), ['M2', 'M3']);
+        assert.equal(rungsOf(done({ executed: null }), 'base')[3].now, '2 trace(s), 500 bytes verified by a trace');
     });
     test('M1 and M2 count without a recording when a trace of the tested ROM shows them', () => {
         const rungs = rungsOf(done({ outsideCode: { bytes: 10, places: [{ name: 'binary_008000', at: 0x8000, bytes: 10 }] } }), 'base');
@@ -116,6 +131,7 @@ describe('inputs', () => {
     test('factsOf reads a report, and its recorded evidence', () => {
         const report = { test: 'pass', mapped: { bytes: 10, of: 20, opaque: 2, arrays: 0 }, verified: { bytes: 6, byTrace: 3, disputed: 1 }, documented: { named: { labels: 1, of: 2 }, bytes: 4, of: 8 }, traces: ['us-a.json'], agreement: null, milestone: { evidence: { boots: { date: 'd', evidence: 'e' } } } };
         const f = factsOf(report);
+        assert.equal(f.executed, null);
         assert.deepEqual([f.accuracy, f.traces, f.byTrace, f.documented, f.conflicts, f.outsideCode, f.evidence.boots?.evidence], [{ bytes: 6, of: 12 }, 1, 3, { bytes: 4, of: 8 }, null, null, 'e']);
     });
     test('steps name the game and the region', () => assert.match(milestoneSteps('M1', 'zelda', 'us').at(-1)!, /^npm run milestone zelda us boots/));
