@@ -388,7 +388,7 @@ export class BlockReader {
     }
 
     if (delimiter >= BlockReaderConstants.BYTE_DELIMITER_THRESHOLD) {
-      if (this._romDataReader.peekShort() === delimiter) {
+      if (this._romDataReader.peekShort() === (delimiter & 0xFFFF)) {
         this._romDataReader.position += 2;
         return true;
       }

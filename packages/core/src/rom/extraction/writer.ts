@@ -729,7 +729,7 @@ export class BlockWriter {
       // the value written in the list clears what the rebuild remembers
       if (this._lastDelimiter !== null) this._lastDelimiter = undefined;
       lines.push(indent + '  ' + (delimiter >= BlockReaderConstants.BYTE_DELIMITER_THRESHOLD
-        ? `#${delimiter.toString(16).toUpperCase().padStart(4, '0')}`
+        ? `#${(delimiter & 0xFFFF).toString(16).toUpperCase().padStart(4, '0')}`
         : `#${delimiter.toString(16).toUpperCase().padStart(2, '0')}`));
       lines.push(indent + ']!');
     } else {

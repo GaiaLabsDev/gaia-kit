@@ -285,3 +285,5 @@ export class BlockReaderConstants {
   // Format strings
   public static readonly MARKER_FORMAT = "+M";
 } 
+/** Marks a struct delimiter below 256 that is a word (structs.json `delimiterSize: 2`); the value is `delimiter & 0xFFFF` */
+export const WORD_DELIMITER = 0x10000;

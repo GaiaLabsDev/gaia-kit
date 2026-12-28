@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · iog-F8 · structs
+Opt-in: `"delimiterSize": 2` in a struct of structs.json makes a delimiter below 256 a word, so a list of byte pairs ends at 0000 and not at the first 00. It needs gaia-games schema/v1 with `delimiterSize`. Measured on 2026-12-28: no region's asm changes without it; iog us `forced_walk_pan_table` typed `&pan-step` (`Byte, Byte`, delimiter 0, size 2) passes the dry run with 0 new labels, against 16 new empty lists with the one-byte delimiter. Core guide 07, the table of struct properties.
+Run: the dry run of a `json` operation that adds `delimiterSize: 2` and the `type` of the table, in one `blocks` spec. Expect: each list ends at its 0000, no `[ ]` lists after them, byte-exact.
+
 ## 2026-12-28 · mariokart-F4 · extraction
 The extraction log warns once for each table of a `JMP (abs,X)` or `JSR (abs,X)` that no type declares: `Warning: JMP (abs,X) at 005540 reads a table at 005543 that no type declares: a list of code pointers is read up to the next label; give it its type and end (a part "&Code", or types.json)`. Such a `code_list_X` reads words up to the next label, also the code or data after the table, and its targets are read with the M and X of no caller. The asm does not change. Finished regions have 57 such tables (terranigma eu 20, evermore us 12, demonscrest us 8, iog jp 6, harvestmoon us 4, robotrek jp and rs1 jp 2, blazer jp, iog us and robotrek us 1). Core guide 06, "First code ranges", step 4.
 Run: `npm run extract <game> <region>` and read the warnings. Expect: each names a table; cut it out as a part typed `&Code` with its real end, and give a target that runs with 8-bit registers its override.
