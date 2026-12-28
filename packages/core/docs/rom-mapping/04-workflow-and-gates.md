@@ -175,7 +175,29 @@ Watch each command and read its whole output, also when it exits with 0. These a
 - a dry run and the real run that differ, or two runs of the same command that do;
 - behavior that differs from the guide or from `help`.
 
-`npm run gate` in gaia-games shows the warnings of every step, also when it passes, and then ends with "Gate: passed, with warnings". For the full output of a step, run it alone (`npm test <game> <region>`, `npm run rebuild <game> <region>`).
+`npm run gate` in gaia-games collects the warnings of every step, also when it passes, and lists them at the end of each region by kind and key, against those of the last commit (see [Warnings](#warnings) below). For the full output of a step, run it alone (`npm test <game> <region>`, `npm run rebuild <game> <region>`). The extraction prints no progress lines; `GAIA_VERBOSE=1` brings them back.
+
+### Warnings
+
+Each warning has a **kind** and a **key** that stays the same from run to run:
+
+| Kind | Printed by | Key |
+|---|---|---|
+| `untyped-jump-table` | the extraction: `JMP (abs,X) at X reads a table at Y that no type declares` | the table, Y |
+| `string-null-slot` | the extraction: `<string type> byte .. at X has a null slot in its map` | `<string type>@X` |
+| `note-bank` | `merge --check`: a part note stored in another bank file than its label's file (an error there) | the label |
+| `raw-cop`, `read-width`, `direct-page`, `string-codec` | the extraction | the address, or the label |
+| `moved` | the byte-exact test: files moved from their place | the files |
+| `check` | `npm run check`: a region owns a file it does not have | `<region>:<file>` |
+| `other` | anything else | a hash of the text |
+
+The gate keeps them in `metrics/<game>/<region>.warnings.json`, written by `npm run commit`. A warning that is there is **known**; one that is gone is printed as `fixed` and leaves it. **A new one fails the gate**, with the command to accept it. Repair it; only when it must stay (the game does it, or the tools are wrong and a request is open), accept it with the reason:
+
+```powershell
+npm run gate <game> <region> -- --accept-warning=<kind>:<key> "<why it stays>"
+```
+
+The same option works on `npm run commit`. The reason and the date are kept, and the commit message gets a line `Accepted warning: ...` next to `Warnings: 2 untyped-jump-table, 1 note-bank (-1)`. After a change of the tools a new warning only shows as "new since the tools change", and the next commit records it as not settled, as are those recorded at the switch on 2026-12-28. `npm start <game>` counts the warnings that are not settled: each is an item of the plan. Two kinds are not in this list, because they have rules of their own: `contradictions` (a `wrong` count of `audit --sanity` that grew; `--accept-wrong`) and `metrics` (a number that went down; a `- Metrics` line of the changelog). A release stops on a warning that the list does not have.
 
 The gate, `npm run commit`, `npm test` and `npm run snapshot` also record how long each step took, in `local/<game>/timings/`; they print nothing more. `npm run timings <game>` shows the slowest steps of the last runs. You need not read them: they are for the work on the tools ([13](13-core-changes-and-regression.md#timings)).
 
