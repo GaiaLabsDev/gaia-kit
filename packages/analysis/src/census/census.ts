@@ -12,7 +12,9 @@
  * COP owns its operands. The M/X state goes to the start of every run, every executed jump target and routine entry
  * (flags 0x04, 0x08) and the instruction after every executed JSR/JSL.
  *
- * Code that executed code leads to counts as executed too (follow.ts).
+ * Code that executed code leads to counts as executed too (follow.ts). The table of each JMP (a,X) and JSR (a,X) in the code
+ * it types gets a part of its own, typed &Code, up to its last entry (tables.ts); a gap is joined only where its
+ * instructions end at the next run and it calls nothing past the end of the ROM.
  *
  * A call to a routine of `notes/<region>/inlineTables.json` does not go on into the next byte: there stands the table
  * that the routine reads through its return address. Following code stops after such a call, the instruction after it
@@ -35,9 +37,11 @@ import { listAsmFiles } from '../lib/notes-common.ts';
 import { planBlocks } from '../blocks/blocks-edit.ts';
 import { moduleOf, quiet } from '../blocks/blocks-verify.ts';
 import type { Project } from '../project.ts';
-import { callTarget, followCode } from './follow.ts';
+import { callTarget, followCode, longTarget } from './follow.ts';
+import { findJumpTables, inBank } from './tables.ts';
 import { inlineTableOffsets, readInlineTables } from '../metrics/inline-tables.ts';
 import { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
+import { overrideStates } from '../audit/override-state.ts';
 export { opcodeTable, findOverruns, grownChunk } from '../lib/overruns.ts';
 
 export interface CensusOptions {
@@ -50,6 +54,8 @@ export interface CensusOptions {
     /** Percent of the decoded labels that the "not reached" pass may type Binary before it is skipped as a sign of a thin log (default 25) */
     unreachedMax?: number;
     log?: string;
+    /** false (--keep-overrides): keep the M/X entries that change nothing */
+    trim?: boolean;
 }
 
 const CODE = 0x01, DATA = 0x02, JUMP = 0x04, ENTRY = 0x08, X8 = 0x10, M8 = 0x20;
@@ -83,6 +89,21 @@ export function labelsAtOffsets(known: Set<string>, namesDir: string | null, hex
     };
 }
 
+
+/**
+ * Whether the census may join two runs across a gap that the log did not touch. Not when a path that the census left out
+ * starts in it, when it decodes a JSL or JML past the end of the ROM (a mirrored bank, which core cannot place), or when
+ * its instructions, read on from the code before it, do not end where the next run starts (data between two pieces of
+ * code: core would read on across the start of the next run). The gap then stays Binary between two Code parts
+ * (mariokart-F5).
+ */
+export function gapJoins(input: { rom: Uint8Array; flags: Uint8Array; left: readonly { at: number }[]; loRom: boolean; size(at: number, m: boolean, x: boolean): number }, a: number, b: number): boolean {
+    const { rom, flags, left, loRom, size } = input;
+    if (left.some(l => l.at >= a && l.at < b)) return false;
+    let at = a;
+    for (const m = (flags[a - 1] & M8) !== 0, x = (flags[a - 1] & X8) !== 0; at < b; at += size(at, m, x)) if (longTarget(rom, at, loRom) >= rom.length) return false;
+    return at === b;
+}
 
 /** Bytes of one COP operand type (`Byte`, `Word`, `&Code`, `@Code`, `Address`, `^`, `*`, with or without a bank hint). */
 /**
@@ -213,12 +234,13 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     f = followed.flags;
     starts = followed.starts;
     const runs = runsOf(f);
+    const gapBlocked = (a: number, b: number) => !gapJoins({ rom, flags: f, left: followed.left, loRom, size: instrLen }, a, b);
     const merged: [number, number][] = [];
     for (const r of runs) {
         const last = merged.at(-1);
         if (last && r[0] < pageEnd(last[1] - 1)) {
             const gap = f.subarray(last[1], r[0]);
-            if (copOperands(last[1]) === gap.length || (gap.every(b => b === 0) && gap.length <= gapMax)) { last[1] = r[1]; continue; }
+            if (copOperands(last[1]) === gap.length || (gap.every(b => b === 0) && gap.length <= gapMax && !gapBlocked(last[1], r[0]))) { last[1] = r[1]; continue; }
         }
         merged.push([r[0], r[1]]);
     }
@@ -294,6 +316,8 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const ops: Record<string, unknown>[] = [];
     /** Where a part typed Code by this census starts */
     const codeStarts = new Set<number>();
+    /** The parts this census types Code: only the jump tables of their code are its business */
+    const typedRanges: [number, number][] = [];
     let typed = 0, bytes = 0, inCode = 0;
     for (const [a0, b0] of pieces) {
         for (let a = a0; a < b0;) {
@@ -316,10 +340,40 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
             }
             ops.push({ op: 'type', part: cur.name, type: 'Code', labels: 'new' });
             cur.type = 'Code';
+            typedRanges.push([cur.start, cur.end]);
             codeStarts.add(cur.start);
             if (f[a] & CODE) overrides[a] = mx(a);
             typed++; bytes += b - a; a = b;
         }
+    }
+    // the tables of the JMP (a,X) and JSR (a,X) in the code: a part of their own, typed &Code, up to where the entries end,
+    // so that core neither reads on into the next code or data nor misses a table before the code that uses it (mariokart-F5)
+    const jumpTables = findJumpTables({ rom, flags: f, starts, loRom, parts, from: at => typedRanges.some(([a, b]) => a <= at && at < b) });
+    let tablesTyped = 0;
+    const tableNotes: string[] = [];
+    for (const t of jumpTables) {
+        const p = parts.find(q => q.start <= t.start && t.start < q.end);
+        if (!p || p.type !== 'Binary') { if (p && !/^&?Code$/.test(p.type)) tableNotes.push(`${hex(t.start)} table of ${hex(t.by[0])} in ${p.type} part ${p.name}`); continue; }
+        const end = Math.min(t.end, p.end);
+        let cur = p;
+        if (t.start > p.start) {
+            const name = cutName('code_list', t.start);
+            ops.push({ op: 'split-part', part: p.name, at: t.start, name });
+            cur = { name, start: t.start, end: p.end, type: 'Binary' };
+            p.end = t.start; parts.push(cur);
+        }
+        if (end < cur.end) {
+            const name = cutName('binary', end);
+            ops.push({ op: 'split-part', part: cur.name, at: end, name });
+            parts.push({ name, start: end, end: cur.end, type: 'Binary' });
+            cur.end = end;
+        }
+        ops.push({ op: 'type', part: cur.name, type: '&Code', labels: 'new' });
+        cur.type = '&Code';
+        tablesTyped++;
+        // a target the log did not see run has no M/X of its own: it gets the state of the jump that uses the table
+        for (const x of t.unseen) if (overrides[x] === undefined && (db.overrides as any)?.[x] === undefined) overrides[x] = { M: t.mx & M8 ? 1 : 0, X: t.mx & X8 ? 1 : 0 };
+        if (t.stop) tableNotes.push(`${hex(t.start)}-${hex(end)} table of ${hex(t.by[0])}: ${(end - t.start) >> 1} entries, ends at ${t.stop}`);
     }
     let typesKept = 0;
     const { remove, keep } = codeTypesToRemove(extraTyped.filter(k => typeSet[k] === undefined), codeStarts);
@@ -340,10 +394,25 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
         if ([0x20, 0x22, 0xFC].includes(rom[i]) && !callsInline(i)) { const n = i + instrLen(i, true, true); if (n < b && (f[n] & CODE) && starts.has(n)) { overrides[n] = mx(n); entries++; } }
     }
     const current = (db.overrides ?? {}) as Record<string, unknown>;
-    const overrideSet = Object.fromEntries(Object.entries(overrides).filter(([k, v]) => JSON.stringify(current[k]) !== JSON.stringify(v)).sort((x, y) => +x[0] - +y[0]));
+    // an entry of the map stays where the log did not see the code run: the state of followed code is a guess, the
+    // map's entry may be a reading (demonscrest 0x7AB3: LDX #$20, LDA #$1A, JSL with M=1, which a followed path reached with M=0)
+    const overrideSet = Object.fromEntries(Object.entries(overrides).filter(([k, v]) => JSON.stringify(current[k]) !== JSON.stringify(v) && (current[k] === undefined || (log[+k] & CODE) !== 0)).sort((x, y) => +x[0] - +y[0]));
     if (Object.keys(overrideSet).length) ops.push({ op: 'overrides', set: overrideSet });
+    // a PEA in the code that pushes no return address: core reads its word + 1 as the place an RTS goes on at and makes a
+    // label there, which it cannot place inside an instruction or in data. A labels.json entry "" reads the word as the
+    // address itself (core guide 08), as for every PEA of data (mariokart-F5)
+    const peaSet: Record<string, string> = {};
+    const labelsNow = (db.labels ?? {}) as Record<string, unknown>;
+    for (const [a, b] of merged) for (let i = a; i < b; i++) {
+        if (rom[i] !== 0xF4 || !(f[i] & CODE) || !starts.has(i) || labelsNow[i + 1] !== undefined) continue;
+        const t = inBank(i, rom[i + 1] | (rom[i + 2] << 8), loRom);
+        if (t < 0 || t + 1 >= rom.length) continue;
+        const back = t + 1;
+        if (((f[back] & CODE) && !starts.has(back)) || ((f[back] & DATA) && !(f[back] & CODE))) peaSet[i + 1] = '';
+    }
+    if (Object.keys(peaSet).length) ops.push({ op: 'labels', set: peaSet });
     if (Object.keys(typeSet).length) ops.push({ op: 'types', set: typeSet });
-    const summary = `${redecided ? `${redecided} label type(s) to decide again; ` : ''}${runs.length} runs, ${merged.length} after joining, ${typed} Code parts (${extra.length} branch targets, ${swept} pointer targets, ${kept} kept data labels), ${bytes} bytes; ${Object.keys(overrideSet).length} M/X entries (${entries} at jump targets, entries and returns)${typesKept ? `; ${typesKept} Code type(s) kept, where no part starts (their labels stay)` : ''}`;
+    const summary = `${redecided ? `${redecided} label type(s) to decide again; ` : ''}${runs.length} runs, ${merged.length} after joining, ${typed} Code parts (${extra.length} branch targets, ${swept} pointer targets, ${kept} kept data labels), ${tablesTyped} jump tables typed &Code, ${bytes} bytes; ${Object.keys(overrideSet).length} M/X entries (${entries} at jump targets, entries and returns)${Object.keys(peaSet).length ? `; ${Object.keys(peaSet).length} PEA of data (labels.json "")` : ''}${typesKept ? `; ${typesKept} Code type(s) kept, where no part starts (their labels stay)` : ''}`;
     // coverage of the log against the map: how much of what the map types Code the log saw run
     let mapCode = 0, mapCodeRun = 0, logCode = 0;
     for (const p of parts) if (/^&?Code$/.test(p.type)) for (let i = p.start; i < p.end && i < f.length; i++) { mapCode++; if (log[i] & CODE) mapCodeRun++; }
@@ -351,13 +420,28 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const coverage = mapCode ? mapCodeRun / mapCode : 1;
     const hints: string[] = [`log: ${logCode} bytes ran; the map types ${mapCode} bytes Code, ${mapCodeRun} of them ran (${(100 * coverage).toFixed(1)} %)`];
     hints.push(`followed: ${followed.count} more instructions that the code which ran leads to (branches not taken, calls and jumps in them)${followed.left.length ? `; ${followed.left.length} path(s) left out: ${followed.left.slice(0, 5).map(p => `${hex(p.at)} ${p.why}`).join('; ')}${followed.left.length > 5 ? '; ...' : ''}` : ''}`);
+    if (tableNotes.length) hints.push(`jump tables: ${tableNotes.length} end before their part or stay as they are; read where each ends: ${tableNotes.slice(0, 5).join('; ')}${tableNotes.length > 5 ? '; ...' : ''}`);
     if (inline.unknown.length) hints.push(`inlineTables.json names routines that have no offset here: ${inline.unknown.join(', ')}; a call to them goes on into the next byte`);
     if (inCode > bytes) hints.push(`${inCode} bytes of the runs lie in parts the map already types Code, which census does not cut: if those parts are a skeleton (whole ranges typed Code), retype them Binary first with a blocks spec (\`type\` or \`part\`; also in a region that does not build yet)`);
     if (coverage < 0.5) hints.push('the log covers less than half of the code the map has: --resolve skips the "not reached" pass when it would type more than --unreached-max (25 %) of the labels; prefer --no-unreached until the log is broader');
-    return { ops, summary, skipped, flags: log, typeSet, hints, brk: followed.brk, left: followed.left };
+    return { ops, summary, skipped, flags: log, typeSet, hints, brk: followed.brk, left: followed.left, tableNotes };
 }
 
-const LABEL = /^(\w+) \{/, OP = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/;
+/** Instructions that go on at their operand (PEA: core reads its word as a return address) */
+const FLOW = /^(JSR|JSL|JMP|JML|BRL|BRA|B[A-Z]{2}|PER|PEA)$/;
+
+/**
+ * What an error of the build says about the reference it names: the instruction (`(JSL AbsoluteLong)`), the label it
+ * stands in (`in code_008166`), and whether that is a table of code pointers (`in code_list_00ED47`, no instruction)
+ */
+export function referenceOf(error: string): { mnemonic: string | null; in: string | null; table: boolean; what: string } {
+    const ins = /'\s+\((\w{3}) \w+\)/.exec(error), unit = /\bin ([\w.]+?)(?::|$|\s)/.exec(error.replace(/^.*?' (?:\([^)]*\) )?/, ''));
+    const name = unit ? unit[1].replace(/^\w+\./, '') : null;
+    const table = !ins && name !== null && /_list_[0-9A-F]{6}$/.test(name);
+    return { mnemonic: ins ? ins[1] : null, in: name, table, what: ins ? `${ins[1]}` : table ? 'a table word' : /relative operand/.test(error) ? 'a branch' : 'a reference' };
+}
+
+const LABEL = /^(\w+) \{/, INNER =/^\s+(\w+):\s*$/, OP = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/;
 const FLOWREF = /(?:loc|code)_([0-9A-F]{6})\b(?!\+)/g;
 /** Code pointers among the operands of a COP command (a script that goes on elsewhere) */
 const COPREF = /[&@](?:[a-z]+)_([0-9A-F]{6})\b(?!\+)/g;
@@ -382,8 +466,11 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
     const loRom = project.memoryMode === 'Lo', inline = inlineTableOffsets(readInlineTables(project), (db.names ?? {}) as Record<string, string>).offsets;
     try {
         for (let pass = 1; pass <= (options.max ?? 30); pass++) {
-            const types = { ...(w.database.after('types') ?? db.types ?? {}), ...added } as Record<string, string>;
-            const module = moduleOf(db, { blocks: w.blocks, transforms: w.transforms, blockNotes: Object.fromEntries(w.notes), files: w.files, types, overrides: w.database.after('overrides'), copdef: w.database.after('copdef') });
+            const given = (w.database.after('types') ?? db.types ?? {}) as Record<string, string>;
+            const types = { ...given, ...added } as Record<string, string>;
+            /** Code that may not be typed Binary: it ran, or the map or the spec types it Code (not a decision of an earlier pass) */
+            const fixed = (first: number) => (flags[first] & CODE) !== 0 || given[first] === 'Code';
+            const module = moduleOf(db, { blocks: w.blocks, transforms: w.transforms, blockNotes: Object.fromEntries(w.notes), files: w.files, types, overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels') });
             const extracted = join(scratch, `pass${pass}`);
             await quiet(async () => extractWithSweep(extracted, 'tagged', () => DbRootUtils.extractAllContent(DbRootUtils.fromGameModule(module), project.romPath(), extracted)));
             const codeTyped = new Set(Object.entries(types).filter(([, v]) => v === 'Code').map(([k]) => +k));
@@ -392,22 +479,35 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
             const edges: { src: number; dst: number }[] = [];
             /** target offset -> never-executed labels whose COP operands point at it */
             const copRefs = new Map<number, { first: number; label: string }[]>();
+            /** Every label of the extract (units and the labels inside code) at its first instruction, and each instruction with the start of the next one in its unit */
+            const labelAt = new Map<string, number>(), nextOf = new Map<number, number>();
+            /** Table of code pointers -> the units whose JMP (a,X) or JSR (a,X) read it */
+            const listUsers = new Map<string, { first: number; label: string }[]>();
             for (const file of listAsmFiles(extracted)) {
+                let pending: string[] = [], prev: number | null = null;
                 let label: string | null = null, first: number | null = null, rec: typeof labels[number] | null = null;
                 /** A call to a routine of inlineTables.json that ended its unit, and the call whose table is being read */
                 let call: number | null = null, table: number | null = null;
                 for (const line of readFileSync(file, 'utf-8').split(/\r?\n/)) {
                     const l = LABEL.exec(line);
-                    if (l) { label = l[1]; first = null; rec = null; call = table = null; continue; }
+                    if (l) { label = l[1]; first = null; rec = null; call = table = null; pending = [l[1]]; prev = null; continue; }
+                    const inner = INNER.exec(line);
+                    if (inner) { pending.push(inner[1]); continue; }
+                    if (/^\S/.test(line)) prev = null;
                     // the data unit right after the call is its table: what it points at is reached from the call
                     if (/^\w/.test(line)) { table = call; call = null; }
                     if (table !== null) for (const m of line.matchAll(FLOWREF)) edges.push({ src: table, dst: parseInt(m[1], 16) });
                     const o = OP.exec(line);
                     if (!o) continue;
                     const at = +o[3];
+                    for (const n of pending) labelAt.set(n, at);
+                    pending = [];
+                    if (prev !== null) nextOf.set(prev, at);
+                    prev = at;
                     call = inline.size && inline.has(callTarget(romBytes, at, loRom)) ? at : null;
                     if (first === null) { first = at; if (/^[a-z]+_[0-9A-F]{6}$/.test(label ?? "")) labels.push(rec = { label: label!, first, last: at, file }); }
                     if (rec) rec.last = at;
+                    if ((o[1] === 'JMP' || o[1] === 'JSR') && label && first !== null) for (const m of line.matchAll(/(\w+_list_[0-9A-F]{6})\b/g)) listUsers.set(m[1], [...(listUsers.get(m[1]) ?? []), { first, label }]);
                     if (/^(JSR|JSL|JMP|JML|BRL|BRA|B[A-Z]{2}|PER)$/.test(o[1])) for (const m of line.matchAll(FLOWREF)) edges.push({ src: at, dst: parseInt(m[1], 16) });
                     if (o[1] === 'COP') for (const m of line.matchAll(COPREF)) {
                         const dst = parseInt(m[1], 16);
@@ -418,6 +518,20 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                     if (bad && !(flags[at] & CODE) && label && !(flags[first] & CODE) && !codeTyped.has(first) && !found.has(first)) found.set(first, `${o[1]}${o[2].trim() ? ' ' + o[2].trim() : ''} at ${hex(at)} in ${label}, never executed`);
                 }
             }
+            /** The unit that holds a label of the extract: its name and first instruction */
+            const unitOf = (name: string): { label: string; first: number } | null => {
+                const at = labelAt.get(name) ?? (AUTO_LABEL.test(name) ? parseInt(name.slice(-6), 16) : undefined);
+                if (at === undefined) return null;
+                return labels.find(r => r.first <= at && at <= r.last) ?? { label: name, first: at };
+            };
+            /** The instruction that holds an offset in its operand (not at its first byte), with the label of its unit */
+            const insideInstruction = (t: number): { at: number; label: string } | null => {
+                for (let k = t - 1; k >= t - 3; k--) {
+                    const next = nextOf.get(k);
+                    if (next !== undefined && next > t && next - k <= 4) { const u = labels.find(r => r.first <= k && k <= r.last); return { at: k, label: u?.label ?? hex(k) }; }
+                }
+                return null;
+            };
             if (!found.size && unreachedPass) {
                 const byStart = labels.filter(r => !(flags[r.first] & CODE)).sort((a, b) => a.first - b.first);
                 const owner = (off: number) => { let lo = 0, hi = byStart.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1; if (byStart[m].first > off) hi = m - 1; else if (byStart[m].last + 4 <= off) lo = m + 1; else return byStart[m]; } return null; };
@@ -473,8 +587,44 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
                     // a COP operand of never-executed code that points at a label nobody defines: that code is data
                     const fromCop = /\(COP /.test(error) ? (copRefs.get(at) ?? []).filter(r => types[r.first] !== 'Code') : [];
                     if (fromCop.length) return fromCop.map(r => [r.first, 'Binary', `test: a COP operand in ${r.label} points at ${rel[1]}, which has no label; never executed`]);
+                    const ref = referenceOf(error);
+                    // where the reference stands: the label the error names ("in <label>"), never executed or not
+                    const source = ref.in !== null ? unitOf(ref.in) : null;
+                    type Settled = [number, string, string][] | string;
+                    const sourceData = (why: string): Settled => source && !fixed(source.first)
+                        ? [[source.first, 'Binary', `test: ${why} in ${source.label}; never executed`]]
+                        : `${error}: ${why}${source ? ` in ${source.label}, which ${flags[source.first] & CODE ? 'ran' : 'the map types Code'}` : ''}; read that place`;
+                    // a reference past the end of the ROM (a bank the bus mirrors): core cannot place a label there
+                    if (at >= romBytes.length) return sourceData(`${ref.what} goes to ${rel[1]}, past the end of the ROM`);
+                    // a word of a jump table that no jump in the code reads this far: the table was read past its end
+                    if (ref.table && (insideInstruction(at) !== null || ((flags[at] & DATA) && !(flags[at] & CODE)))) {
+                        // core read it on its own, for code that never ran: that code goes, and the table with it
+                        const users = listUsers.get(ref.in!) ?? [];
+                        if (users.length && users.every(u => !fixed(u.first))) return users.map(u => [u.first, 'Binary', `test: ${ref.in} was read past its end (a word points ${flags[at] & DATA ? 'at data' : 'into an instruction'}: ${rel[1]}); ${u.label} jumps through it; never executed`]);
+                        return `${error}: ${ref.in} was read past its end (this word points ${flags[at] & DATA ? 'at bytes the log read as data' : 'into an instruction'}); read where it ends and type it &Code up to there (core guide 06, "Jump tables")`;
+                    }
+                    // a data operand (LDA, STA, ...) named after a branch label that some misread code made: nothing to type here
+                    if (ref.mnemonic && !FLOW.test(ref.mnemonic)) return `${error}: a data reference to a place that misread code branches to; it goes with that code`;
+                    // a target inside an instruction of decoded code: not where code starts
+                    const inside = insideInstruction(at);
+                    if (inside !== null) {
+                        const holder = unitOf(inside.label);
+                        if (source && !fixed(source.first)) return sourceData(`${ref.what} goes into the middle of the instruction at ${hex(inside.at)}`);
+                        if (holder && !fixed(holder.first)) return [[holder.first, 'Binary', `test: code that ran goes to ${rel[1]}, inside the instruction at ${hex(inside.at)} of ${holder.label}; never executed`]];
+                        if (ref.mnemonic === 'PEA') return `${error}: the PEA pushes no return address (${rel[1]} lies inside the instruction at ${hex(inside.at)}), most likely a data bank; give its operand a labels.json entry (core guide 08, "labels.json")`;
+                        return `${error}: ${rel[1]} lies inside the instruction at ${hex(inside.at)}; read both places`;
+                    }
                     if (codeTyped.has(at)) return `${error}: typed Code and still without a label, settle by hand`;
+                    if (added[at] === 'Binary') return `${error}: an earlier pass typed ${rel[1]} Binary; read that place`;
                     return [[at, 'Code', 'a branch lands here']];
+                }
+                // a table of code pointers that core does not place (it lies in a Binary part before the jump that reads it):
+                // never-executed code that jumps through it is typed Binary; a table of code that ran is for a person
+                const list = /Invalid operand '(?:\w+\.)?(\w+_list_([0-9A-F]{6}))' \((JMP|JSR) /.exec(error);
+                if (list) {
+                    const source = unitOf(referenceOf(error).in ?? '');
+                    if (source && !fixed(source.first)) return [[source.first, 'Binary', `test: ${list[3]} through ${list[1]}, which core does not place (a table in a Binary part before the code), in ${source.label}; never executed`]];
+                    return `${error}: type the table ${list[1]} &Code up to its last entry (core guide 06, "Jump tables")`;
                 }
                 // a block that grew: code decoded past the end of its part (a COP list read into the next one); the
                 // never-executed label that holds the last instruction of the block is typed Binary
@@ -511,6 +661,42 @@ export async function resolveCensus(project: Project, ops: Record<string, unknow
     }
 }
 
+/** The heading of the last `##` section of a --log file, up to its parenthesis; `Label types` for the table at its head */
+export function lastSection(text: string): string {
+    const heads = [...text.matchAll(/\n## ([^\n(]*)/g)];
+    return heads.length ? heads[heads.length - 1][1].trim() : 'Label types';
+}
+
+/**
+ * Leaves out the M/X entries of the spec that change nothing (harvestmoon-F6), judged with core's override diagnostic on
+ * the map as the spec leaves it (types of --resolve included), removed or trimmed in rounds, each checked to leave the asm
+ * of every block the same (as `audit --overrides --state --spec`). An entry of the spec that replaces one of the map with
+ * values the state already arrives with removes that entry (`null`, or its other keys, such as `B`). Entries of the map
+ * that the spec does not touch stay. Returns the counts, or why it could not judge them.
+ */
+export async function trimOverrides(project: Project, ops: Record<string, unknown>[]): Promise<{ removed: number; trimmed: number; ofMap: number; kept: number; total: number } | string> {
+    const i = ops.findIndex(o => o.op === 'overrides');
+    if (i < 0) return { removed: 0, trimmed: 0, ofMap: 0, kept: 0, total: 0 };
+    const set = ops[i].set as Record<string, Record<string, unknown> | null>;
+    const own = new Set(Object.keys(set).filter(k => set[k] !== null).map(Number));
+    if (!own.size) return { removed: 0, trimmed: 0, ofMap: 0, kept: 0, total: 0 };
+    const current = ((await project.loadDb()).overrides ?? {}) as Record<string, unknown>;
+    const errors: string[] = [], warnings: string[] = [];
+    const plan = await quiet(() => planBlocks(project, ops, errors, warnings));
+    if (!plan) return `the spec does not apply: ${errors[0] ?? 'unknown error'}`;
+    const { db, w } = plan;
+    const module = moduleOf(db, { blocks: w.blocks, transforms: w.transforms, blockNotes: Object.fromEntries(w.notes), files: w.files, types: w.database.after('types'), overrides: w.database.after('overrides'), copdef: w.database.after('copdef'), rewrites: w.database.after('rewrites'), labels: w.database.after('labels') });
+    const report = overrideStates(project, module, new Uint8Array(readFileSync(project.romPath())), true, () => {}, own);
+    let removed = 0, trimmed = 0, ofMap = 0;
+    for (const [k, v] of Object.entries(report.spec?.set ?? {})) {
+        // an entry of the map that the spec changed: it goes, or keeps its other keys
+        if (current[k] !== undefined) { set[k] = v; ofMap++; }
+        else if (v === null) { delete set[k]; removed++; } else { set[k] = v; trimmed++; }
+    }
+    if (!Object.keys(set).length) ops.splice(i, 1);
+    return { removed, trimmed, ofMap, kept: report.spec?.kept.length ?? 0, total: own.size };
+}
+
 const LOG_HEAD = '# Code census: label types\n\nWritten by `gaia-analysis census --resolve`.\n\n| Offset | Type | Why |\n|---|---|---|\n';
 
 /** The paths left out, as a Markdown section of the --log file */
@@ -521,7 +707,7 @@ export function leftOutTable(cdlPath: string, left: readonly { at: number; mx: n
 }
 
 export async function runCensus(project: Project, cdlPath: string, options: CensusOptions): Promise<boolean> {
-    const { ops, summary, skipped, flags, typeSet, hints, brk, left } = await buildCensus(project, cdlPath, options);
+    const { ops, summary, skipped, flags, typeSet, hints, brk, left, tableNotes } = await buildCensus(project, cdlPath, options);
     console.log(`Census: ${summary}`);
     for (const h of hints) console.log(`  ${h}`);
     if (skipped.length) console.log(`  skipped: ${skipped.slice(0, 20).join('; ')}${skipped.length > 20 ? `; ... (+${skipped.length - 20})` : ''}`);
@@ -540,12 +726,20 @@ export async function runCensus(project: Project, cdlPath: string, options: Cens
             const path = resolve(options.log);
             mkdirSync(dirname(path), { recursive: true });
             if (!existsSync(path)) writeFileSync(path, LOG_HEAD);
-            // after a table of paths left out, the decisions get a table of their own again
-            else if (/\n## Paths left out[^\n]*\n(?![\s\S]*\n## )/.test(readFileSync(path, 'utf-8'))) appendFileSync(path, `## Label types (${basename(cdlPath)})\n\n| Offset | Type | Why |\n|---|---|---|\n`);
+            // after another section (paths left out, jump tables, errors left), the decisions get a table of their own again
+            else if (lastSection(readFileSync(path, 'utf-8')) !== 'Label types') appendFileSync(path, `## Label types (${basename(cdlPath)})\n\n| Offset | Type | Why |\n|---|---|---|\n`);
             appendFileSync(path, r.decisions.join('\n') + (r.decisions.length ? '\n' : ''));
+            // what the passes could not settle, each error with what is known about it (core lists at most 50 per build)
+            if (!r.passed && r.message) appendFileSync(path, `\n## Errors left (${basename(cdlPath)})\n\n${r.message.split(/\n\s*/).map(l => `- ${l}`).join('\n')}\n\n`);
             console.log(`  decisions: ${options.log}`);
         }
         ok = r.passed;
+    }
+    if (options.trim !== false) {
+        // the M/X entries that change nothing do not go into the spec (harvestmoon-F6)
+        const t = await trimOverrides(project, ops);
+        if (typeof t === 'string') console.log(`  M/X entries not checked for effect: ${t}`);
+        else if (t.removed + t.trimmed + t.ofMap) console.log(`  M/X entries that change nothing, since the state already arrives there with those values: ${t.removed} of ${t.total} left out, ${t.trimmed} trimmed${t.ofMap ? `, ${t.ofMap} of the map that the log contradicts removed or trimmed (the state arrives with what the log saw)` : ''}; the asm of every block is the same${t.kept ? `; ${t.kept} kept since removing them alters the asm` : ''}`);
     }
     if (options.log && left.length) {
         // the paths the census did not take over, each with the instructions that lead there: places to read (harvestmoon-F5)
@@ -554,6 +748,14 @@ export async function runCensus(project: Project, cdlPath: string, options: Cens
         if (!existsSync(path)) writeFileSync(path, LOG_HEAD);
         appendFileSync(path, leftOutTable(cdlPath, left));
         console.log(`  paths left out: ${left.length}, with the instructions that lead there, in ${options.log}`);
+    }
+    if (options.log && tableNotes.length) {
+        // the jump tables that end before their part, or that the census left as they are: where to read (mariokart-F5)
+        const path = resolve(options.log);
+        mkdirSync(dirname(path), { recursive: true });
+        if (!existsSync(path)) writeFileSync(path, LOG_HEAD);
+        appendFileSync(path, `\n## Jump tables (${basename(cdlPath)}, ${tableNotes.length})\n\nTables of JMP (a,X) and JSR (a,X) that end before their part, or that lie in a part the census does not cut. Read where each ends (core guide 06, "Jump tables").\n\n${tableNotes.map(n => `- ${n}`).join('\n')}\n\n`);
+        console.log(`  jump tables: ${tableNotes.length} to read, in ${options.log}`);
     }
     const out = resolve(options.out);
     mkdirSync(dirname(out), { recursive: true });

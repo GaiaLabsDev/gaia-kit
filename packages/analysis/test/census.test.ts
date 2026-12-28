@@ -1,10 +1,13 @@
 /** The census helpers (CDL, instruction and COP operand sizes) and the database operations of `blocks`. */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
-import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, grownChunk, labelsAtOffsets, leftOutTable, opcodeTable, readCdl } from '../src/census/census.ts';
+import { branchTargetEnd, codeTypesToRemove, copOperandSize, copPartSize, findOverruns, gapJoins, grownChunk, labelsAtOffsets, lastSection, leftOutTable, opcodeTable, readCdl, referenceOf, trimOverrides } from '../src/census/census.ts';
+import { createHash } from 'node:crypto';
+import { loadGameProject } from '../src/project.ts';
+import { findJumpTables } from '../src/census/tables.ts';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { CopLists } from '../src/census/census.ts';
@@ -241,6 +244,27 @@ describe('census: code that executed code leads to', () => {
         assert.match(at2([0xEA, 0x02, 0x09]), /unknown COP/);
         assert.match(at2([0xEA, 0xEA, 0x60], (_, flags) => { flags[3] = 0x02; }), /runs into data/);
         assert.match(at2([0xEA, 0x80, 0xFC]), /goes into an instruction of known code/);   // BRA to 1, inside the BNE
+        // mariokart-F5: a JSL to a bank past the end of the ROM (a mirror core cannot place), a branch into the path's own
+        // instruction, a call into data, an instruction whose operand covers the start of known code
+        assert.match(at2([0x22, 0x00, 0x80, 0x01]), /past the end of the ROM \(000002 to 008000\)/);
+        assert.match(at2([0xEA, 0x80, 0xFF]), /middle of its own instruction \(000003 to 000004\)/);
+        assert.match(at2([0x20, 0x20, 0x80], (_, flags) => { flags[0x20] = 0x02; }), /calls or jumps into data/);
+        assert.match(at2([0xEA, 0xAD, 0x00, 0x00], (_, flags) => { flags[5] = RAN; }), /runs into known code inside its instruction/);
+    });
+
+    test('a gap between two runs is joined only where its instructions end at the next run (mariokart-F5)', () => {
+        const table = opcodeTable(core.snes.addressingModes as any);
+        const gap = (bytes: number[], b: number, left: { at: number }[] = []) => {
+            const rom = new Uint8Array(0x8000), flags = new Uint8Array(0x8000);
+            rom.set([0xEA, 0xEA, ...bytes]);
+            flags.fill(RAN, 0, 2);
+            const size = (at: number, m: boolean, x: boolean) => { const k = table[rom[at]]; return k === 'm' ? (m ? 2 : 3) : k === 'x' ? (x ? 2 : 3) : 1 + (k as number); };
+            return gapJoins({ rom, flags, left, loRom: true, size }, 2, b);
+        };
+        assert.equal(gap([0xEA, 0xA9, 0x34], 5), true, 'NOP, LDA #$34 (M = 1) end at 5');
+        assert.equal(gap([0xEA, 0xA9, 0x34], 4), false, 'LDA # reads across the next run');
+        assert.equal(gap([0x22, 0x00, 0x80, 0x01], 6), false, 'JSL past the end of the ROM');
+        assert.equal(gap([0xEA, 0xEA], 4, [{ at: 3 }]), false, 'a path left out starts in it');
     });
 
     test('a path joins known code in another state where that code reads the same in both (harvestmoon-F5)', () => {
@@ -279,5 +303,90 @@ describe('census: code that executed code leads to', () => {
         rom[0x1000] = 0xC2;
         assert.equal(usesBrk(rom, new Set([0]), true), true);
         assert.equal(usesBrk(rom.fill(0xEA, 0, 1), new Set([0]), true), false, 'none ran');
+    });
+});
+
+describe('census: jump tables (mariokart-F5)', () => {
+    const CODE = 0x01, DATA = 0x02;
+    /** A LoROM of one bank: JMP ($8200,X) at 0x100, the table at 0x200 with `words`; `ran` targets the log ran */
+    const tables = (words: number[], change: (flags: Uint8Array) => void = () => {}, from?: (at: number) => boolean) => {
+        const rom = new Uint8Array(0x8000), flags = new Uint8Array(0x8000);
+        rom.set([0x7C, 0x00, 0x82], 0x100);
+        words.forEach((w, i) => { rom[0x200 + 2 * i] = w & 0xFF; rom[0x201 + 2 * i] = w >> 8; });
+        flags.fill(CODE, 0x100, 0x103);
+        const starts = new Set([0x100, 0x300, 0x310]);
+        flags[0x300] = flags[0x310] = CODE;
+        change(flags);
+        return findJumpTables({ rom, flags, starts, loRom: true, parts: [{ start: 0x180, end: 0x280 }], from });
+    };
+
+    test('a table right before code takes every word up to the code', () => {
+        const [t] = tables([0x8300, 0x8310, 0x8320, 0x8330], f => { f[0x208] = CODE; f.fill(DATA, 0x204, 0x206); });
+        assert.deepEqual({ start: t.start, end: t.end, by: t.by, unseen: t.unseen, stop: t.stop }, { start: 0x200, end: 0x208, by: [0x100], unseen: [0x320, 0x330], stop: '' });
+    });
+
+    test('a table that runs on into other words ends at the last entry the log speaks for', () => {
+        // 8300 ran, 8320 nothing ran but the log read its word, 8330 neither, then $0040: no ROM address
+        const [t] = tables([0x8300, 0x8320, 0x8330, 0x0040, 0x8310], f => { f.fill(DATA, 0x202, 0x204); });
+        assert.equal(t.end, 0x204);
+        assert.deepEqual(t.unseen, [0x320]);
+        assert.match(t.stop, /000204: points at 000330, which nothing ran.*\$0040 is no ROM address/);
+    });
+
+    test('a word that points into an instruction or at data ends it', () => {
+        assert.equal(tables([0x8300, 0x8301], f => { f[0x301] = CODE; })[0].end, 0x202);
+        assert.equal(tables([0x8300, 0x8340], f => { f[0x340] = DATA; })[0].end, 0x202);
+        assert.deepEqual(tables([0x8340], f => { f[0x340] = DATA; }), [], 'no entry: no table');
+    });
+
+    test('only the jumps of the code the census types count', () => {
+        assert.deepEqual(tables([0x8300], () => {}, at => at !== 0x100), []);
+    });
+});
+
+describe('census --resolve: what an error of the build says', () => {
+    test('the instruction, the label it stands in and whether that is a table', () => {
+        assert.deepEqual(referenceOf("Invalid operand 'code_088AED' (JSL AbsoluteLong) in code_008166: there is no such label"), { mnemonic: 'JSL', in: 'code_008166', table: false, what: 'JSL' });
+        assert.deepEqual(referenceOf("Invalid operand 'code_00A42E' in code_list_00ED47: there is no such label"), { mnemonic: null, in: 'code_list_00ED47', table: true, what: 'a table word' });
+        assert.deepEqual(referenceOf("Invalid relative operand 'loc_01DCAE' in code_01DC7F: there is no such label"), { mnemonic: null, in: 'code_01DC7F', table: false, what: 'a branch' });
+        assert.equal(referenceOf("Invalid operand 'chunk_018000.code_01A8F0' (JSR Absolute) in loc_01A40C: there is no such label").in, 'loc_01A40C');
+    });
+
+    test('the --log sections: decisions after another section get a heading of their own', () => {
+        assert.equal(lastSection('# Code census\n\n| a |\n'), 'Label types');
+        assert.equal(lastSection('# x\n\n## Paths left out (a.cdl, 3)\n\n| a |\n'), 'Paths left out');
+        assert.equal(lastSection('# x\n\n## Jump tables (a.cdl, 2)\n\n## Label types (b.cdl)\n'), 'Label types');
+    });
+});
+
+describe('census: M/X entries that change nothing (harvestmoon-F6)', () => {
+    test('an entry the state already arrives with is left out; one that changes the asm stays', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'gaia-census-trim-')), rom = Buffer.alloc(0x8000, 0xEA);
+        rom.fill(0, 0x7FC0);
+        // 0 REP #$20; 2 LDA #$1234; 5 SEP #$20; 7 LDA #$01; 9 RTS
+        rom.set([0xC2, 0x20, 0xA9, 0x34, 0x12, 0xE2, 0x20, 0xA9, 0x01, 0x60], 0);
+        rom.writeUInt16LE(0x8000, 0x7FFC);
+        const sha1 = createHash('sha1').update(rom).digest('hex');
+        try {
+            writeJson(root, 'games/toy/game.json', { format: 1, id: 'toy', title: 'Toy', version: '0.1.0', credits: [], regions: { us: { sha1 } } });
+            writeJson(root, 'games/toy/regions/us/config.json', { memoryMode: 'Lo', cpuMode: 'Slow', chipset: 0, ramSize: 0, countryCode: 1, developerId: 1, gameTitle: 'TOY', gameVersion: 0, compression: null, emulationReset: 0x8000 });
+            writeJson(root, 'games/toy/regions/us/blocks.json', { g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Binary' } } } } });
+            writeJson(root, 'games/toy/regions/us/fileTypes.json', { Assembly: { extension: 'asm', type: 'Assembly', isBlock: true } });
+            writeJson(root, 'games/toy/regions/us/overrides.json', { 5: { M: 1 } });
+            mkdirSync(join(root, 'local'), { recursive: true });
+            writeFileSync(join(root, 'local/toy.sfc'), rom);
+            process.env.TOY_US_ROM = join(root, 'local/toy.sfc');
+            const project = await loadGameProject(join(root, 'games/toy'), { region: 'us' });
+            const db = await project.loadDb();
+            db.config.emitLineTracking = true;
+            await core.DbRootUtils.extractAllContent(core.DbRootUtils.fromGameModule(db), project.romPath(), project.extractedDir);
+            core.writeExtractState(project.extractedDir, { status: 'complete' } as any);
+            // 2: M = 1 reads LDA #$34 (the asm changes: stays); 7: M = 1 after SEP #$20 (nothing changes: goes);
+            // 5: the map's entry, which the spec sets to what arrives there anyway: it goes from the map
+            const ops: Record<string, unknown>[] = [{ op: 'overrides', set: { 2: { M: 1 }, 5: { M: 0 }, 7: { M: 1 } } }];
+            const r = await trimOverrides(project, ops);
+            assert.deepEqual(r, { removed: 1, trimmed: 0, ofMap: 1, kept: 0, total: 3 });
+            assert.deepEqual(ops, [{ op: 'overrides', set: { 2: { M: 1 }, 5: null } }]);
+        } finally { delete process.env.TOY_US_ROM; rmSync(root, { recursive: true, force: true }); }
     });
 });
