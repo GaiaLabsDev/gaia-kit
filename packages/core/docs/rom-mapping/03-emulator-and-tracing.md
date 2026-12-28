@@ -163,7 +163,7 @@ A black screen: check the vectors first, see [12](12-header-and-checksum.md#vect
 How to read it:
 
 - Executed bytes are a **lower bound** for code. Branches not taken stay unmarked.
-- `npm run trace` keeps the executed ranges and, since 2026-12-27, the ranges read as data (`read`). Those show that filler with more than one value is unused, and count data a trace read as supported by it ([04](04-workflow-and-gates.md#mapped-accuracy-named)); a trace made before then has no `read`: make it again from its log.
+- `npm run trace` keeps the executed ranges and, since 2026-12-27, the ranges read as data (`read`), and since 2026-12-28 the offsets where a call or an interrupt entered code (`entered`, the entry point flag of the log): M4 reads them to know which vectors the game takes ([12](12-header-and-checksum.md#vectors)). Those show that filler with more than one value is unused, and count data a trace read as supported by it ([04](04-workflow-and-gates.md#mapped-accuracy-named)); a trace made before then has no `read`: make it again from its log.
 - Each range of `executed` and `read` in a trace file is `[first, end]` with `end` exclusive, file offsets: `[1024, 1030]` is the six bytes 1024-1029, and the byte at 1030 was not run or read.
 - Do not join executed runs across a gap. The gap may be data, and the decoder then loses its place. Leave a hole and trace it later.
 - The M/X flags of the log give the first `overrides.json`. Check them: in Brain Lord they were wrong in one range of one log. `get_run_facts` compares them with the map for a range ([above](#read-code-with-the-server)).

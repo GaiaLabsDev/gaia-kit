@@ -40,6 +40,17 @@ node -e "const r=fs.readFileSync(process.argv[1]),b=(r.readUInt16LE(0x7fdc)^r.re
 
 Use a label where the game has a handler, and an integer for unused vectors with a filler value. Brain Lord points most of them at an `RTI` at `$F700`.
 
+Which vectors the game has a handler for, M4 Code reached ([04](04-workflow-and-gates.md#order-of-work)) measures from the traces: `npm run metrics <game> <region>` lists under M4 `vectors still numbers: ...` each vector that is a number and that the CPU takes in this game:
+
+- `emulationReset` always: the CPU takes it at every power-on.
+- Each other vector whose target a trace records as entered: the log's entry point flag, which Mesen2 sets where an interrupt or a call entered code. `npm run trace` keeps it as `entered` since 2026-12-28; make an older trace again from its log.
+- Never `nativeAbort` or `emulationAbort`: nothing on the SNES raises ABORT.
+- Only from a trace without `entered`: a native vector whose target ran and is no `RTI`. An emulation vector never: a game leaves emulation mode in its first instructions, so a value that ran is the middle of other code (Terranigma EU's `emulationCop` `$A000`), and an `RTI` that ran is the end of another handler.
+
+So a filler vector stays an integer, also when it points at the last `RTI` of the NMI handler (Harvest Moon US, `$80:8698`), and a label there would claim a handler the game does not have.
+
+**A used vector that points inside a routine** (its handler shares the routine's code or its `RTI`) needs a label there, and `blocks split-part` refuses that cut because the text of the routine changes. Give the label with a `types.json` entry at that offset instead, typed `Code` like the routine, through a `blocks` spec (`{ "op": "types", "set": { "1688": "Code" } }`, `--dry-run` first); the extract then has `code_<offset>` inside the routine. Name it with a `names` spec, and put the name into `config.json`. Harvest Moon US did this for `InterruptReturn`.
+
 ## ROM size
 
 The rebuild takes the pages it needs and rounds up to a size that emulators agree on: a power of two, or a power of two plus a smaller one of at least 1 Mbit (128 KB). 12 Mbit (8 + 4) is valid and stays 12 Mbit. The rest is filled with zeros. The size byte is the next power of two, so 12 Mbit gives the byte for 16 Mbit.

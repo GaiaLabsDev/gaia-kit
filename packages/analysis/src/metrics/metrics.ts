@@ -29,6 +29,7 @@ import type { MapInput, RawBlock, RomMap } from './map.ts';
 import { currentReviews, readReviews } from './review.ts';
 import { inlineTablesPath, readInlineTables } from './inline-tables.ts';
 import { readTraces, traceFiles, tracesDir } from './trace.ts';
+import type { TraceRun } from './trace.ts';
 import { checkFillers } from './filler-check.ts';
 import { innerReferences } from './inner-refs.ts';
 import { noteProblem } from '../audit/note-floor.ts';
@@ -308,7 +309,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     }));
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, textDelimiters: strings.map(s => s.delimiter), inner, explained };
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained };
 }
 
 /**
@@ -346,7 +347,7 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, textDelimiters, inner, explained } = await span('evidence', () => evidenceOf(project, options));
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained } = await span('evidence', () => evidenceOf(project, options));
     const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
     const unverified = span('unverified units', () => evidence.unverified());
 
@@ -436,7 +437,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     report.milestone = milestoneOfRegion(project, report, {
         outsideCode: { bytes: evidence.outsideCode.bytes, places: evidence.outsideCode.places.slice(0, 20) },
         executed: executedBytes(executed, rom.length),
-        vectors: numberVectors(project, rom, executed),
+        vectors: numberVectors(readJson(join(project.dbDir, 'config.json')), rom, project.memoryMode === 'Lo', runs),
         sanity: options.sanity ?? null,
     });
     return report;
@@ -452,15 +453,32 @@ export function executedBytes(executed: readonly (readonly [number, number])[], 
     return ran.reduce((n, b) => n + b, 0);
 }
 
-/** Vectors of the region's config.json that are still numbers and lead to code a trace ran: M4 wants a label there */
-export function numberVectors(project: Project, rom: Uint8Array, executed: readonly (readonly [number, number])[]): string[] {
-    const config = readJson(join(project.dbDir, 'config.json')), ran = new Uint8Array(rom.length), loRom = project.memoryMode === 'Lo';
-    for (const [from, to] of executed) ran.fill(1, from, Math.min(to, rom.length));
+/**
+ * Vectors of config.json that are still numbers where the CPU takes them in this game: M4 wants a label there.
+ * A filler vector of a handler the game never has stays an integer (core guide 12, "Vectors"). One counts when
+ * - it is emulationReset: the CPU takes it at every power-on;
+ * - it is no ABORT vector (the SNES has no source of ABORT), and a trace records that code was entered at its target
+ *   (the entry point flag of the log, which Mesen2 sets where an interrupt or a call entered);
+ * - only for traces made before they recorded entries: it is a native vector, its target ran, and that byte is no RTI.
+ *   An emulation vector counts there never: a game leaves emulation mode in its first instructions, so a value that
+ *   ran is the middle of other code (terranigma eu), and an RTI that ran is the end of another handler (harvestmoon us).
+ */
+export function numberVectors(config: Record<string, unknown>, rom: Uint8Array, loRom: boolean, runs: readonly TraceRun[]): string[] {
+    const ran = new Uint8Array(rom.length), entered = new Uint8Array(rom.length);
+    for (const t of runs) {
+        if (t.entered) { for (const at of t.entered) if (at < rom.length) entered[at] = 1; continue; }
+        for (const [from, to] of t.executed) ran.fill(1, from, Math.min(to, rom.length));
+    }
+    const RTI = 0x40;
     return VECTOR_NAMES.filter(name => {
         const value = config[name];
         if (typeof value !== 'number' || value < 0x8000) return false;
         const at = loRom ? value - 0x8000 : value;
-        return at < rom.length && ran[at] === 1;
+        if (at >= rom.length) return false;
+        if (name === 'emulationReset') return true;
+        if (name.endsWith('Abort')) return false;
+        if (entered[at]) return true;
+        return name.startsWith('native') && ran[at] === 1 && rom[at] !== RTI;
     });
 }
 
