@@ -2,24 +2,39 @@
 
 ## Order of work
 
-| # | Phase | Result | Page |
-|---|---|---|---|
-| 0 | Setup or migration | Repository runs | 01, 02 |
-| 1 | Baseline: everything `Binary` | Recorded SHA-1, ROM boots | 04 |
-| 2 | Research and scene list | `docs/walkthrough/`, `groups.json` | 05 |
-| 3 | Boot, main loop, code/data log, warp sweep | Code ranges, and every gap between them read | 03, 06 |
-| 4 | Text | String types, readable text | 09 |
-| 5 | Compression and assets | `files.json` | 10, 11 |
-| 6 | Scene loader and its tables | Structs, scene assignments | 05, 07 |
-| 7 | Remaining data and scripts | No `Binary` left | 07 |
-| 8 | Bank numbers and split pointers | `labels.json`, `rewrites.json` | 08 |
-| 9 | Regroup into modules, movable blocks | Final block structure | 06 |
-| 10 | Names, notes, docs | | 14 |
-| 11 | Second region: port the base region | `port` specs, a page of the differences | below |
+Each region climbs one ladder of milestones. Every rung has an exit check that a command measures, so you know where you stand without judging it: `npm start <game>` prints for each region the milestone it stands on, the check of the next one with the current number, the next steps and the Mesen tools for it. `metrics` computes it and keeps it in the report (`milestone`), and `npm run commit` prints `milestone M4 reached: Code reached` when a step crosses a line. It only reports: no step is refused for skipping one.
 
-Research comes early on purpose. Brain Lord added it late and then had to rename and regroup. The game's own text (4) is the best source of names, so do it before naming scenes.
+| # | Milestone | Exit check (measured) | Main tools | Phases (old plans) | Page |
+|---|---|---|---|---|---|
+| M0 | **Set up** | `npm run new` done, the ROM SHA-1 known, the byte-exact test passes with everything `Binary` | `npm start`, `npm run new` | 0, 1 | 01, 02 |
+| M1 | **Boots** | The rebuilt ROM boots in Mesen to the title or first input screen. Recorded: `npm run milestone <game> <region> boots -- --evidence="<what you saw, screenshot path>"` | `load_rom`, `list_firmware` / `install_firmware`, `take_screenshot`, `compare_runs` | 1 | 03 |
+| M2 | **Researched** | `local/<game>/walkthrough/research.md` with sources, the scenes the game boots through with ids in `groups.json`. Recorded: `... researched -- --evidence="..."` | web sources, `list_recipes`, `run_recipe warp` | 2 | 05 |
+| M3 | **Traced** | A log kept with `npm run trace` that covers boot, the title and one gameplay scene: `traces` ≥ 1 and code bytes that ran > 0 | `reset_cdl`, `run_recipe census_pc` / `exec_coverage`, `save_cdl`, `npm run trace` | 3 | 03 |
+| M4 | **Code reached** | Every byte a log ran is in a `Code` part (0 executed bytes in data, `Binary` or nothing); the vectors in `config.json` that lead to code that ran are labels; `audit --sanity` `called-hex` 0 | `npm run census`, `load_gaia_db`, `get_gaia_asm`, `trace_code`, `get_run_facts` | 3 | 06 |
+| M5 | **Typed** | Mapped ≥ 95 %, 0 bytes disputed, 0 `wrong` in `audit --sanity` | `get_addressing_stats`, `run_recipe dma_census`, `npm run render` | 4–8 | 07–11 |
+| M6 | **Linked** (port-ready) | Accuracy ≥ 90 % | `metrics` "nothing refers to", `get_run_facts` | 6–9 | 07, 08 |
+| M7 | **Named** | Named ≥ 90 % of the labels, with a name that is not generated | `names`, `get_gaia_asm` | 10 | 14 |
+| M8 | **Documented** | Documented ≥ 90 % ([Documented](#documented)) | `merge`, `review` | 10 | 14 |
+| M9 | **Finished** | The [final checklist](#final-checklist), `audit --sanity` `read` settled or noted, boot, menus, battle, saving and sound spot-checked. Recorded: `... finished -- --evidence="..."` | everything | | 04 |
 
-Keep an action plan in `plans/mapping/mapping-action-plan.md`: check boxes, evidence, SHA-1 per phase, a progress log with dates, and open questions with ids.
+The numbers are those of `metrics/settings.json` in gaia-games: `port` for M5 and M6 (the same as for porting), `milestones` for M7 and M8; they can change there. A rung counts only when every rung before it does. M1 and M2 also count without a recording once M3 passes and the byte-exact test does: a trace of that ROM shows that it runs. Recorded evidence stays in every later report.
+
+**A second region** (one that `extends` another in `game.json`) has its own short ladder: M0 Set up, **P1 Ported** (the base at M6 or later, the exact matches of `port` applied, 0 names that mean something else in the base, 0 disputed), **P2 Differences** (a page of the differences, each `missing` and `similar` of `port` read or noted; recorded: `... differences -- --evidence="..."`), then M7 to M9 as above. See [Second region](#second-region).
+
+Notes on the order:
+
+- **The log comes before any static typing of code (M3 before M4).** Do not type the vectors and the boot code by reading first: typed boot code calls into large `Binary` parts, extraction then decodes each target to the end of its part, and that gives COP errors, tens of thousands of new labels and failed dry runs (it cost two games a session each). With a log, `census` types what ran, and the boot code comes with it. When no emulator runs the game yet, M2 and the header can go on; static typing waits, or is done one routine at a time with `trace_code`, which shows where a routine ends.
+- **M5 and M6 overlap.** Linking a table types what is behind it. The ladder only says which number to watch: typing raises Mapped, linking raises accuracy.
+- **M7 and M8 may start earlier** for what you have read. They count as reached only by their numbers.
+- **Research comes early on purpose.** Brain Lord added it late and then had to rename and regroup. The game's own text (phase 4) is the best source of names, so type it before naming scenes.
+
+The phase numbers of older plans stay as names of sections inside a milestone: 0 setup or migration, 1 baseline, 2 research and scene list, 3 boot, main loop, code/data log and warp sweep, 4 text, 5 compression and assets, 6 the scene loader and its tables, 7 remaining data and scripts, 8 bank numbers and split pointers, 9 regroup into modules, 10 names, notes and docs, 11 second region.
+
+### The plan
+
+One path for every game: `local/<game>/plans/mapping-plan.md`. `npm run new` writes it from the template: a line `Milestone <region>: M<n>` per region (`npm start` compares it with the numbers and prints both when they differ), then one section per milestone with its exit check, an `Evidence:` line and `Open questions`, and a `Port` section with P1 and P2 for a second region. Put each item under the milestone it serves; a finished milestone gets its date and commit, `M4 (2026-12-28) ... 15619bb`. `revisit.md`, `requests.md`, `feedback.md` and `messages.md` stay beside it.
+
+A plan from before (another name, or no milestone sections): `npm start` says so with a `FIX` line. `npm run new <game> -- --plan` writes the template and puts the old text below it, under `## Earlier plan`, and moves the old files to `plans/archive/`; nothing is lost. Then sort the open items under the milestones.
 
 ## Byte-exact is not mapped
 

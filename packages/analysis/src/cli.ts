@@ -17,6 +17,7 @@ import { runCensus } from './census/census.ts';
 import { applyJson } from './json/json-edit.ts';
 import { formatDatabase } from './json/json-format.ts';
 import { runMetrics } from './metrics/metrics.ts';
+import { sanityFacts } from './metrics/milestone.ts';
 import { runReview } from './metrics/review.ts';
 import { runTrace } from './metrics/trace.ts';
 import { runPort } from './port/port.ts';
@@ -99,13 +100,16 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     metrics: {
-        usage: 'metrics [--top=N] [--json=<path>] [--test=pass|fail] [--traces=<dir>]',
+        usage: 'metrics [--top=N] [--json=<path>] [--test=pass|fail] [--traces=<dir>] [--sanity=<audit --sanity JSON>]',
         summary: 'measure how much is mapped, how much of it is verified, and how much is documented (read-only)',
-        options: { top: text, json: text, test: text, traces: text },
+        options: { top: text, json: text, test: text, traces: text, sanity: text },
         async run(project, args, v) {
             const top = v.top === undefined ? undefined : Number(v.top);
             if (args.length > 0 || (top !== undefined && (!Number.isInteger(top) || top < 1)) || (v.test !== undefined && v.test !== 'pass' && v.test !== 'fail')) return null;
-            return runMetrics(project, { top, json: str(v.json), test: v.test as 'pass' | 'fail' | undefined, traces: str(v.traces) });
+            const sanityFile = str(v.sanity);
+            let sanity = null;
+            if (sanityFile) { sanity = sanityFacts(JSON.parse(readFileSync(sanityFile, 'utf-8').replace(/^\uFEFF/, ''))); if (!sanity) { console.error(`Error: ${sanityFile} holds no counts of audit --sanity`); return false; } }
+            return runMetrics(project, { top, json: str(v.json), test: v.test as 'pass' | 'fail' | undefined, traces: str(v.traces), sanity });
         },
     },
     review: {
