@@ -116,6 +116,10 @@ Prefer few large parts. One `Code` part for a run of routines plus names is bett
 
 **Do not start with the vectors alone typed as `Code` and everything else `Binary`.** Discovery then runs into `Binary` parts without knowing M and X. RS1 got "Unknown COP command 95" on rebuild: data had been decoded as code.
 
+**A call into a part that is still `Binary`** reads the target as code up to the next label or the end of that part, and every call in it does the same. One typed routine of Demon's Crest made 53,920 labels and 55 rebuild errors this way. `blocks --dry-run` lists such targets that the spec adds (`N call target(s) of Code parts lie inside Binary parts ...`). Cut each routine out and type it, or keep the target `Binary` with a `types` entry, in the same spec.
+
+**A game that is new to mapping sets `"binaryCallTargets": "label"` in config.json from the start** ([01](01-project-setup.md#3-create-the-folder)). A call target inside a `Binary` part then gets its label and stays `Binary` until you type it; nothing is read as code that you did not type. Demon's Crest's routine above passed its dry run with it. A place that types.json or overrides.json types is read as before, and M and X are no better known: a target that runs with 8-bit registers still needs its override. Do not set it in a finished map: there, code that only discovery found becomes `Binary` (Secret of Evermore lost 517 lines of code this way, byte-exact all the same).
+
 **Nor with whole ranges typed `Code` that nobody checked**, such as a region carried over from an older tool. `census` cuts only `Binary` parts, so it adds nothing there, and the extraction decodes the data in those ranges as code. Soul Blader (JP) had 73 COP ids without a definition this way. The extraction warns at each one (`Warning: COP #$BF at 0108F5 in code_010000 has no copdef entry`); retype such ranges `Binary` and map them again from the log and by hand.
 
 A census of a short run (title, a few rooms) is thin: most real code is "not reached". Its summary prints how much of the code the map has ran; keep `--no-unreached` until the log covers the game.

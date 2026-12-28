@@ -47,4 +47,11 @@ export interface DbConfig {
    * D + operand (written `$D_name`). A block or part can set its own (`direct`, `index` in blocks.json).
    */
   directPage?: number;
+  /**
+   * Opt-in: how the extractor reads a call or jump target (JSR, JSL, JMP, JML) that lies inside a part typed `Binary`.
+   * Absent or `"decode"`: as code up to the next label or the end of the part. `"label"`: not as code; the target gets its
+   * label and stays `Binary` until it is typed. For a game that is new to mapping, set from the start. Targets that
+   * types.json or overrides.json type are read as before.
+   */
+  binaryCallTargets?: 'decode' | 'label';
 } 

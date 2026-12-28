@@ -549,7 +549,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         if (callees.length) {
             const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
             const mode = (db.config as { binaryCallTargets?: string } | undefined)?.binaryCallTargets ?? 'decode';
-            const reads = mode === 'label' ? 'keeps each Binary, with a label' : mode === 'routine' ? 'reads each as code up to the end of its routine' : 'reads each as code up to the next label';
+            const reads = mode === 'label' ? 'keeps each Binary, with a label' : 'reads each as code up to the next label';
             report.warnings.push(`${callees.length} call target(s) of Code parts lie inside Binary parts, and the extractor ${reads}: ` +
                 `${sample(callees.map(([to, c]) => `${hex(to)} in ${c.part} (from ${hex(c.from)})`))}. Cut each routine out and type it (split-part, type), or keep the call target Binary with a types entry, in the same spec`);
         }

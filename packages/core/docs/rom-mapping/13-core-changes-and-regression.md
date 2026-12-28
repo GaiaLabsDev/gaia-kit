@@ -37,6 +37,7 @@ Then search this guide. These exist already and were nearly built again:
 | Another bank mirror | `.bXX`, `bankMirror` |
 | Data with an offset table | A block `origin` ([08](08-references-and-banks.md#tables-of-offsets)), or a struct with [module member types](08-references-and-banks.md#module-member-types) |
 | A pointer in one operand | `labels.json` |
+| A call target inside a `Binary` part that should not be read to the end of the part | A `types` entry `Binary` at the target; `binaryCallTargets` in config.json ([06](06-code.md#first-code-ranges)) |
 
 Then ask whether `@gaialabs/analysis` or a script in `local/<game>/` can do it. Only what extraction or rebuild itself must do belongs in core.
 
