@@ -142,6 +142,45 @@ Read a gap with `disassemble` or `trace_code` of the Mesen server ([03](03-emula
 
 A `JMP (a,X)` or `JSR (a,X)` reads its target from a table of words. A table that nothing types, core reads as `&Code` from the operand up to the next label: past its last entry into the code or data after it, where every word becomes a code label (`code_list_00ED47` with `&code_00A42E` inside an instruction), and not at all when the table lies in a `Binary` part before the code that uses it (`Invalid operand 'code_list_0084D0' ... there is no such label`). So each table gets a part of its own, typed `&Code`, that ends with its last entry. `census` does that for the code it types, and stops where the log stops speaking for the entries; its `--log` lists every table that ends early under "Jump tables". Where a table ends, the code that uses it tells: a `CMP #n` or `AND #n` on the index before the jump, the largest value the code stores in the index variable, or the next thing that is clearly no entry (a word outside the bank, a word into the middle of an instruction).
 
+### Settle the errors of a census
+
+`census --resolve` settles what it can and lists the rest; `blocks <spec> --dry-run` then fails with them. Work through them in this order, one spec at a time, with `--dry-run` after each:
+
+1. **Read the log of the census**, not only the summary: `--log=<file.md>` has "Errors left" (each error with what is known about it), "Jump tables" (each table that ends early, and why) and "Paths left out". The dry run prints at most 50 errors; the log of the census has every one the last pass saw.
+2. **`Invalid operand 'code_list_X' ... there is no such label`** (a `JMP` or `JSR (a,X)`): the table lies in a `Binary` part before the code that uses it, and core places no label there. Cut it out and type it: `split-part` at the table, `type` `&Code` with `"labels": "new"`, and a `split-part` after its last entry if more follows.
+3. **`Invalid operand 'code_X' in code_list_Y`** (a word of a table, no instruction): core read the table past its end, here because nothing ends it. Find the end (above), and give the table a part that ends there.
+4. **`code_list_X` labels you did not ask for** in the extract or the dry run: `blocks` makes one for every `JMP`/`JSR (a,X)` whose table is untyped, and reads it up to the next label. Each is a table to read and type, or code that is no code (never ran, and jumps through bytes that are no table: type its label `Binary`).
+5. **A target of a table that the log did not see run** is read with the state core happens to have. Read it with the M and X of the jump (`trace_code {prgOffset, m, x}`); where the state does not arrive with the table, give the target an `overrides` entry, and check it against the run with `get_run_facts` ([03](03-emulator-and-tracing.md#read-code-with-the-server)). Census already gives such a target the state of the jump.
+6. **`Invalid relative operand` / `Invalid operand 'loc_X'` inside an instruction** (`lies inside the instruction at Y`): one of the two places is misread, as data or with the wrong M/X. `disassemble` both with the state the log saw; the one that makes no sense goes back to `Binary`, or gets the override that reads it right ([M and X](#m-and-x)).
+7. **A call to a bank past the end of the ROM** (`JSL $088554` in a 512 KiB ROM): the bus mirrors that bank, but core reads the operand as an offset past the ROM and cannot place a label. Keep the instruction in `Binary` with a part note; it needs a change of core.
+8. **`PEA` that pushes no return address** (`PEA $8085` then `PLB`: a data bank): give its operand a labels.json entry `""` ([08](08-references-and-banks.md#labelsjson)). Census does it where the log ran the `PEA`.
+
+Read every place with the server's tools, not with a script of your own: `disassemble` and `trace_code` decode with the M and X the log saw, `trace_code` lists the indirect jumps it cannot follow (the tables), `get_run_facts` compares the state with `overrides.json` ([03, Read code with the server](03-emulator-and-tracing.md#read-code-with-the-server)).
+
+**Worked example** (Super Mario Kart us, read on 2026-12-28; the part names are those a census of the boot-race log gives). The code at `0x84D8` ends with `JMP ($84D0,X)` at `0x853A`. Its table lies right before it, in the `Binary` part `binary_00846E` (`0x846E` to `0x84D8`): `6F 85 80 85 80 85 91 85`, four words that point at `$856F`, `$8580`, `$8580` and `$8591`, routines in the same bank. Without a type, the rebuild fails with `Invalid operand 'code_list_0084D0' (JMP AbsoluteIndexedIndirect) in loc_008518: there is no such label`. The table ends where the code at `0x84D8` begins, so the cut there already ends it:
+
+```json
+[
+  { "op": "split-part", "part": "binary_00846E", "at": 34000, "name": "code_list_0084D0" },
+  { "op": "type", "part": "code_list_0084D0", "type": "&Code", "labels": "new" }
+]
+```
+
+A table that census ends early: `JMP ($ED47,X)` at `0xECC8` ran (with M = 0, X = 0). Its words are `$ECCB` six times (the `RTS` right after the jump: entries that do nothing), then `$ECCC`, which the log did not see run, so census ends the table there, at `0xED53`, and lists it under "Jump tables". Read with that state (`trace_code {prgOffset: 0xECCC, m: 0, x: 0}`), `0xECCC` is `LDX $B6`, `JMP ($ED57,X)`: a second dispatch, with a table of its own at `0xED57`. So the first table has 8 words (`0xED47` to `0xED57`); the second runs up to the word at `0xED65`, `$A6DA`, which points at bytes the log read as data: 7 words, `$ECD6`, `$ECD1` twice, `$ECFA` three times, `$ECCB`. Its targets lie in `binary_00ECCC`, before the table, where core places no label (`Invalid operand 'code_00ECD6' in code_list_00ED57`): read them too. From `0xECCC` to the `RTS` at `0xED18` it is code (two handlers that index tables in bank `$01`), and `0xED19` begins data. With the names census gave:
+
+```json
+[
+  { "op": "split-part", "part": "binary_00ED53", "at": 60773, "name": "binary_00ED65" },
+  { "op": "join-parts", "part": "code_list_00ED47", "with": "binary_00ED53", "type": "&Code" },
+  { "op": "split-part", "part": "code_list_00ED47", "at": 60759, "name": "code_list_00ED57" },
+  { "op": "split-part", "part": "binary_00ECCC", "at": 60697, "name": "binary_00ED19" },
+  { "op": "type", "part": "binary_00ECCC", "type": "Code", "labels": "new" },
+  { "op": "overrides", "set": { "60620": { "M": 0, "X": 0 } } }
+]
+```
+
+The override gives the first handler the state of the jump, since no reference that core follows brings it there. The dry run of the census spec with these operations passes the byte-exact test; the extract reads `code_list_00ED47` with 8 entries, `code_list_00ED57` with 7, and `code_00ECCC` as `LDX $B6`, `JMP ($&code_list_00ED57, X)`.
+
 
 The size of an immediate operand depends on M and X. Core follows `REP`, `SEP`, `PHP` and `PLP`, and passes the state along branches and calls. It cannot know the state where code is reached through a table, a computed jump or a stored handler address, or where two callers disagree.
 
