@@ -49,6 +49,7 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 | Measure how much is mapped, supported and explained, and find what is not | `metrics` |
 | Record that you read a part and what you checked | `review` |
 | Keep what an emulator ran as evidence for the map | `trace` |
+| See what players' mapping sessions (GaiaMesen `.gmap`) add up to, and what nothing ran yet | `bundles` |
 | Carry the map of the base region over to another region | `port` |
 | Look at graphics, a palette or a tile map, or try a view | `render` |
 | Hear samples and songs, or hand them to another program | `audio` |
@@ -200,9 +201,20 @@ A record counts until the start, end or type of the part changes, or an entry of
 
 ```
 trace <file.cdl> --what="<what was played>" [--name=<name>]     writes metrics/<game>/traces/<region>-<name>.json
+trace <file.gmap> [--what=...] [--name=<name>]                   the same from a GaiaMesen mapping bundle
 ```
 
 Keeps the ranges that ran (`executed`) and those read as data (`read`, since 2026-12-27) in a Mesen2 code/data log, not the log. `metrics` counts them as evidence: code that ran is verified, with everything it leads to, data that ran is disputed, and data that was read counts for the bytes read (see Accuracy). Each range is `[first, end]` of file offsets, `end` exclusive. Use a log of the original ROM only: a normal rebuild has its code elsewhere. A log of another ROM is refused by its CRC; one that has no CRC (0) needs `--unchecked`, when you know what it ran.
+
+A GaiaMesen playthrough mapping bundle (`.gmap`, from a player's session or the server's `mapping_session`) is taken where a log is: its session log, less what its segments with a taint (`cheats`, `memoryWrite`, `debugger`, `suspect`) were the first to run or read, so that code a cheat or a poke led to is no evidence. A bundle of another ROM is refused by its SHA-1. Without `--what` the trace says which session it was and how long. `census` takes a bundle the same way, and keeps a label at each ROM pointer table that the session's indirect jumps read through (`keepLabels`).
+
+## bundles
+
+```
+bundles <file.gmap or folder>... [--help-wanted] [--include-tainted] [--top=N] [--json=<path>]     read-only
+```
+
+What GaiaMesen playthrough mapping bundles of the region add up to: per bundle its session, minutes, segments and the taints left out; together the bytes of code they ran, the moments they saw (segment labels such as `scene=12`, the longest first) and the jump tables their indirect jumps read through. A folder gives its `.gmap` files (players' bundles land in `local/<game>/sessions/`). Bundles of another ROM are left out with a warning. `--help-wanted` lists the Code parts of the map that no trace of the region and no bundle ran, the largest first: what a player could help reach next. `--include-tainted` counts tainted segments too. Make the bundles evidence with `trace <file.gmap>`; `bundles` only reports.
 
 ## port
 
@@ -429,7 +441,7 @@ While the region does not pass its byte-exact test yet, `json` writes nothing: p
 ## census
 
 ```
-census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--log=<file.md>] [--keep-overrides] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>]]
+census <file.cdl or .gmap> --out=<spec.json> [--gap=N] [--targets=<json>] [--log=<file.md>] [--keep-overrides] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>]]
 ```
 
 Turns a Mesen2 code/data log (CDLv2, one flag byte per ROM byte) into a `blocks` spec: every run of executed code is cut out of its `Binary` part and typed `Code`, with the M/X state the log saw in an `overrides` operation (at the start of each run, at each executed jump target and routine entry, and after each executed `JSR`/`JSL`). Two runs in one 32 KB page are joined across the operands of an executed COP (sizes from copdef, lists included) or a gap of at most `--gap` (8) untouched bytes whose instructions, read on with the state before the gap, end exactly where the next run starts; a gap where they do not (data between two pieces of code), where a path left out starts, or that holds a `JSL`/`JML` to a bank past the end of the ROM stays `Binary`. A cut at a label that the current extract already has keeps that label: a name from the names files, else a generated label of any kind at that offset (`code_0E8225` inside a Binary part stays `code_0E8225`), so references to it keep working. Later operations of the spec use that name too. It needs a fresh tagged extract and the ROM, and writes only the spec.

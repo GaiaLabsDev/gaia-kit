@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { crc32 } from 'node:zlib';
-import { readCdl } from '../census/census.ts';
+import { readLog } from '../census/census.ts';
+import { describeGmap, taintedSegments } from '../lib/gmap.ts';
 import type { Project } from '../project.ts';
 
 export interface TraceFile {
@@ -76,22 +77,25 @@ export interface TraceReads { name: string; executed: readonly (readonly [number
 
 export function runTrace(project: Project, cdlPath: string, options: { what?: string; name?: string; out?: string; date?: string; unchecked?: boolean }): boolean {
     if (project.game === null) { console.error('Error: traces belong to a game folder (--game=<id>)'); return false; }
-    if (!options.what?.trim()) { console.error('Error: say what was played: --what="title screen and the first town"'); return false; }
-    const rom = readFileSync(project.romPath()), flags = readCdl(cdlPath);
+    const { flags, crc: sum, gmap } = readLog(cdlPath);
+    const what = options.what?.trim() || (gmap ? describeGmap(gmap) : '');
+    if (!what) { console.error('Error: say what was played: --what="title screen and the first town"'); return false; }
+    const rom = readFileSync(project.romPath());
     if (flags.length !== rom.length) { console.error(`Error: the log has ${flags.length} bytes, the ROM ${rom.length}: it is the log of another ROM`); return false; }
-    const sum = readFileSync(cdlPath).readUInt32LE(5);
+    if (gmap && gmap.manifest.rom.sha1 !== createHash('sha1').update(rom).digest('hex')) { console.error(`Error: the bundle was made with another ROM (SHA-1 ${gmap.manifest.rom.sha1})`); return false; }
     if (sum !== 0 && sum !== crc32(rom) >>> 0) { console.error('Error: the log was made with another ROM (its CRC differs), for example a patched one or a normal rebuild, where code lies elsewhere'); return false; }
     if (sum === 0 && !options.unchecked) { console.error('Error: the log does not say which ROM it was made with (its CRC is 0). When you know that it was the original ROM, pass --unchecked'); return false; }
     const name = (options.name ?? basename(cdlPath).replace(/\.\w+$/, '')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const trace: TraceFile = {
         format: 1, game: project.game.id, region: project.region, date: options.date ?? new Date().toISOString().slice(0, 10),
-        rom: createHash('sha1').update(rom).digest('hex'), what: options.what.trim(), executed: executedRanges(flags), read: readRanges(flags),
+        rom: createHash('sha1').update(rom).digest('hex'), what, executed: executedRanges(flags), read: readRanges(flags),
     };
     const path = options.out ? resolve(options.out) : join(tracesDir(project)!, `${project.region}-${name}.json`);
     mkdirSync(dirname(path), { recursive: true });
     const { executed, read = [], ...head } = trace, list = (ranges: [number, number][]) => ranges.map(r => `    [${r.join(', ')}]`).join(',\n');
     writeFileSync(path, `${JSON.stringify(head, null, 2).slice(0, -2)},\n  "executed": [\n${list(executed)}\n  ],\n  "read": [\n${list(read)}\n  ]\n}\n`, 'utf-8');
     const total = (ranges: [number, number][]) => ranges.reduce((n, [a, b]) => n + b - a, 0);
+    if (gmap) { const t = taintedSegments(gmap); if (t.length) console.log(`Left out what ${t.length} of ${gmap.segments.length} segment(s) with a taint (${[...new Set(t.flatMap(x => x.taint))].join(', ')}) reached first`); }
     console.log(`${total(executed)} bytes ran, in ${executed.length} range(s); ${total(read)} bytes were read as data, in ${read.length} range(s)\nWrote ${path}`);
     return true;
 }

@@ -20,6 +20,7 @@ import { runMetrics } from './metrics/metrics.ts';
 import { sanityFacts } from './metrics/milestone.ts';
 import { runReview } from './metrics/review.ts';
 import { runTrace } from './metrics/trace.ts';
+import { runBundles } from './metrics/bundles.ts';
 import { runPort } from './port/port.ts';
 import { runAudio } from './audio/audio.ts';
 import { runRender } from './render/render.ts';
@@ -89,7 +90,7 @@ const COMMANDS: Record<string, Command> = {
         },
     },
     census: {
-        usage: 'census <file.cdl> --out=<spec.json> [--gap=N] [--targets=<json>] [--log=<file.md>] [--keep-overrides] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>]]',
+        usage: 'census <file.cdl or .gmap> --out=<spec.json> [--gap=N] [--targets=<json>] [--log=<file.md>] [--keep-overrides] [--resolve [--max=N] [--no-unreached] [--unreached-max=<percent>]]',
         summary: 'turn a Mesen2 code/data log into a blocks spec: Code parts, M/X overrides, label types',
         options: { out: text, gap: text, targets: text, resolve: flag, max: text, 'no-unreached': flag, 'unreached-max': text, log: text, 'keep-overrides': flag },
         async run(project, args, v) {
@@ -121,9 +122,19 @@ const COMMANDS: Record<string, Command> = {
             return runReview(project, args, { by: str(v.by), person: v.person === true, checked: str(v.checked), verified: str(v.verified), remove: v.remove === true, list: v.list === true, dryRun: v['dry-run'] === true });
         },
     },
+    bundles: {
+        usage: 'bundles <file.gmap or folder>... [--help-wanted] [--include-tainted] [--top=N] [--json=<path>]',
+        summary: 'what GaiaMesen playthrough mapping bundles add up to; --help-wanted lists Code parts nothing ran yet (read-only)',
+        options: { 'help-wanted': flag, 'include-tainted': flag, top: text, json: text },
+        run(project, args, v) {
+            const top = v.top === undefined ? undefined : Number(v.top);
+            if (args.length === 0 || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
+            return runBundles(project, args, { helpWanted: v['help-wanted'] === true, includeTainted: v['include-tainted'] === true, top, json: str(v.json) });
+        },
+    },
     trace: {
-        usage: 'trace <file.cdl> --what="<what was played>" [--name=<name>] [--out=<path>] [--unchecked]',
-        summary: 'keep what an emulator ran as ranges, which the metrics count as evidence',
+        usage: 'trace <file.cdl or .gmap> [--what="<what was played>"] [--name=<name>] [--out=<path>] [--unchecked]',
+        summary: 'keep what an emulator ran as ranges, which the metrics count as evidence (a .gmap: without its tainted segments)',
         options: { what: text, name: text, out: text, unchecked: flag },
         run(project, args, v) {
             return args.length !== 1 ? null : runTrace(project, args[0], { what: str(v.what), name: str(v.name), out: str(v.out), unchecked: v.unchecked === true });

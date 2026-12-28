@@ -33,6 +33,8 @@ import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, appendFil
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { loadAsmTree, AUTO_LABEL } from '../lib/asm-index.ts';
+import { cleanFlags, isGmap, jumpTables as gmapJumpTables, readGmap } from '../lib/gmap.ts';
+import type { Gmap } from '../lib/gmap.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
 import { planBlocks } from '../blocks/blocks-edit.ts';
 import { moduleOf, quiet } from '../blocks/blocks-verify.ts';
@@ -61,11 +63,23 @@ export interface CensusOptions {
 const CODE = 0x01, DATA = 0x02, JUMP = 0x04, ENTRY = 0x08, X8 = 0x10, M8 = 0x20;
 const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
 
-/** Mesen2 CDLv2: "CDLv2", a CRC32, then one flag byte per ROM byte. */
+/**
+ * Mesen2 CDLv2: "CDLv2", a CRC32, then one flag byte per ROM byte. A GaiaMesen mapping bundle (.gmap) is read as its
+ * session log without what its tainted segments were the first to reach (see lib/gmap.ts).
+ */
 export function readCdl(path: string): Uint8Array {
+    return readLog(path).flags;
+}
+
+/** The flags of a CDLv2 or a .gmap, with the CRC32 of the ROM it was made with (0: it does not say) */
+export function readLog(path: string): { flags: Uint8Array; crc: number; gmap: Gmap | null } {
+    if (isGmap(path)) {
+        const gmap = readGmap(path);
+        return { flags: cleanFlags(gmap).flags, crc: gmap.crc, gmap };
+    }
     const data = readFileSync(path);
-    if (data.toString('latin1', 0, 5) !== 'CDLv2') throw new Error(`${path} is not a Mesen2 code/data log (CDLv2)`);
-    return new Uint8Array(data.buffer, data.byteOffset + 9, data.length - 9);
+    if (data.toString('latin1', 0, 5) !== 'CDLv2') throw new Error(`${path} is not a Mesen2 code/data log (CDLv2) or a GaiaMesen mapping bundle (.gmap)`);
+    return { flags: new Uint8Array(data.buffer, data.byteOffset + 9, data.length - 9), crc: data.readUInt32LE(5), gmap: null };
 }
 
 /**
@@ -186,7 +200,7 @@ interface Part { name: string; start: number; end: number; type: string }
 
 /** Builds the spec. Returns it with a summary. */
 export async function buildCensus(project: Project, cdlPath: string, options: { gap?: number; targets?: string } = {}) {
-    const log = readCdl(cdlPath);
+    const { flags: log, gmap } = readLog(cdlPath);
     let f = log;
     const rom = new Uint8Array(readFileSync(project.romPath()));
     if (f.length !== rom.length) throw new Error(`the log has ${f.length} bytes, the ROM ${rom.length}: it is the log of another ROM`);
@@ -263,6 +277,8 @@ export async function buildCensus(project: Project, cdlPath: string, options: { 
     const types = { ...((db.types ?? {}) as Record<string, string>) };
     const typeSet: Record<string, string | null> = {};
     const targetSpec = options.targets ? JSON.parse(readFileSync(options.targets, 'utf-8')) as { branchTargets?: string[]; pointerTargets?: string[]; keepLabels?: string[]; keepRanges?: Record<string, string>; redecide?: string[] } : {};
+    // a bundle names the pointer tables its indirect jumps read through: data whose label stays (a Binary part starts there)
+    if (gmap) targetSpec.keepLabels = [...new Set([...(targetSpec.keepLabels ?? []), ...gmapJumpTables(gmap, log).map(t => t.toString(16).toUpperCase())])];
     // labels whose type an earlier census got wrong: their type goes, and --resolve decides them again
     let redecided = 0;
     for (const h of targetSpec.redecide ?? []) { const k = parseInt(h, 16); if (types[k] !== undefined) { typeSet[k] = null; redecided++; } }
