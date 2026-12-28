@@ -20,6 +20,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { span } from '../utils/timing';
+import { progress } from '../utils/log';
 
 export const EXTRACT_STATE_FILE = '.extract-state.json';
 
@@ -106,7 +107,8 @@ export async function extractWithSweep(dir: string, mode: ExtractMode, run: () =
     const shown = result.removed.slice(0, 20);
     for (const rel of shown) console.log(`  stale: ${rel}`);
     if (result.removed.length > shown.length) console.log(`  ... and ${result.removed.length - shown.length} more`);
-    console.log(`stale files removed: ${result.removed.length}`);
+    if (result.removed.length) console.log(`stale files removed: ${result.removed.length}`);
+    else progress('stale files removed: 0');
 
     writeExtractState(dir, { status: 'complete', mode, startedAt, files: result.kept, finishedAt: new Date().toISOString() });
     return result;

@@ -1,3 +1,4 @@
+import { warn } from '../../utils/log';
 import { Registers } from '../../assembly';
 import {
   AddressType,
@@ -298,7 +299,7 @@ export class AddressingModeHandler {
     if (AddressingModeHandler._unknownCops.has(location)) return;
     AddressingModeHandler._unknownCops.add(location);
     const hex = (v: number, n: number) => v.toString(16).toUpperCase().padStart(n, '0');
-    console.warn(`Warning: COP #$${hex(cmd, 2)} at ${hex(location, 6)}${part ? ` in ${part}` : ''} has no copdef entry; written as raw COP, which the rebuild refuses: data read as code, wrong M/X, or a missing command`);
+    warn(`Warning: COP #$${hex(cmd, 2)} at ${hex(location, 6)}${part ? ` in ${part}` : ''} has no copdef entry; written as raw COP, which the rebuild refuses: data read as code, wrong M/X, or a missing command`);
   }
 
   private handleStackInterruptMode(mnemonic: string, operands: unknown[], context: OperationContext, reg: Registers): void {
