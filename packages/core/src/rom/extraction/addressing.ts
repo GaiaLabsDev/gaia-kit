@@ -358,6 +358,7 @@ export class AddressingModeHandler {
       if (mnemonic === 'JMP' && !isIndexedIndirect && this.markInsideJump(wrapper.location, registers, true)) {
         this._blockReader._referenceManager.tryAddStruct(this._dataReader.position, '~Code');
       } else if (isJump) {
+        if (isIndexedIndirect) this._blockReader.noteJumpTable(wrapper.location, this._dataReader.position - 3, mnemonic);
         const type = isIndexedIndirect ? '&Code' : 'Code';
         const name = this._blockReader.noteType(wrapper.location, type, isPush, registers);
         if(mnemonic === 'JMP') this._blockReader._referenceManager.tryAddStruct(this._dataReader.position, '~Code');

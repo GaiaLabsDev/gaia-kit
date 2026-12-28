@@ -113,6 +113,8 @@ export class BlockReader {
   public _enrichedChunks: ChunkFile[] = [];
   /** Locations that types.json or overrides.json type: read as typed also inside Binary (config.binaryCallTargets) */
   public _declaredStructs = new Set<number>();
+  /** Tables of JMP/JSR (abs,X) that no type declares, warned once each */
+  private _untypedJumpTables = new Set<number>();
 
   constructor(romData: Uint8Array, root: DbRoot) {
     this._root = root;
@@ -263,6 +265,19 @@ export class BlockReader {
   /**
    * Notes a type at a location and manages chunk references
    */
+  /**
+   * The table of a `JMP (abs,X)` or `JSR (abs,X)` at `at`: when no type declares it, warns once. The extractor reads it as
+   * a list of code pointers up to the next label, also over the code or data after the table (mariokart-F4).
+   */
+  public noteJumpTable(loc: number, at: number, mnemonic: string): void {
+    if (this._untypedJumpTables.has(loc)) return;
+    const declared = this._referenceManager.tryGetStruct(loc);
+    if (declared.found && !declared.isSoft) return;
+    this._untypedJumpTables.add(loc);
+    const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
+    console.warn(`Warning: ${mnemonic} (abs,X) at ${hex(at)} reads a table at ${hex(loc)} that no type declares: a list of code pointers is read up to the next label; give it its type and end (a part "&Code", or types.json)`);
+  }
+
   public noteType(loc: number, type: string, silent: boolean = false, reg?: Registers): string {
     const typeName = RomProcessingConstants.stripMarkers(type);
     //const isSoft = type[0] === '~';
