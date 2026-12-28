@@ -89,6 +89,24 @@ In Brain Lord `emu.setInput` inside a `run_script` did not reach the game, while
 
 **Call `list_recipes` before you write a `run_script`.** It lists the recipes of the server and of your game's kit, with their arguments: `warp` (Illusion of Gaia: go to a scene and return the player state), `census_pc` (the most frequent program counters), `exec_coverage` (executions per address in a range), `dma_census` (what each DMA loads, [below](#what-a-dma-loads)), `tas_title_skip`, `tas_rng_scan`. Run one with `run_recipe {name, args}`; it takes `fromReset` like `run_script`. A script of your own for what a recipe does costs runs and finds less. A recipe your game needs and does not have belongs in its kit (`--mcp-lib-dir`, above), so that the next agent can run it.
 
+### Which tool at which milestone
+
+`npm start <game>` names the milestone of each region and the tools for its next one ([04, Order of work](04-workflow-and-gates.md#order-of-work)). The same, as a table:
+
+| Milestone | Mesen server | Commands |
+|---|---|---|
+| M0 Set up | `get_capabilities` (`serverVersion` 0.9.0 or later), `load_rom` | `npm start <game>` (prints the server entry and the firmware the chip needs), `npm run new` |
+| M1 Boots | `load_rom`, `list_firmware` / `install_firmware` (DSP-1, ST010 and the like), `load_gaia_db`, `self_test`, `take_screenshot`, `compare_runs` of the original and the rebuilt ROM | `npm run milestone <game> <region> boots -- --evidence="..."` |
+| M2 Researched | `list_recipes`, `run_recipe warp` where the kit has it, `take_screenshot` | `npm run milestone ... researched` |
+| M3 Traced | `reset_cdl`, `run_recipe census_pc` / `exec_coverage`, `save_cdl` | `npm run trace` |
+| M4 Code reached | `load_gaia_db`, `get_gaia_asm`, `trace_code`, `disassemble`, `get_run_facts` | `npm run census -- <log> --resolve`, `blocks --dry-run` |
+| M5 Typed | `get_addressing_stats`, `run_recipe dma_census`, `get_dma_state` | `npm run render`, `npm run audit -- --sanity` |
+| M6 Linked | `get_run_facts` (entry points and jump targets), `set_breakpoints` on a table | `npm run metrics` ("nothing refers to") |
+| M7 Named, M8 Documented | `get_gaia_asm` to read | `names`, `merge`, `review` |
+| M9 Finished, P1, P2 | `compare_runs`, spot-checks with `play_input` | `npm run port`, `npm run milestone ... finished` / `differences` |
+
+Do not write a script of your own for any of these: each one so far guessed what the tool knows.
+
 ### Read code with the server
 
 GaiaMesen 0.9.0 reads code itself: any address, run or not, with the M and X the game ran with, and in the notation of the extract. **Do not write a disassembler, a tracer or a log parser of your own** (`disasm.mjs` and the like): each one so far guessed M and X, missed what the log knew, and printed another notation than the map. When a tool here falls short, that is a [request](#report-a-problem-or-ask-for-a-tool).

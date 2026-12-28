@@ -89,6 +89,8 @@ export interface Evidence {
      * called: call it after the twins are marked
      */
     unverified(): Unverified[];
+    /** Bytes that a trace ran and the map does not have as code (data, Binary, or no entry), by the part that holds them, the largest first: the exit check of M4 */
+    outsideCode: { bytes: number; places: { name: string; at: number; bytes: number }[] };
 }
 
 /**
@@ -244,7 +246,17 @@ export function collectEvidence(input: EvidenceInput): Evidence {
         if (bytes) disputed.push({ name, at: f.start, bytes, why });
     }
     const ran = new Uint8Array(size);
-    for (const [from, to] of input.executed) ran.fill(1, from, to);
+    for (const [from, to] of input.executed) ran.fill(1, from, Math.min(to, size));
+    const outside = new Map<string, { name: string; at: number; bytes: number }>();
+    let outsideBytes = 0;
+    for (let at = 0; at < size; at++) {
+        if (!ran[at] || isCode[at]) continue;
+        const entry = map.owner[at] ? map.entries[map.owner[at] - 1] : null;
+        if (entry?.source === 'header') continue;
+        outsideBytes++;
+        const name = entry?.name ?? '(no entry)', found = outside.get(name);
+        if (found) found.bytes++; else outside.set(name, { name, at, bytes: 1 });
+    }
     const ranAsData = new Map<number, { at: number; bytes: number }>();
     for (let at = 0; at < size; at++) if (ran[at] && map.typed[at] && !isCode[at] && map.entries[map.owner[at] - 1].source !== 'header') {
         const found = ranAsData.get(map.owner[at]);
@@ -503,5 +515,5 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
     unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
     const inline = { calls: inlineTable.size, tables: new Set([...inlineTable.values()].filter(t => t >= 0)).size, unknown: unknownInline };
-    return { state, disputed, unfit, unreferenced, inline, reads, unverified, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
+    return { state, disputed, unfit, unreferenced, inline, reads, unverified, outsideCode: { bytes: outsideBytes, places: [...outside.values()].sort((a, b) => b.bytes - a.bytes) }, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
 }

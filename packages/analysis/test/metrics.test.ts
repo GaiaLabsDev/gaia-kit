@@ -453,6 +453,23 @@ describe('a whole region', () => {
         await assert.rejects(measureRegion(await load()), /no address tags/);
     }));
 
+    test('the milestone: executed bytes outside Code and a vector that is a number hold it at M3; recorded evidence stays', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, lost: { start: 0x20, end: 0x28, type: 'Byte' }, rest: { start: 0x28, end: 0x7FC0, type: 'Pad' } } } } }, async ({ root, rom, load }) => {
+        const sha1 = createHash('sha1').update(rom).digest('hex');
+        writeJson(root, 'metrics/toy/traces/us-boot.json', { format: 1, game: 'toy', region: 'us', date: '2026-12-28', rom: sha1, what: 'boot', executed: [[0, 6], [0x10, 0x11], [0x20, 0x24]] });
+        writeJson(root, 'metrics/toy/us.json', { milestone: { reached: 'M3', since: '2026-12-01', evidence: { researched: { date: '2026-12-01', evidence: 'walkthrough/research.md' } } } });
+        const r = await measureRegion(await load(), { test: 'pass', date: '2026-12-28', sanity: { wrong: 0, calledHex: 0 } });
+        const m = r.milestone!;
+        assert.deepEqual([m.ladder, m.reached, m.next, m.since], ['base', 'M3', 'M4', '2026-12-01']);
+        assert.equal(m.rungs.find(x => x.id === 'M4')!.now, '4 executed bytes outside Code, in 1 part(s) (lost 4); vectors still numbers: emulationReset');
+        assert.deepEqual(m.evidence, { researched: { date: '2026-12-01', evidence: 'walkthrough/research.md' } }, 'the evidence of the report before stays');
+        assert.ok(printMetrics(r).some(l => l.startsWith('  Milestone  M3 Traced since 2026-12-01; next M4 Code reached: 4 executed bytes')));
+        // without the counts of audit --sanity, M4 is not known when the rest passes
+        writeJson(root, 'metrics/toy/traces/us-boot.json', { format: 1, game: 'toy', region: 'us', date: '2026-12-28', rom: sha1, what: 'boot', executed: [[0, 6], [0x10, 0x11]] });
+        writeJson(root, 'games/toy/regions/us/config.json', { memoryMode: 'Lo', cpuMode: 'Slow', chipset: 0, ramSize: 0, countryCode: 1, developerId: 1, gameTitle: 'TOY', gameVersion: 0, compression: null, emulationReset: 'Main' });
+        const again = (await measureRegion(await load(), { test: 'pass', date: '2026-12-29' })).milestone!;
+        assert.deepEqual([again.rungs.find(x => x.id === 'M4')!.ok, again.unknown?.[0], again.next], [null, 'M4', 'M6'], 'Mapped passes, accuracy does not');
+    }));
+
     test('a review counts until its part changes, and verifies only with a reason', () => withGame({ g: { a: { parts: { main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ root, folder, load }) => {
         const review = (names: string[], options: object) => load().then(p => quiet(() => runReview(p, names, { date: '2026-12-26', ...options })));
         assert.equal((await review(['nope'], { by: 'x' })).value, false);
