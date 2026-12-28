@@ -20,7 +20,7 @@ describe('the base ladder, rung by rung', () => {
     });
     test('M1: a new region with no trace and no recording stays at M0', () => {
         assert.deepEqual(at(done({ traces: 0, byTrace: 0 })), ['M0', 'M1']);
-        assert.match(rungsOf(done({ traces: 0, byTrace: 0 }), 'base')[1].now, /npm run milestone <game> <region> boots/);
+        assert.equal(rungsOf(done({ traces: 0, byTrace: 0 }), 'base')[1].now, 'not recorded yet (npm run milestone ... boots)');
     });
     test('M2: boots recorded, research not', () => {
         const f = done({ traces: 0, byTrace: 0, evidence: { boots: { date: '2026-12-28', evidence: 'title screen, mesen/raw/title.png' } } });

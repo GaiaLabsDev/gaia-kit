@@ -200,7 +200,7 @@ export function rungsOf(f: MilestoneFacts, ladder: 'base' | 'port', t: Milestone
         const kind = kindOf(id)!, e = f.evidence[kind];
         if (e) return { id, ok: true, now: `recorded ${e.date}: ${e.evidence}` };
         if ((id === 'M1' || id === 'M2') && traced && f.test === 'pass') return { id, ok: true, now: 'not recorded', implied: 'a trace of the ROM that the byte-exact test rebuilds shows it' };
-        return { id, ok: false, now: `not recorded yet: npm run milestone <game> <region> ${kind} -- --evidence="..."` };
+        return { id, ok: false, now: `not recorded yet (npm run milestone ... ${kind})` };
     };
     const check = (id: MilestoneId): Rung => {
         switch (id) {
@@ -290,7 +290,7 @@ export function withEvidence(m: Milestone, kind: RecordKind, e: MilestoneEvidenc
         if (r.id !== id) return r;
         if (e) return { id, ok: true, now: `recorded ${e.date}: ${e.evidence}` };
         if (r.implied) return r;
-        return { id, ok: false, now: `not recorded yet: npm run milestone <game> <region> ${kind} -- --evidence="..."` };
+        return { id, ok: false, now: `not recorded yet (npm run milestone ... ${kind})` };
     });
     return ladderOf(rungs, m.ladder, evidence, m, date);
 }

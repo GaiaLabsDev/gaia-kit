@@ -30,18 +30,17 @@ Each game gets its own server entry, with two folders of that game in `local/<ga
 
 | Game | `--mcp-lib-dir=` | `--mcp-results-dir=` |
 |---|---|---|
-| iog | `C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/kit/lib` | `C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/raw` |
-| any other | `C:/Work/gaia-games/local/<game>/mesen/lib` | `C:/Work/gaia-games/local/<game>/mesen/raw` |
+| every game | `C:/Work/gaia-games/local/<game>/mesen/lib` | `C:/Work/gaia-games/local/<game>/mesen/raw` |
 
-Create the folders if they are missing. The configuration for iog, with the local build (in a release setup only the DLL path differs):
+`npm run new` makes the folders, and `npm run local <game> -- --init` makes those that are missing. `npm start <game>` prints the entry of the game with its paths filled in, to ask User for. The configuration for iog, with the local build (in a release setup only the DLL path differs):
 
 ```json
 "GaiaMesen MCP (IOG)": {
   "command": "dotnet",
   "args": [
     "C:/Work/GaiaMesen/McpHost/bin/Release/net10.0/MesenMcpHost.dll",
-    "--mcp-lib-dir=C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/kit/lib",
-    "--mcp-results-dir=C:/Work/gaia-games/local/iog/plans/extracted-audit/mesen2-results/raw"
+    "--mcp-lib-dir=C:/Work/gaia-games/local/iog/mesen/lib",
+    "--mcp-results-dir=C:/Work/gaia-games/local/iog/mesen/raw"
   ]
 }
 ```
