@@ -46,7 +46,7 @@
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, resolve, relative, sep } from 'node:path';
 import {
-    detectBank, loadNamesBankLookup, loadDbBankLookup, loadJsonFile, saveJsonFile, bankFileName,
+    detectBank, loadNamesBankLookup, loadNamesAddressLookup, loadDbBankLookup, loadJsonFile, saveJsonFile, bankFileName,
     TOP_LABEL, SUB_LABEL, TAG, normalizeNote, noteIsEmpty, loadTransformPatterns, resolveExtractedPath,
     type NoteValue, type CommentValue, type FileEdit,
 } from '../lib/notes-common.ts';
@@ -262,6 +262,7 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
         comments: new NoteStore(join(notesDir, 'comments')),
     };
     const namesLookup = loadNamesBankLookup(project.namesDir);
+    const namedAt = loadNamesAddressLookup(project.namesDir);
     const dbLookup = loadDbBankLookup(project.dbDir);
     const transformPatterns = loadTransformPatterns(project);
     // Notes sit inside the text that transforms.json rewrites: see src/notes/transform-guard.ts.
@@ -363,7 +364,10 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
             let value: NoteValue = rawValue;
             const hits = labels.get(name);
             if (!hits) {
-                err(`label '${name}' not found.${suggest([...labels.keys()], name)}`);
+                // a name that names/ has and the extract does not: the extract is older than a names step (brainlord-F17)
+                const at = namedAt.get(name);
+                if (at !== undefined) err(`label '${name}' not found: names/ gives it to ${at.toString(16).toUpperCase().padStart(6, '0')}, but the extract is older than the names. Run ${project.commands.extractTagged}, then this merge again`);
+                else err(`label '${name}' not found.${suggest([...labels.keys()], name)}`);
                 continue;
             }
             if (hits.length > 1) {

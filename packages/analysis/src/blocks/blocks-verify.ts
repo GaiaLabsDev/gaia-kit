@@ -25,9 +25,9 @@
  *             first part, so this also catches a part moved into a block of another bank.
  */
 
-import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { DbGameRomModule } from '@gaialabs/core';
 import { AUTO_LABEL, canonicalUnitText, listAssetNames, loadAsmTree, replaceWords } from '../lib/asm-index.ts';
@@ -37,6 +37,7 @@ import { findOverruns, grownChunk, opcodeTable } from '../lib/overruns.ts';
 import { listAsmFiles } from '../lib/notes-common.ts';
 import type { MemoryMode, Project } from '../project.ts';
 import { farLabelEntries, labelLocations, operandSizeEntries } from './label-reach.ts';
+import { failureText, rebuildErrorDetails, type RebuildErrorDetail } from './rebuild-errors.ts';
 
 /**
  * SNES addresses of file offsets. LoROM: $BB:8000-FFFF is offset (BB & $7F) * $8000. HiROM: the low 22 bits are the
@@ -140,6 +141,8 @@ export interface VerifyReport {
     beforeLabels: Set<string>;
     /** The state before does not extract or rebuild, so the new state was checked alone. */
     alone?: boolean;
+    /** Every error of the failed rebuild of the new state, with the place of its reference (mariokart-F3); `--errors=<file>` writes them */
+    rebuildErrors?: RebuildErrorDetail[];
     /** Joined data parts whose first byte a reference reaches, so that the new extract gives it a generated label: name -> offset (rs1-R21). */
     joinedTargets?: Map<string, number>;
 }
@@ -250,6 +253,8 @@ export function moduleOf(db: DbGameRomModule, s: Snapshot): DbGameRomModule {
 
 interface Build {
     tree: AsmTree; assets: Set<string>; rom: { sha1: string; size: number } | null; failure: string | null;
+    /** Every error of a failed rebuild, with where its reference is; null when the rebuild passed */
+    failureErrors: RebuildErrorDetail[] | null;
     /** The byte-exact test of the tree; null with `exactFailure` when it could not run */
     exact: { passed: boolean; differing: number; differences: string[] } | null; exactFailure: string | null;
 }
@@ -268,6 +273,7 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
     const assets = listAssetNames(extracted);
     let rom: Build['rom'] = null;
     let failure: string | null = null;
+    let failureErrors: RebuildErrorDetail[] | null = null;
     try {
         const baserom = project.baseromDir;
         const inputs = existsSync(baserom) ? [extracted, baserom] : [extracted];
@@ -278,6 +284,12 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
         rom = { sha1: createHash('sha1').update(out.romData).digest('hex'), size: out.romData.length };
     } catch (error) {
         failure = error instanceof Error ? error.message : String(error);
+        // core lists every error in `errors` (its text stops after 50); an older core has the text only
+        const all = (error as { errors?: unknown })?.errors;
+        const messages = Array.isArray(all) ? all.map(String) : failure.split(/\r?\n/).slice(1).map(l => l.trim()).filter(l => l && !/^\.\.\. and \d+ more$/.test(l));
+        try { failureErrors = rebuildErrorDetails(messages.length ? messages : [failure.split(/\r?\n/)[0]], tree, new Uint8Array(readFileSync(romPath))); } catch { failureErrors = null; }
+        // the text of the report: every error, each with the place of its reference
+        if (failureErrors && (messages.length > 1 || Array.isArray(all))) failure = failureText(failureErrors, /\nKeep both files in one bank/.test(failure) ? `\n      ${failure.split(/\r?\n/).at(-1)}` : '');
     }
     let exact: Build['exact'] = null;
     let exactFailure: string | null = null;
@@ -295,7 +307,7 @@ export async function build(project: Project, db: DbGameRomModule, s: Snapshot, 
         const over = findOverruns(files, new Uint8Array(readFileSync(romPath)), opcodeTable(project.core.snes.addressingModes as any));
         return over.length ? `${msg} (it grows at ${over.map(o => `${o.op} at ${o.at.toString(16).toUpperCase().padStart(6, '0')} in ${o.label}: ${o.size} bytes, ${o.room} before the next line`).join('; ')})` : msg;
     };
-    return { tree, assets, rom, failure: grew(failure), exact, exactFailure: grew(exactFailure) };
+    return { tree, assets, rom, failure: grew(failure), failureErrors, exact, exactFailure: grew(exactFailure) };
 }
 
 /**
@@ -336,6 +348,7 @@ async function verifyAlone(project: Project, db: DbGameRomModule, after: Snapsho
     farLabels(project, db, null, after, a.tree, report);
     if (a.failure) {
         report.errors.push(`the new state does not rebuild yet: ${a.failure}`);
+        if (a.failureErrors) report.rebuildErrors = a.failureErrors;
         const binaryHint = missingBinaryTargets(a.tree, a.failure, after.files ?? db.files as Snapshot['files']);
         if (binaryHint) report.errors.push(binaryHint);
         return;
@@ -487,6 +500,22 @@ export function goneIntoNewFiles(beforeLabels: readonly string[], afterLabels: {
 }
 
 /**
+ * The scratch folder of a verification. GAIA_BLOCKS_KEEP keeps it (mariokart-F7): `1` in local/<game>/kept/, which a
+ * `.gitignore` of its own keeps out of every commit, and which no cleanup of the system removes; a path puts it there
+ * instead. A project without local/<game> (gaia.config.ts) keeps it in the system's temporary folder, and says so.
+ */
+export function scratchFolder(project: Pick<Project, 'localDir'>, keep = process.env.GAIA_BLOCKS_KEEP, now = new Date()): { dir: string; note: string } {
+    if (!keep) return { dir: mkdtempSync(join(tmpdir(), 'gaia-blocks-')), note: '' };
+    const named = !/^(1|true|yes)$/i.test(keep);
+    const parent = named ? resolve(keep) : project.localDir ? join(project.localDir, 'kept') : null;
+    if (!parent) return { dir: mkdtempSync(join(tmpdir(), 'gaia-blocks-')), note: ' (a temporary folder: the system may remove it; GAIA_BLOCKS_KEEP=<folder> keeps it there)' };
+    mkdirSync(parent, { recursive: true });
+    if (!named && !existsSync(join(parent, '.gitignore'))) writeFileSync(join(parent, '.gitignore'), '# Scratch folders that GAIA_BLOCKS_KEEP kept (npm run blocks, npm run json): never committed\n*\n');
+    const stamp = now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+    return { dir: mkdtempSync(join(parent, `blocks-${stamp}-`)), note: ' (stays until you remove it)' };
+}
+
+/**
  * Compares the state before and after in a scratch folder. When the state before does not extract or rebuild there is
  * nothing to compare with, whatever the operations are: the new state alone must then extract, rebuild and pass the
  * byte-exact test.
@@ -496,7 +525,7 @@ export function goneIntoNewFiles(beforeLabels: readonly string[], afterLabels: {
  */
 export async function verifyRegroup(project: Project, db: DbGameRomModule, before: Snapshot, after: Snapshot, binarySplits: ReadonlyMap<string, string> = new Map(), retyped: ReadonlySet<string> = new Set(), labelsMayAppear = false, toFiles: ReadonlySet<string> = new Set(), joined: ReadonlySet<string> = new Set(), databaseEdited = false, partRenames: ReadonlyMap<string, string> = new Map()): Promise<VerifyReport> {
     const report: VerifyReport = { errors: [], warnings: [], info: [], beforeLabels: new Set() };
-    const scratch = mkdtempSync(join(tmpdir(), 'gaia-blocks-'));
+    const { dir: scratch, note: keptNote } = scratchFolder(project);
     try {
         let b: Build | undefined, a: Build;
         let beforeFailure: string | null = null;
@@ -523,6 +552,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
 
         // ---------------------------------------------------------------- rebuild
         if (a.failure) report.errors.push(`rebuild with the new blocks failed: ${a.failure}`);
+        if (a.failure && a.failureErrors) report.rebuildErrors = a.failureErrors;
         const binaryHint = missingBinaryTargets(a.tree, a.failure ?? a.exactFailure, after.files ?? db.files as Snapshot['files']);
         if (binaryHint) report.errors.push(binaryHint);
         else if (b.rom && a.rom) {
@@ -794,7 +824,7 @@ export async function verifyRegroup(project: Project, db: DbGameRomModule, befor
         report.info.push(`banks: ${checked} 2-byte references with a bank guarantee checked, ${broken.size + pinLost.size} broken${paired ? `; ${paired} left out, their routine also loads the bank of the same label` : ''}`);
     } finally {
         // GAIA_BLOCKS_KEEP=1 keeps the scratch extracts, ROMs and the tools' logs (extract.log, rebuild.log, byte-exact.log), to look at what failed
-        if (process.env.GAIA_BLOCKS_KEEP) console.log(`  scratch kept: ${scratch}`);
+        if (process.env.GAIA_BLOCKS_KEEP) console.log(`  scratch kept: ${scratch}${keptNote}`);
         else try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp dir cleanup is best effort */ }
     }
     return report;

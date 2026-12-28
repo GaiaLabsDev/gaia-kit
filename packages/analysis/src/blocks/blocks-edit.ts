@@ -142,6 +142,7 @@ import { join, resolve } from 'node:path';
 import { addAliases } from '../lib/aliases.ts';
 import { bankFileName, loadJsonFile, serializeJson } from '../lib/notes-common.ts';
 import { replaceWords } from '../lib/asm-index.ts';
+import { writeErrors } from './rebuild-errors.ts';
 import { moduleOf, normalizeBlocks, verifyRegroup } from './blocks-verify.ts';
 import { statesOf } from '../audit/override-state.ts';
 export { normalizeBlocks };
@@ -477,6 +478,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
         verify = await runVerify();
     }
     for (const e of verify.errors) errors.push(e);
+    if (verify.rebuildErrors) result.rebuildErrors = verify.rebuildErrors;
     for (const x of verify.warnings) warnings.push(x);
     for (const l of verify.info) console.log(`  verify   ${l}`);
     if (errors.length > 0) return report(project, result, options);
@@ -594,6 +596,7 @@ export async function applyBlocks(project: Project, specPath: string, options: B
 
 function report(project: Project, result: BlocksResult, options: BlocksOptions): BlocksResult {
     for (const w of result.warnings) console.warn(`  ! ${w}`);
+    if (options.errors) writeErrors(options.errors, result);
     if (result.errors.length > 0) {
         console.error('\nNothing written (fix the errors and re-run).\n\nErrors:');
         for (const e of result.errors) console.error(`  X ${e}`);

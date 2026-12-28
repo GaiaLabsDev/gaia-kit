@@ -38,6 +38,14 @@ test('every label with a reference to nothing is listed, across files', async ()
   }
 });
 
+test('past 50 errors the text stops, and `errors` holds every message (mariokart-F3)', async () => {
+  const sources = Object.fromEntries(Array.from({ length: 62 }, (_, i) => [`f${i}`, `U${i} {\n JSR $&missing_${i}\n RTS\n}\n`]));
+  const error = await build(sources).then(() => assert.fail('the build passed'), e => e);
+  assert.match(error.message, /^62 errors:\n[\s\S]*\.\.\. and 12 more$/);
+  assert.equal(error.errors.length, 62);
+  assert.ok(error.errors.some(m => /Invalid operand 'missing_61'.* in U61: there is no such label/.test(m)));
+});
+
 test('an offset from the origin of a block that does not fit in 2 bytes fails the build (rs1-R3)', async () => {
   const root = DbRootUtils.fromGameModule({
     config: { memoryMode: 'Lo', cpuMode: 'Slow', compression: '' },

@@ -78,6 +78,20 @@ export function loadNamesBankLookup(namesDir: string): Map<string, number> {
     return lookup;
 }
 
+/** Name -> the address names/ gives it (the key of its entry), for every name of names/*.json */
+export function loadNamesAddressLookup(namesDir: string): Map<string, number> {
+    const lookup = new Map<string, number>();
+    if (!existsSync(namesDir)) return lookup;
+    for (const file of readdirSync(namesDir)) {
+        if (!file.endsWith('.json')) continue;
+        try {
+            const names: Record<string, string> = JSON.parse(readFileSync(join(namesDir, file), 'utf-8'));
+            for (const [addr, name] of Object.entries(names)) { const address = parseInt(addr, 10); if (!isNaN(address) && typeof name === 'string') lookup.set(name, address); }
+        } catch { /* ignore parse errors */ }
+    }
+    return lookup;
+}
+
 /**
  * Build a block/file name -> ROM bank lookup from <db>/blocks.json and <db>/files.json.
  *

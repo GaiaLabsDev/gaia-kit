@@ -114,6 +114,7 @@ describe('every writer of a database file goes through the layout table', () => 
         'metrics/trace.ts': 'the trace report',
         'port/port.ts': 'the specs and report of port',
         'json/json-edit.ts': 'a value below the depth its layout puts on one line, in the indent of the file',
+        'blocks/rebuild-errors.ts': 'the --errors report of blocks',
         'lib/json-layout.ts': 'a `keep` file (stringTypes.json) without a text to keep',
         'lib/notes-common.ts': 'the `strings` layout itself (serializeJson)',
     };
