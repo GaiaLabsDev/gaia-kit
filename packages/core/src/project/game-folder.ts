@@ -17,6 +17,7 @@ import type { DbGameRomModule, DbMemberType } from '../database/modules';
 import type { ICompressionProvider } from '../types/compression';
 import type { ViewCodec } from '../views/types';
 import type { ByteExactOptions } from './byte-exact';
+import { checkScenes, type GameScenes } from './scenes';
 import { fileTypeWarnings } from '../types/resources';
 import { CORE_VERSION } from '../version';
 import { span } from '../utils/timing';
@@ -260,11 +261,12 @@ async function loadGameFolderSpans(folder: string, region: string, options: Game
     let memberTypes: Record<string, DbMemberType> | undefined;
     let compression: Record<string, () => ICompressionProvider> | undefined;
     let codecs: Record<string, ViewCodec> | undefined;
+    let scenes: GameScenes | undefined;
     if (manifest.code !== undefined) {
         if (!options.allowCode) throw new Error(`${manifest.id} contains code (${manifest.code}) that loading it would run; pass allowCode if you trust this folder`);
         const code = await import(pathToFileURL(join(folder, manifest.code)).href);
-        // default: (region) => member types; compression and codecs: codecs by name, or (region) => codecs
-        if (code.default === undefined && code.compression === undefined && code.codecs === undefined) throw new Error(`${manifest.code} must export a default function (region) => member types, compression or codecs`);
+        // default: (region) => member types; compression and codecs: codecs by name, or (region) => codecs; scenes: the scene contract
+        if (code.default === undefined && code.compression === undefined && code.codecs === undefined && code.scenes === undefined) throw new Error(`${manifest.code} must export a default function (region) => member types, compression, codecs or scenes`);
         if (code.default !== undefined && typeof code.default !== 'function') throw new Error(`${manifest.code}: the default export must be a function: (region) => member types`);
         if (code.default) memberTypes = await code.default(region);
         if (code.compression !== undefined) {
@@ -275,6 +277,11 @@ async function loadGameFolderSpans(folder: string, region: string, options: Game
             codecs = typeof code.codecs === 'function' ? await code.codecs(region) as Record<string, ViewCodec> : code.codecs as Record<string, ViewCodec>;
             for (const [name, codec] of Object.entries(codecs)) if (typeof codec?.decode !== 'function') throw new Error(`${manifest.code}: codecs.${name} must be a view codec ({ decode, encode })`);
         }
+        if (code.scenes !== undefined) {
+            scenes = typeof code.scenes === 'function' ? await code.scenes(region) : code.scenes;
+            // A function may return nothing: the game has no scenes in this region
+            if (scenes !== undefined) checkScenes(scenes, manifest.code);
+        }
     }
 
     const patchesDir = join(folder, 'patches', region);
@@ -282,6 +289,7 @@ async function loadGameFolderSpans(folder: string, region: string, options: Game
     warnFileTypes(folder, region, game.module.fileTypes);
     if (compression) game.module.compression = compression;
     if (codecs) game.module.codecs = codecs;
+    if (scenes) game.module.scenes = scenes;
     return { ...game, folder, patchesDir: existsSync(patchesDir) ? patchesDir : undefined };
 }
 

@@ -48,6 +48,7 @@ New project: 01, 03, 04, 05, then the topic pages as you reach them. Old reposit
 | [17 Game folders](17-game-folders.md) | The game is a folder with `game.json` in `gaia-games`, not a repository of its own |
 | [18 Agent prompts](18-agent-prompts.md) | You are a person who starts agents: project instructions, and prompts for mapping and audits |
 | [19 Code pages](19-code-pages.md) | You write or check a page in `docs/code/` |
+| [20 Scenes](20-scenes.md) | A game should show its scenes in the map viewer, or you rename a scene command or a table that `types/scenes.mjs` names |
 
 ## The database
 
