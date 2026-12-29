@@ -175,6 +175,7 @@ For the packages here and the games of gaia-games. Mapping agents do not do this
    - `**Changed:**` begins a line about what they have to do: renamed labels (how many, and that `aliases.json` lists them), another `minCore`, an export that works differently.
    - Leave out what the release adds itself: which region does not pass the byte-exact test yet.
    - Check every claim against the map or the code, not against the commit subject. "All" and "in full" need a number that says so.
+   - `npm run release:notes` and the release refuse words of the mapping work in that text (milestone ids such as `M4`, `audit`, `wrong` counts, request and feedback ids, `gate`), and the release stops on a warning of a test that the game's `metrics/<game>/<region>.warnings.json` does not have: that is the game agent's to repair or accept first.
 4. **Read the README** of the package or game, which npm shows. Its state must be true for this version; for a game compare the line `**State:**` with the metrics.
 5. **Propose the version:** patch for repairs; minor for anything new, and for renamed labels; major when people have to change their code or patches and nothing helps them do it. Below 1.0.0, minor stands for major too.
 6. **Check:** `npm run release:notes <name>` shows your text. In gaia-games also `npm run check`. Reports of a game whose README or changelog changed are outdated until they are measured again: the release does that by itself.

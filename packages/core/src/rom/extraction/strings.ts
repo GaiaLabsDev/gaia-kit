@@ -1,3 +1,4 @@
+import { warn } from '../../utils/log';
 import { RomDataReader } from './reader';
 import { 
   Address, 
@@ -35,7 +36,7 @@ export class StringReader {
     const key = `${type}:${byte}`;
     if (StringReader._nullSlots.has(key)) return;
     StringReader._nullSlots.add(key);
-    console.warn(`Warning: ${type} byte ${byte.toString(16).toUpperCase().padStart(2, '0')} at ${location.toString(16).toUpperCase().padStart(6, '0')} has a null slot in its map; written as [${byte.toString(16).toUpperCase().padStart(2, '0')}]`);
+    warn(`Warning: ${type} byte ${byte.toString(16).toUpperCase().padStart(2, '0')} at ${location.toString(16).toUpperCase().padStart(6, '0')} has a null slot in its map; written as [${byte.toString(16).toUpperCase().padStart(2, '0')}]`);
   }
 
   /**

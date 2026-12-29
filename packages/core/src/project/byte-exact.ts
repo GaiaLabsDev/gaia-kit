@@ -14,6 +14,7 @@ import { ChunkFile } from '../types/files';
 import { saveFileAsBinary } from '../utils/file';
 import { assertExtractComplete } from './extract-state';
 import { span } from '../utils/timing';
+import { quietRepeats } from '../utils/log';
 
 /** File type given to files that the copy of the mapping takes with their header */
 const RAW_FILE_TYPE = 'ByteExactRaw';
@@ -129,7 +130,8 @@ async function pinnedSources(module: DbGameRomModule, options: ByteExactTestOpti
     let sources = await DbRootUtils.applyFolder(root, extractedPath);
     if (mapping) {
         console.log('Byte-exact test: reads the asm from the ROM a second time, in memory. The extracted asm is made for reading, and leaves out what byteExact.json lists');
-        const fromRom = span('extract again in memory', () => readExactSources(original, pinnedRoot(), root));
+        // the same ROM and map as the extraction before it: a warning it printed is not printed again
+        const fromRom = span('extract again in memory', () => quietRepeats(() => readExactSources(original, pinnedRoot(), root)));
         const names = new Set(fromRom.map(file => file.name));
         sources = [...sources.filter(file => !file.textData && !names.has(file.name)), ...fromRom];
     }
