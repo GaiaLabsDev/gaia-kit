@@ -10,7 +10,7 @@ Rules for AI agents. **Run `npm start` first.** It says where your task belongs,
 | **Change or repair a tool,** or its guide | Here: [Change the tools](#change-the-tools) |
 | **Take a request** of a mapping agent | Here: [Requests](#requests), then [Change the tools](#change-the-tools) |
 | **Prepare a release** of a package or a game: its text, its README, the version to propose | Here: [Prepare a release](#prepare-a-release) |
-| **Set up the Mesen MCP server** (GaiaMesen), for you or a mapping agent | [03, The Mesen MCP server](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#the-mesen-mcp-server): one server per game, started in gaia-games |
+| **Set up the Mesen MCP server** (GaiaMesen), for you or a mapping agent | [03, The Mesen MCP server](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#the-mesen-mcp-server): one server per game, started in gaia-games. Download: [GaiaMesen releases](https://github.com/GaiaLabsDev/GaiaMesen/releases) ([latest](https://github.com/GaiaLabsDev/GaiaMesen/releases/latest)); tool reference: [MCP_README.md](https://github.com/GaiaLabsDev/GaiaMesen/blob/master/MCP_README.md#tool-reference) |
 | **Find out how something works** | [The mapping guide](packages/core/docs/rom-mapping/README.md), [the commands](packages/analysis/AGENTS.md), [patches](packages/core/docs/patch-development.md). Then the source |
 
 If the guide and the code disagree, the code is right, and the guide is a bug to repair.

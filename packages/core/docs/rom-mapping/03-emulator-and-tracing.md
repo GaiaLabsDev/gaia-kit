@@ -4,7 +4,13 @@ Runtime evidence settles what static reading cannot: whether the ROM boots, what
 
 ## The Mesen MCP server
 
-Use **GaiaMesen** 0.7.0 or later, and 0.9.0 or later for the [code tools](#read-code-with-the-server). Until 0.9.0 is released it is in the local build (below). It needs the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0): `dotnet --list-runtimes` shows a `Microsoft.NETCore.App 10.x` line. Tool reference: `MCP_README.md` of GaiaMesen.
+Use **GaiaMesen** 0.10.0 or later. 0.9.x has every tool but those of [playthrough mapping](#playthrough-mapping); below 0.9.0 the [code tools](#read-code-with-the-server) are missing too, and 0.7.0 is the oldest that works at all. It needs the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0): `dotnet --list-runtimes` shows a `Microsoft.NETCore.App 10.x` line.
+
+| Where | What |
+|---|---|
+| [GaiaMesen releases](https://github.com/GaiaLabsDev/GaiaMesen/releases) | Every version, with its zips and `SHA256SUMS.txt`. [The latest release](https://github.com/GaiaLabsDev/GaiaMesen/releases/latest) is the one to download |
+| [MCP_README.md](https://github.com/GaiaLabsDev/GaiaMesen/blob/master/MCP_README.md) | Setup for each MCP client, troubleshooting, and the [tool reference](https://github.com/GaiaLabsDev/GaiaMesen/blob/master/MCP_README.md#tool-reference) with every parameter |
+| [MCP_MIGRATION.md](https://github.com/GaiaLabsDev/GaiaMesen/blob/master/MCP_MIGRATION.md) | What each version added: TAS tools 0.7.0, expansion chips 0.8.0, code tools 0.9.0, playthrough mapping 0.10.0 |
 
 **Old setups to replace.** A path with `mesen2-mcp` or `net8.0` in it, or a server whose results go into a `gaia-*-baserom` folder, is an old setup. The `mesen2-mcp` builds target .NET 8, and one of their folders (`net8.0/win-x64`) holds a stale version. GaiaMesen builds to `net10.0`; there is no `net8.0` GaiaMesen build.
 
@@ -14,8 +20,10 @@ Either one works. The DLL path is the first argument of the configuration below.
 
 | From | Steps | DLL path |
 |---|---|---|
-| A release | Download `GaiaMesen-MCP-<version>-win-x64.zip` from the [GaiaMesen releases](https://github.com/GaiaLabsDev/GaiaMesen/releases/latest). Unblock it (right click, Properties, Unblock), extract it to `C:/Tools/GaiaMesen-MCP-<version>`, never to Downloads or a temp folder. The zip holds one `gaiamesen-mcp` folder. To update, extract the next version to its own folder and change the path | `C:/Tools/GaiaMesen-MCP-<version>/gaiamesen-mcp/MesenMcpHost.dll` |
-| The local build | The checkout `C:/Work/GaiaMesen`, built by User (`MCP_README.md`, "Building from source"). Use it to get a fix before its release | `C:/Work/GaiaMesen/McpHost/bin/Release/net10.0/MesenMcpHost.dll` |
+| A release | Download `GaiaMesen-MCP-<version>-win-x64.zip` from [the latest release](https://github.com/GaiaLabsDev/GaiaMesen/releases/latest). Unblock it (right click, Properties, Unblock), extract it to `C:/Tools/GaiaMesen-MCP-<version>`, never to Downloads or a temp folder. The zip holds one `gaiamesen-mcp` folder. To update, extract the next version to its own folder and change the path | `C:/Tools/GaiaMesen-MCP-<version>/gaiamesen-mcp/MesenMcpHost.dll` |
+| The local build | The checkout `C:/Work/GaiaMesen`, built by User (`MCP_README.md`, "Building from source"). Use it to get a fix before its release. Its source version is `C:/Work/GaiaMesen/mcp-version.txt` | `C:/Work/GaiaMesen/McpHost/bin/Release/net10.0/MesenMcpHost.dll` |
+
+Which zip: the server is `GaiaMesen-MCP-<version>-<platform>.zip`, with `win-x64` for Windows, `osx-arm64` or `osx-x64` for macOS (Apple Silicon or Intel), `linux-x64` or `linux-arm64` for Linux. The zips without `MCP` (`GaiaMesen-<version>-...`) are the desktop emulator, not the server. On macOS and Linux the server also needs SDL2, and on macOS the quarantine flag removed (`xattr -dr com.apple.quarantine <folder>`): `MCP_README.md`, "Installation".
 
 Do not build, pull or switch the branch of `C:/Work/GaiaMesen` yourself: other agents run its DLLs, and a build fails while a server holds them. A change to GaiaMesen is a [request](#report-a-problem-or-ask-for-a-tool).
 
@@ -35,7 +43,7 @@ Each game gets its own server entry, with two folders of that game in `local/<ga
 `npm run new` makes the folders, and `npm run local <game> -- --init` makes those that are missing. `npm start <game>` prints the entry of the game with its paths filled in, to ask User for. The configuration for iog, with the local build (in a release setup only the DLL path differs):
 
 ```json
-"GaiaMesen MCP (IOG)": {
+"GaiaMesen-MCP-Iog": {
   "command": "dotnet",
   "args": [
     "C:/Work/GaiaMesen/McpHost/bin/Release/net10.0/MesenMcpHost.dll",
@@ -45,7 +53,7 @@ Each game gets its own server entry, with two folders of that game in `local/<ga
 }
 ```
 
-It goes under `mcpServers` of the client's configuration. Use forward slashes and absolute paths. In Claude Code, add it from `C:/Work/gaia-games` with `claude mcp add-json --scope local "GaiaMesen MCP (IOG)" '<the object above>'`, so that it is not committed. Restart the client, or reload its MCP servers, after every change.
+It goes under `mcpServers` of the client's configuration. Use forward slashes and absolute paths. In Claude Code, add it from `C:/Work/gaia-games` with `claude mcp add-json --scope local "GaiaMesen-MCP-Iog" '<the object above>'`, so that it is not committed. Restart the client, or reload its MCP servers, after every change.
 
 `"env": { "MESEN_MCP_DEBUG": "1" }` is optional. It writes the server's debug log to stderr, which the client shows in its MCP log. Leave it out until you need to see why the server fails or hangs.
 
@@ -57,12 +65,14 @@ Call `get_capabilities` before the first use in a session, and after every chang
 
 | Field | Expect |
 |---|---|
-| `serverVersion` | 0.9.0 or later for the code tools, 0.7.0 at least. Older, or no such field: an old setup, see above |
+| `serverVersion` | 0.10.0 or later. 0.9.x lacks `mapping_session` and the other tools of [playthrough mapping](#playthrough-mapping); below 0.9.0 the code tools are missing too. Older than 0.7.0, or no such field: an old setup, see above |
 | `baseDirectory` | The folder of the DLL you configured |
 | `resultsDir` | The results folder of your game, `resultsDirCloudSynced` false |
 | `libDirs` | The lib folder of your game, after the server's own `lua/lib` |
 
 Then `self_test`, and `list_recipes` to see the recipes of your game's kit. A server that does not start: run the `dotnet` command of the configuration by hand in PowerShell, and read the troubleshooting table of `MCP_README.md`.
+
+**Is it the newest?** Compare `serverVersion` with the tag of [the latest release](https://github.com/GaiaLabsDev/GaiaMesen/releases/latest) (`v0.10.0` is 0.10.0). For the local build (`baseDirectory` in `C:/Work/GaiaMesen`), compare it with `C:/Work/GaiaMesen/mcp-version.txt` too: a lower `serverVersion` means the build is older than its source. A tool of the tool reference that your session does not list is the same sign. Either way, tell User the two versions and go on with the tools you have: User updates the build or the release folder and the entry, and you do not.
 
 ### Use it
 
@@ -83,6 +93,11 @@ Then `self_test`, and `list_recipes` to see the recipes of your game's kit. A se
 | Fields of a record or table, widths, pointers | `get_addressing_stats` |
 | What a DMA loads (tiles, tilemap, mode 7, palette) | `run_recipe {name: "dma_census"}`, `get_dma_state` |
 | Try a change of code in memory | `assemble` |
+| The code that runs from one place to another | `trace_between {startPc, stopPc, path}`: a trace file from the first to the second, with no breakpoints to set by hand |
+| Go back and try again | `save_state_file` / `load_state_file` (a state is bound to its ROM), `rewind {frames}` |
+| The RAM byte behind something on screen (HP, the scene, a menu) | `ram_search_start`, then `ram_search_filter` after each change (`increased`, `changed`, `equal` ...), `ram_search_list`; `watch_set` and `watch_sample` to follow the candidates frame by frame. Then name it in `mnemonics.json` |
+| Code of an expansion chip (SA-1, Super FX, DSP, Cx4) | `get_coprocessor_info`; `cpuType` on `get_emulator_state`, `step_instruction`, `set_breakpoints`, `disassemble` (`MCP_README.md`, "Expansion chips") |
+| A play recorded as evidence, cut by scene | `mapping_session`, `load_mapping_bundle`, `get_segment_facts`, `get_naming_candidates` ([below](#playthrough-mapping)) |
 
 In Brain Lord `emu.setInput` inside a `run_script` did not reach the game, while `play_input` did. RS1 uses `emu.setInput` inside an `inputPolled` event callback in test-runner mode (`play-probe.mjs`). If input seems dead, try the other way before you doubt the game.
 
@@ -94,14 +109,14 @@ In Brain Lord `emu.setInput` inside a `run_script` did not reach the game, while
 
 | Milestone | Mesen server | Commands |
 |---|---|---|
-| M0 Set up | `get_capabilities` (`serverVersion` 0.9.0 or later), `load_rom` | `npm start <game>` (prints the server entry and the firmware the chip needs), `npm run new` |
+| M0 Set up | `get_capabilities` (`serverVersion` 0.10.0 or later), `load_rom` | `npm start <game>` (prints the server entry and the firmware the chip needs), `npm run new` |
 | M1 Boots | `load_rom`, `list_firmware` / `install_firmware` (DSP-1, ST010 and the like), `load_gaia_db`, `self_test`, `take_screenshot`, `compare_runs` of the original and the rebuilt ROM | `npm run milestone <game> <region> boots -- --evidence="..."` |
-| M2 Researched | `list_recipes`, `run_recipe warp` where the kit has it, `take_screenshot` | `npm run milestone ... researched` |
-| M3 Traced | `reset_cdl`, `run_recipe census_pc` / `exec_coverage`, `save_cdl` | `npm run trace` |
+| M2 Researched | `list_recipes`, `run_recipe warp` where the kit has it, `take_screenshot`; `mapping_session` without a pack names the likely scene variables (`variableCandidates`) | `npm run milestone ... researched` |
+| M3 Traced | `reset_cdl`, `run_recipe census_pc` / `exec_coverage`, `save_cdl`; or `mapping_session` start and stop, which writes a `.gmap` | `npm run trace` (a `.cdl` or a `.gmap`) |
 | M4 Code reached | `load_gaia_db`, `get_gaia_asm`, `trace_code`, `disassemble`, `get_run_facts` | `npm run census -- <log> --resolve`, `blocks --dry-run` |
 | M5 Typed | `get_addressing_stats`, `run_recipe dma_census`, `get_dma_state` | `npm run render`, `npm run audit -- --sanity` |
-| M6 Linked | `get_run_facts` (entry points and jump targets), `set_breakpoints` on a table | `npm run metrics` ("nothing refers to") |
-| M7 Named, M8 Documented | `get_gaia_asm` to read | `names`, `merge`, `review` |
+| M6 Linked | `get_run_facts` (entry points and jump targets), `set_breakpoints` on a table | `npm run metrics` ("nothing refers to"), `npm run bundles -- <folder> --help-wanted` (Code no trace ran yet: what to play next) |
+| M7 Named, M8 Documented | `get_gaia_asm` to read; `get_naming_candidates` (routines and RAM used in one scene only) | `names`, `merge`, `review` |
 | M9 Finished, P1, P2 | `compare_runs`, spot-checks with `play_input` | `npm run port`, `npm run milestone ... finished` / `differences` |
 
 Do not write a script of your own for any of these: each one so far guessed what the tool knows.
@@ -122,6 +137,33 @@ What each tool gives is a reading or a candidate, never evidence by itself ([AGE
 ### What a DMA loads
 
 `run_recipe {name: "dma_census", frames: 600}` during a scene load, a menu or a battle logs every DMA and says what it carries, from the PPU registers: BG tiles with the bpp of that layer in the current mode, a BG tilemap, sprite tiles, the mode 7 map or tiles, palette, OAM, or WRAM. Each transfer gives its source as `prgOffset` (or `wram` when it was unpacked first, [11](11-compression.md)), its size, the VRAM word address and the first bytes; repeats are counted. A tilemap with `linearTilemapShare` near 1 counts its tile numbers up one by one: a bitmap-like screen. Where several uses match the same VRAM (sprite tiles at the place of BG tiles), the others are in `alsoMatches`. Why: it gives the file, its size and its view at once ([10, Finding assets](10-files-graphics-audio.md#finding-assets)). The class is a candidate: look at the file with `npm run render` before you type it. Arguments: `maxEvents`, `sample`, `vramOnly`.
+
+### Playthrough mapping
+
+GaiaMesen 0.10.0 records what a play reached into a **mapping bundle** (`.gmap`): the code/data log of the session, cut into segments where the scene or the menu changes, and per segment the code and data first seen, the routines that ran with call counts, the work RAM read and written, the DMA transfers, the indirect jumps with the tables they read through, and a `taint` where cheats, a memory write or the debugger had a hand in it. Offsets and counts only, no ROM bytes. Players' desktop GaiaMesen records the same bundles; with a gaia-games checkout they land in `local/<game>/sessions/` (ignored by git). Reference: `MCP_README.md`, "Playthrough mapping".
+
+**Record one yourself.** After `load_rom` and `load_gaia_db`:
+
+```
+mapping_session {action: "start"}
+play_input / play_input_file / advance_frame ...      play boot, the title, a scene
+mapping_session {action: "stop"}                      -> the .gmap path, in local/<game>/sessions/
+```
+
+Drive the game with input. `write_memory`, `write_word` and `assemble` with `write: true` taint the segment (`memoryWrite`), and what a tainted segment ran first is left out of the evidence. A state load starts a new segment, so playing from save states is fine.
+
+**Make it evidence:** `npm run trace -- local/<game>/sessions/<file>.gmap --game=<game> --region=<region>`, as for a `.cdl` ([Code/data log](#codedata-log)); no `--what` is needed. `census` takes a bundle the same way and keeps a label at each pointer table that an indirect jump of the session read through. A bundle of another ROM is refused by its SHA-1.
+
+**Read what bundles add up to.** `npm run bundles -- local/<game>/sessions` lists the sessions, their segments (`scene=12`, the longest first), the code they ran and the jump tables; `--help-wanted` lists the Code parts that no trace and no bundle ran, the largest first: what to play next (gaia-analysis `AGENTS.md`, "bundles"). In the server:
+
+| Need | Tool |
+|---|---|
+| A bundle's log in the server, for `get_run_facts` and `get_addressing_stats` | `load_mapping_bundle {path}` (`merge: false` replaces the current log) |
+| What one scene ran: routines with names, RAM read and written, DMA | `get_segment_facts {label: "scene=12"}` or `{segment: <index>}` |
+| One log of many sessions, with how many sessions ran each byte (2 or more: support) | `merge_mapping_bundles {folder, out: "<file>.cdl"}`, then `npm run trace` of that `.cdl` |
+| Candidates for names: routines and RAM used under one value of a scene variable only, or just before an event | `get_naming_candidates {folder}`. Read each routine before you name it |
+
+**The pack** of a game is `games/<game>/regions/<region>/mapping.json` (schema `schema/v1/mapping.schema.json`; Illusion of Gaia us is the example): the work RAM that marks the moment of play (`segments`: the scene, the menu), changes worth a note (`events`: HP down, an item gained) and RAM to keep at the end of each segment (`watches`), each with its name from `mnemonics.json`. Without a pack a session is cut every 5 minutes, and the bundle's manifest lists `variableCandidates`: work RAM that changed rarely and mostly around loads, the likely scene and mode variables. Check them with `ram_search` and the code that writes them, then name them in `mnemonics.json`. A pack is a hand edit; try a draft with `mapping_session {action: "start", pack: "<path of the draft>"}` before you commit it, and `npm run check` validates it. Players get a pack through `mapping/index.json` (`npm run mapping:index`), which is not in your folders: name the new pack in your commit message.
 
 ### Report a problem or ask for a tool
 

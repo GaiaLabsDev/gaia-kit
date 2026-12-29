@@ -54,7 +54,7 @@ export const MILESTONES: Record<MilestoneId, MilestoneInfo> = {
     M1: { name: 'Boots', check: 'the rebuilt ROM boots in Mesen to the title or the first input screen, recorded with npm run milestone ... boots',
         tools: ['load_rom', 'list_firmware', 'install_firmware', 'self_test', 'take_screenshot', 'compare_runs'],
         steps: [
-            'On the Mesen server: get_capabilities (serverVersion 0.9.0 or later), load_rom with the ROM of .env.local, load_gaia_db, self_test',
+            'On the Mesen server: get_capabilities (serverVersion 0.10.0 or later; the latest is on github.com/GaiaLabsDev/GaiaMesen/releases/latest), load_rom with the ROM of .env.local, load_gaia_db, self_test',
             'Run to the title or the first input screen; take_screenshot. A chip that needs firmware: list_firmware, install_firmware',
             'compare_runs of the original and the rebuilt ROM (local/<game>/rebuilt/<region>) from power-on',
             'npm run milestone <game> <region> boots -- --evidence="<what you saw, the screenshot path>"',
@@ -67,11 +67,12 @@ export const MILESTONES: Record<MilestoneId, MilestoneInfo> = {
             'npm run milestone <game> <region> researched -- --evidence="walkthrough/research.md, <n> scenes"',
         ] },
     M3: { name: 'Traced', check: 'a log kept with npm run trace that covers boot, the title and one gameplay scene: traces >= 1, executed code bytes > 0',
-        tools: ['reset_cdl', 'run_recipe census_pc', 'run_recipe exec_coverage', 'save_cdl', 'npm run trace'],
+        tools: ['reset_cdl', 'run_recipe census_pc', 'run_recipe exec_coverage', 'save_cdl', 'mapping_session', 'npm run trace'],
         steps: [
             'Type no code by reading before this log: census types what ran, and the boot code comes with it (guide 04, "Order of work")',
             'reset_cdl, play boot, the title and one gameplay scene, save_cdl into local/<game>/mesen/raw',
             'npm run trace -- <log.cdl> --game=<game> --region=<region> --what="boot, title, first scene"',
+            'Or record it as a playthrough: mapping_session start, play, mapping_session stop, then npm run trace -- local/<game>/sessions/<file>.gmap --game=<game> --region=<region> (guide 03, "Playthrough mapping")',
         ] },
     M4: { name: 'Code reached', check: '0 executed bytes outside Code, the vectors in config.json that the CPU takes are labels, audit --sanity called-hex 0',
         tools: ['npm run census', 'load_gaia_db', 'get_gaia_asm', 'trace_code', 'get_run_facts'],
@@ -93,7 +94,7 @@ export const MILESTONES: Record<MilestoneId, MilestoneInfo> = {
             'get_run_facts: the entry points and jump targets the log saw that the map does not link yet',
         ] },
     M7: { name: 'Named', check: 'named >= {named} % of the labels, with a name that is not generated',
-        tools: ['npm run names', 'get_gaia_asm', 'npm run audit -- --suspects'],
+        tools: ['npm run names', 'get_gaia_asm', 'get_naming_candidates', 'npm run audit -- --suspects'],
         steps: [
             'Name what you read, with a names spec (guide 14); the most referenced unnamed labels first',
             'After names from another region: npm run audit -- --game=<game> --region=<region> --suspects',
