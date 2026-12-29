@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-29)
 
 - `metrics` has new rules for Named: labels inside a named routine or table count through it, and a name counts as generated only when it is a type name of core or of the game, a placeholder word (`func`, `sub`, `unk`, `data`) or a list form, followed by an address
 - `metrics` shows Documented in three parts, code, data and files, and the report has them as `documented.parts`
