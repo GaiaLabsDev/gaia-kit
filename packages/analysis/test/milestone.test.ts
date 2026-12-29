@@ -89,6 +89,12 @@ describe('a region that extends another', () => {
         assert.deepEqual(at(port({ disputed: 314 })), ['M0', 'P1']);
         assert.match(rungsOf(port({ disputed: 314 }), 'port')[1].now, /314 bytes disputed/);
     });
+    test('iog-F11: routines that port finds similar do not hold P1 back, and the count stays visible', () => {
+        const p1 = rungsOf(port({ similar: 1 }), 'port')[1];
+        assert.equal(p1.ok, true);
+        assert.match(p1.now, /0 name\(s\) mean something else in the base \(1 the same through Similar\)/);
+        assert.doesNotMatch(rungsOf(port({}), 'port')[1].now, /Similar/);
+    });
     test('P2 is recorded, then M7 to M9 as in the base', () => {
         assert.deepEqual(at(port({})), ['P1', 'P2']);
         assert.deepEqual(at(port({ evidence: { differences: { date: 'd', evidence: 'plans/differences.md' } } })), ['M8', 'M9']);

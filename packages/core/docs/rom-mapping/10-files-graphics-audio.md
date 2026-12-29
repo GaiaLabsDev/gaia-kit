@@ -181,6 +181,8 @@ Some loaders find a record by walking the ones before it: the Quintet sound effe
 
 The rebuild places the files back to back in the order of their original place, so files.json may group them by scene or anything else. A file of a project that files.json does not list joins the chain whose entries share its folder (`<group>/<scene>`, such as `sfx/`), after the listed ones and by name, so `sfx/sfx34.sfx` becomes the next record the loader reaches. In HiROM the chain keeps to the half of a bank set by `upper` (unset: the half it was in) and goes on in the same half of the next bank; a record across that end is written `split`. In LoROM it runs straight on. The loader takes the chain's start from the label of its first file: make its immediates labels in labels.json (`LDX #$&sfx00` / `LDA #$^sfx00`). Set `chain` and `upper` with the `file` operation of `blocks` (`{ "op": "file", "name": "sfx00", "chain": "sfx", "upper": false }`, one per record); it refuses a chain whose files, in the order of their start, do not lie back to back.
 
+`metrics` follows a chain as the loader does: a file behind one that is reached counts as reached (Accuracy), and a file behind one that a documented unit refers to counts as documented through its file type note (Documented D2, [04](04-workflow-and-gates.md#documented), iog-F14). So the loader and the first file need the label, the note and the comments; the files after it need only the note of their file type. Neither needs a marker of its own: `chain` is the one way to say that a loader walks on from a file.
+
 A chain also keeps data together that is reached from one origin, even when no loader walks it: RS1's 356 map streams fill $16:8000-$17:FFFF and are found by 16-bit offsets from $16:8000. As a chain they stay in two banks in a free layout, and the blocks of offsets name their [origin](08-references-and-banks.md#tables-of-offsets).
 
 ## Tables of offsets and sizes
@@ -196,7 +198,7 @@ Its `SoundOffset32` is a big-endian offset from the start of the table, counted 
 
 ## Sound
 
-- **Quintet list:** sizes and data one after another: one files.json entry per record, type with `header: -2`, and a `chain` (see above). Illusion of Gaia's baserom reads them through a table of pointers instead (`SFXTable.patch.asm`), so its records are plain files.
+- **Quintet list:** sizes and data one after another: one files.json entry per record, type with `header: -2`, and a `chain` (see above). Illusion of Gaia's map has them as a chain too (`sfx`, `upper: false`); the old baserom read them through a table of pointers (`SFXTable.patch.asm`) instead, which is no reason to leave the chain out.
 - **Other engines:** read the upload code. Separate driver, sample directory, samples (BRR: 9 bytes per block), sequences and instrument data. Give each a file type.
 - Pointers may be linear, not SNES addresses. RS1 subtracts `$28000` to get the file offset.
 

@@ -9,7 +9,7 @@ import { addOnlyRefusal, merge } from '../src/notes/merge.ts';
 import { runCheck } from '../src/notes/merge-check.ts';
 import { TransformGuard, literalOfKey, parseRule } from '../src/notes/transform-guard.ts';
 import { blockNameOfFile, detectBankDetailed, loadDbStartLookup, shellDamage } from '../src/lib/notes-common.ts';
-import { makeProject, projectAt, quiet, readNotes, snapshotNotes, writeJson, writeText } from './helpers.ts';
+import { addNotes, makeProject, projectAt, quiet, readNotes, snapshotNotes, writeJson, writeText } from './helpers.ts';
 
 const run = (root: string, spec: object, dryRun = false, addOnly = false) => {
     const path = writeJson(root, 'spec.json', spec);
@@ -342,5 +342,45 @@ describe('text a shell changed (terranigma-F8, rs1-F7)', () => {
         assert.equal(shellDamage('C:/Program Files/Git/usr/bin/bash.exe0'), 'C:/Program Files/Git/usr/bin/bash.exe');
         assert.equal(shellDamage('stores $7F0018 and A/X/Y; see bin/sprites.bin and $0000'), null);
         assert.equal(shellDamage('the pointer table in bank $0E, one entry per room'), null);
+    });
+});
+
+describe('a part note in another bank file than its file (iog-F12)', () => {
+    const setUp = (root: string) => {
+        writeText(root, 'extracted/engine/fade_like.asm', '?BANK 00\n\nFadeLike {\n    RTL                      ; {60010}\n}\n');
+        addNotes(root, 'partNotes', 9, { FadeLike: 'Fades the palette in.', Other: 'stays in bank09' });
+    };
+
+    test('a merge of the same text moves it to the bank of the file; the dry run says so and writes nothing', () => {
+        const p = makeProject();
+        try {
+            setUp(p.root);
+            const before = snapshotNotes(p.root);
+            const spec = { 'engine/fade_like.asm': { partNotes: { FadeLike: 'Fades the palette in.' } } };
+            const dry = run(p.root, spec, true);
+            assert.equal(dry.value.ok, true, dry.value.errors.join('\n'));
+            assert.match(dry.out, /part note 'FadeLike' moves from bank09 to bank00, the bank of its file/);
+            assert.match(dry.out, /parts \+0 ~1 -0 =0/);
+            assert.deepEqual(dry.value.notesFilesChanged.map(f => f.replace(/\\/g, '/').split('/').pop()), ['bank00.json', 'bank09.json']);
+            assert.equal(snapshotNotes(p.root), before);
+
+            const r = run(p.root, spec).value;
+            assert.equal(r.ok, true, r.errors.join('\n'));
+            assert.equal(readNotes(p.root, 'partNotes', 0).FadeLike, 'Fades the palette in.');
+            assert.deepEqual(readNotes(p.root, 'partNotes', 9), { Other: 'stays in bank09' });
+            const c = quiet(() => runCheck(projectAt(p.root), {})).value;
+            assert.equal(c.errors.some(e => /FadeLike/.test(e)), false, c.errors.join('\n'));
+        } finally { p.cleanup(); }
+    });
+
+    test('a new text moves it too', () => {
+        const p = makeProject();
+        try {
+            setUp(p.root);
+            const r = run(p.root, { 'engine/fade_like.asm': { partNotes: { FadeLike: { add: 'Waits for vblank.' } } } }).value;
+            assert.equal(r.ok, true, r.errors.join('\n'));
+            assert.equal(readNotes(p.root, 'partNotes', 0).FadeLike, 'Fades the palette in. Waits for vblank.');
+            assert.equal(readNotes(p.root, 'partNotes', 9).FadeLike, undefined);
+        } finally { p.cleanup(); }
     });
 });

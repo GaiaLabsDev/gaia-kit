@@ -183,7 +183,7 @@ Key order and formatting (sorted keys, 4-space indent) are done by the save help
 - Comment text must be one line, must not contain `{digits}`, and warns when longer than 160 characters or when it matches a `db-us/transforms.json` pattern.
 - Two entries in one spec may not set the same key.
 - The transform guard (see [Transform guard](#transform-guard)): a part note on a label that a multi-line `transforms.json` key names, a comment on a line a multi-line rule would stop matching, and note or comment text that contains a literal a single-line rule rewrites are errors. A part note written for the new name of a rename rule is stored under the old name (warning).
-- Warning: a part note whose label already lives in a different bank than the file resolves to is written to the existing bank.
+- A part note stored in another bank file than the one its file resolves to moves to that bank (`part note 'X' moves from bank09 to bank00, the bank of its file`), also when the spec gives the same text: the engine looks it up in the bank of its file.
 
 **After writing:** `merge` reloads `notes/` from disk and confirms every set is present with the exact text, every removal is gone, and no key exists in more than one bank file.
 
