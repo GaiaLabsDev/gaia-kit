@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 (2026-12-29)
+
+- `merge --check` reports a part note stored in another bank than its label's file as an error and exits 1
+
 ## 0.4.0 (2026-12-28)
 
 - **Changed:** needs Node 24 or later, as `@gaialabs/core` already does.
