@@ -36,7 +36,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 
 | Property | Meaning |
 |---|---|
-| `extension` | Must be unique: the rebuild finds the type by it |
+| `extension` | Must be unique: the rebuild finds the type by it. Two types with one extension: every such file is read as the last of them, the files of the other lose their place, and the byte-exact test fails (`Unable to match ... rules: pinned layout`). `json` and `blocks` refuse it with `have the same extension` |
 | `type` | What the data is: one of the built-in [types](#types). Programs such as the ROM explorer sort and show files by it |
 | `compressed`, `compression` | Default for the type |
 | `header` | Bytes in front of the packed data that are kept as they are (`2` for the size of a Quintet tile map). `-2`: a 2-byte size word stands in front of the data, as in the Quintet sound list |

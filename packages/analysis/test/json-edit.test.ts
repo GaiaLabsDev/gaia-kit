@@ -237,6 +237,22 @@ describe('json: stringTypes', () => {
             strings.replace('["一", "ー", "x"]', '["一", "ー", "x", "口"]'));
     });
 
+    test('refuses a file type with the extension of another type: the rebuild would read its files as the new one (terranigma-R21)', () => {
+        const types = '{\n  "Packed": { "extension": "lzb", "type": "Binary" },\n  "PackedTilemap": { "extension": "lzs", "type": "Tilemap" }\n}\n';
+        const edits = (spec: Record<string, unknown>[], text = types) => {
+            const p = makeProject();
+            writeFileSync(join(p.project.dbDir, 'fileTypes.json'), text);
+            const e = new JsonEdits(p.project), errors: string[] = [], warnings: string[] = [];
+            try { for (const op of spec) e.apply(op, 'op', errors); e.finish(errors, warnings); return { errors, warnings }; } finally { p.cleanup(); }
+        };
+        const shared = edits([{ file: 'fileTypes', path: ['PackedScreenMap'], set: { extension: 'lzs', type: 'Tilemap' } }]);
+        assert.match(shared.errors.join('\n'), /PackedTilemap and PackedScreenMap have the same extension 'lzs': a rebuild reads every \.lzs file as PackedScreenMap/);
+        assert.deepEqual(edits([{ file: 'fileTypes', path: ['PackedScreenMap'], set: { extension: 'lzq', type: 'Tilemap' } }]), { errors: [], warnings: [] });
+        const before = edits([{ file: 'fileTypes', path: ['Other'], set: { extension: 'bin', type: 'Binary' } }], types.replace('"lzb"', '"lzs"'));
+        assert.deepEqual(before.errors, [], 'a pair that was there before is a warning');
+        assert.match(before.warnings.join('\n'), /already so before: fileTypes: Packed and PackedTilemap/);
+    });
+
     test('refuses a change of the top-level shape', async () => {
         for (const [op, re] of [
             [{ file: 'stringTypes', path: ['DialogString'], set: 'x' }, /would change from object to value/],
