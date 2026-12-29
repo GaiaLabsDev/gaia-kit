@@ -387,9 +387,19 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     // ---- data that a trace read: its read bytes, in a unit or file that fits its type, from a trace that ran only known code
     const reads: TraceReadResult[] = [], wasRead = new Uint8Array(size);
     for (const t of input.reads ?? []) {
-        let unknown = 0, first = -1;
-        for (const [from, to] of t.executed) for (let at = from; at < Math.min(to, size); at++) if (!isCode[at] || !map.typed[at]) { unknown++; if (first < 0) first = at; }
-        if (unknown) { reads.push({ trace: t.name, counted: false, bytes: 0, why: `it ran ${unknown} bytes that the map does not have as code, the first at offset ${first}` }); continue; }
+        // a byte it ran counts as known when the extract prints an instruction there and the map types it
+        let notDecoded = 0, untyped = 0, first = -1;
+        for (const [from, to] of t.executed) for (let at = from; at < Math.min(to, size); at++) {
+            if (isCode[at] && map.typed[at]) continue;
+            if (!isCode[at]) notDecoded++; else untyped++;
+            if (first < 0) first = at;
+        }
+        if (notDecoded || untyped) {
+            const owner = map.owner[first] ? map.entries[map.owner[first] - 1] : null, where = owner ? `, in ${owner.name} (${owner.type})` : ', outside every part and file';
+            const what = [notDecoded ? `${notDecoded} that the extract does not print as instructions` : '', untyped ? `${untyped} in instructions of an entry that counts as raw (Binary, Unknown or a bare array)` : ''].filter(Boolean).join(' and ');
+            reads.push({ trace: t.name, counted: false, bytes: 0, why: `it ran ${notDecoded + untyped} bytes the map does not have as code: ${what}; the first at offset ${first} (${first.toString(16).toUpperCase().padStart(6, '0')})${where}` });
+            continue;
+        }
         reads.push({ trace: t.name, counted: true, bytes: 0, why: 'every byte it ran is code of the map' });
         for (const [from, to] of t.read) wasRead.fill(1, from, Math.min(to, size));
     }

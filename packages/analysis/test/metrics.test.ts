@@ -13,6 +13,7 @@ import { checkFiles } from '../src/metrics/files.ts';
 import { commentProblem, measureDocumented, namedInCodePart, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
+import { extractTypes } from '../src/metrics/extract-types.ts';
 import type { MapInput } from '../src/metrics/map.ts';
 import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, typeSizer } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
@@ -84,6 +85,45 @@ describe('Mapped', () => {
         assert.deepEqual([asBinary.mapped, asBinary.opaque], [64, 0xA00]);
         assert.deepEqual([asInput.mapped, asInput.opaque], [64 + 0xA00, 0]);
         assert.deepEqual(asInput.rawBlocks, []);
+    });
+});
+
+describe('what the extract reads with another type (evermore-R17, terranigma-R20, mariokart-F10, terranigma-F11)', () => {
+    const asm = [
+        'main {\n    RTS ; {0}\n}\n', 'binary_000004 #01020304\n', 'code_000008 {\n    RTS ; {8}\n}\n',
+        'blob #0102\n', 'script_000050 [\n  End <  >   ;00\n]\n', 'named_target [\n  End <  >   ;00\n]\n',
+        'calls [\n  Call < !script_000050 >   ;00\n  Call < !named_target >   ;01\n]\n',
+    ].join('\n');
+    const blocks = { g: { chunk: { parts: { main: { start: 0, end: 64, type: 'Code' }, blob: { start: 64, end: 128, type: 'Binary' }, calls: { start: 128, end: 134, type: 'Word' } } } } };
+    const measure = (types: Record<string, string>) => {
+        const dir = mkdtempSync(join(tmpdir(), 'gaia-extract-types-'));
+        try {
+            mkdirSync(join(dir, 'g'));
+            writeFileSync(join(dir, 'g', 'chunk.asm'), `-----\n\n${asm}`);
+            const tree = loadAsmTree(dir), base = input({ blocks, types }), map = buildMap(base);
+            const found = extractTypes(tree, map, new Map([['main', 0], ['blob', 64], ['calls', 128], ['named_target', 96]]), ['Script', 'Binary']);
+            return { found, before: map, after: buildMap({ ...base, extractTypes: found }) };
+        } finally { rmSync(dir, { recursive: true, force: true }); }
+    };
+
+    test('a routine after a types.json entry ends the entry where the extract ends it', () => {
+        const { found, before, after } = measure({ 4: 'Binary' });
+        assert.deepEqual(found.filter(x => x.type === 'Code'), [{ name: 'code_000008', at: 8, end: 64, type: 'Code' }]);
+        assert.equal(before.entries[before.owner[8] - 1].type, 'Binary', 'without it the entry ran to the end of the part');
+        assert.equal(after.entries[after.owner[8] - 1].type, 'Code');
+        assert.equal(after.entries[after.owner[5] - 1].type, 'Binary', 'the table itself stays what types.json says');
+        assert.equal(after.mapped - before.mapped, 56 + 16, 'and the script target of the next test');
+    });
+
+    test('a member type target inside Binary counts by the type of its generated label', () => {
+        const { found, before, after } = measure({});
+        assert.deepEqual(found, [{ name: 'script_000050', at: 80, end: 96, type: 'Script' }], 'not the named target: the extract does not show its type');
+        assert.equal(after.mapped - before.mapped, 16);
+        assert.equal(after.binary, before.binary - 16);
+    });
+
+    test('nothing where the map already has the type, or types.json says Binary at the target itself', () => {
+        assert.deepEqual(measure({ 8: 'Code', 80: 'Binary' }).found, []);
     });
 });
 
@@ -264,7 +304,7 @@ describe('Accuracy', () => {
         const stray = { name: 'us-stray.json', executed: [[0, 1], [60, 62]] as [number, number][], read: [[48, 50]] as [number, number][] };
         const left = evidence(asm, blocks, { 0: [0x60] }, { reads: [stray] });
         assert.deepEqual(left.at(48), [NOTHING]);
-        assert.deepEqual(left.reads, [{ trace: 'us-stray.json', counted: false, bytes: 0, why: 'it ran 2 bytes that the map does not have as code, the first at offset 60' }]);
+        assert.deepEqual(left.reads, [{ trace: 'us-stray.json', counted: false, bytes: 0, why: 'it ran 2 bytes the map does not have as code: 2 that the extract does not print as instructions; the first at offset 60 (00003C), outside every part and file' }]);
     });
 
     test('the typed table right after a call to a routine of inlineTables.json is referred to and reached; the call does not go on (robotrek-R8)', () => {
