@@ -247,8 +247,11 @@ export function matchUnits(from: PortSide, to: PortSide, opcodes: Opcodes, units
     return units.flatMap(u => found.get(u) ?? []);
 }
 
+/** The share of the same bytes from which a unit of the base is `similar` where it is compared (iog-F11: also metrics, P1) */
+export const SIMILAR = 0.5;
+
 /** The bytes in `[s, e)` that are the same at `t` in the other ROM, as a share */
-const likeness = (a: Uint8Array, s: number, e: number, b: Uint8Array, t: number): number => {
+export const likeness = (a: Uint8Array, s: number, e: number, b: Uint8Array, t: number): number => {
     let same = 0;
     for (let i = s; i < e; i++) if (b[t + i - s] === a[i]) same++;
     return e > s ? same / (e - s) : 0;
@@ -335,7 +338,7 @@ export function port(from: PortSide & { region: string }, to: PortSide & { regio
         if (!m) {
             let like = 0, best: number | null = null;
             for (const d of nearDeltas(units, matchOf, index)) { const l = likeness(from.rom, u.start, u.end, to.rom, u.start + d); if (l > like) { like = l; best = u.start + d; } }
-            add({ class: like >= 0.5 ? 'similar' : 'missing', what, base: `${u.name} (${u.type})`, from: u.start, to: like >= 0.5 ? best : null, detail: like >= 0.5 ? `${Math.round(like * 100)} % of the bytes are the same where its neighbours moved: read it` : 'not found: neither its bytes nor the same code where its neighbours moved' });
+            add({ class: like >= SIMILAR ? 'similar' : 'missing', what, base: `${u.name} (${u.type})`, from: u.start, to: like >= SIMILAR ? best : null, detail: like >= SIMILAR ? `${Math.round(like * 100)} % of the bytes are the same where its neighbours moved: read it` : 'not found: neither its bytes nor the same code where its neighbours moved' });
             unitItems.set(items.at(-1)!, u);
             return;
         }

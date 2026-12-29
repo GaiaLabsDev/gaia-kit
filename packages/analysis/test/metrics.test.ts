@@ -18,7 +18,7 @@ import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import { extractTypes } from '../src/metrics/extract-types.ts';
 import type { MapInput } from '../src/metrics/map.ts';
-import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, sameRoutines, typeSizer } from '../src/metrics/metrics.ts';
+import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, sameRoutines, similarShares, typeSizer, unnamedByPart } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
 import { applyNames } from '../src/notes/names.ts';
 import { enteredOffsets, executedRanges, readRanges, runTrace } from '../src/metrics/trace.ts';
@@ -392,6 +392,35 @@ test('names that mean something else in the other region', () => {
     const found = regionConflicts(tree('Same {\n    RTS ; {0}\n}\n\nOther {\n    RTS ; {1}\n}\n\nKind #00\n\ncode_000003 #00\n'), main, {});
     assert.equal(found.shared, 3);
     assert.deepEqual(found.conflicts.map(c => c.name), ['Kind', 'Other']);
+    assert.deepEqual(found.similar, []);
+});
+
+test('iog-F11: a routine that port finds similar is the same routine, an unrelated one still means something else', () => {
+    // the base routine, and here the same one with a run inserted before its end (two STX, as iog jp's OpenInventoryScreen
+    // lacks), one with a run removed, and one of the same name that is something else
+    const body = [0x08, 0xE2, 0x20, 0xA9, 0x01, 0x8D, 0x00, 0x21, 0xA2, 0x00, 0x00, 0x8E, 0x10, 0x00, 0xA9, 0x0F, 0x8D, 0x00, 0x21, 0x22, 0x00, 0x80, 0x01, 0x28, 0x60];
+    const base = new Uint8Array(0x100), rom = new Uint8Array(0x100);
+    base.set(body, 0);
+    rom.set([...body.slice(0, 19), 0x8E, 0xF4, 0x00, 0x8E, 0xF8, 0x00, ...body.slice(19)], 0x20);   // a run inserted near the end
+    rom.set([...body.slice(0, 14), ...body.slice(19)], 0x60);                                         // a run removed, past the middle
+    rom.set(Array.from({ length: 25 }, (_, i) => 0x40 + i * 7), 0xA0);                                  // something else
+    const unit = (label: string, start: number, end: number) => ({ label, start, end, code: true });
+    const shares = similarShares([unit('Inserted', 0, 25), unit('Removed', 0, 25), unit('Unrelated', 0, 25), unit('Elsewhere', 0, 25)], base,
+        [unit('Inserted', 0x20, 0x20 + 30), unit('Removed', 0x60, 0x60 + 20), unit('Unrelated', 0xA0, 0xA0 + 25)], rom);
+    assert.ok(shares.get('Inserted')! >= 0.5 && shares.get('Removed')! >= 0.5, `${shares.get('Inserted')} ${shares.get('Removed')}`);
+    assert.ok(shares.get('Unrelated')! < 0.5);
+    assert.equal(shares.has('Elsewhere'), false);
+
+    const tree = (asm: string) => { const dir = mkdtempSync(join(tmpdir(), 'gaia-twin-')); try { writeFileSync(join(dir, 'chunk.asm'), `-----\n\n${asm}`); return loadAsmTree(dir); } finally { rmSync(dir, { recursive: true, force: true }); } };
+    const routine = (name: string, ops: string[]) => `${name} {\n${ops.map((op, i) => `    ${op} ; {${i}}\n`).join('')}}\n\n`;
+    const main = tree(routine('Inserted', ['PHP', 'SEP #$20', 'LDA #$01', 'STA $2100', 'JSL $018000', 'PLP', 'RTS']) + routine('Unrelated', ['PHP', 'PLP', 'RTS']) + routine('Kind', ['RTS']));
+    const here = tree(routine('Inserted', ['PHP', 'SEP #$20', 'LDA #$01', 'STX $00F4', 'STX $00F8', 'STA $2100', 'JSL $018000', 'PLP', 'RTS']) + routine('Unrelated', ['LDA #$00', 'RTL']) + 'Kind #00\n');
+    const found = regionConflicts(here, main, {}, new Map([['Inserted', 0.8], ['Unrelated', 0.2], ['Kind', 0.9]]));
+    assert.deepEqual(found.conflicts.map(c => c.name), ['Kind', 'Unrelated']);   // code against data stays a conflict whatever the bytes
+    assert.deepEqual(found.similar.map(c => c.name), ['Inserted']);
+    assert.match(found.similar[0].why, /instruction 4 is STX.*80 % of the bytes the same/);
+    // without the shares (no base ROM) it means something else, as before
+    assert.deepEqual(regionConflicts(here, main, {}).conflicts.map(c => c.name), ['Inserted', 'Kind', 'Unrelated']);
 });
 
 test('packed files: garbage is broken, unused bytes make a file loose, the end of the packer does not', () => {
@@ -493,6 +522,20 @@ describe('a whole region', () => {
         assert.deepEqual(lines(r, 1), ['    rest (000028, 32664 bytes)', '    ... 1 more (--top=N, --json=<path>)']);
         // a count beyond what the report keeps: the line names the limit, not --top
         assert.deepEqual(lines({ ...r, unreferenced: { ...r.unreferenced, places: 150 } }, 1).at(-1), '    ... 149 more (the report keeps the first 2; --top=N shows up to those)');
+    }));
+
+    test('brainlord-F18: --unnamed lists exactly the labels Named counts as unnamed, by part', () => withGame({ g: { a: { parts: { code_008000: { start: 0, end: 0x20, type: 'Code' }, lost: { start: 0x20, end: 0x28, type: 'Byte' }, rest: { start: 0x28, end: 0x7FC0, type: 'Pad' } } } } }, async ({ load }) => {
+        const r = await measureRegion(await load()), n = r.documented.named, parts = r.lists.unnamed ?? [];
+        assert.ok(n.of > n.labels, 'the made-up game has unnamed labels');
+        assert.equal(parts.reduce((sum, p) => sum + p.labels, 0), n.of - n.labels, 'the groups add up to what Named counts as unnamed');
+        assert.equal(n.parts, parts.length);
+        assert.equal(parts[0].name, 'code_008000');
+        const plain = printMetrics(r), listed = printMetrics(r, 1, { unnamed: true });
+        assert.ok(plain.some(l => l.startsWith('  Named ') && l.endsWith(`the ${n.of - n.labels} unnamed lie in ${n.parts} part(s), --unnamed lists them`)));
+        assert.ok(!plain.some(l => l.startsWith('  Unnamed, by part')), 'only with --unnamed');
+        const at = listed.findIndex(l => l.startsWith('  Unnamed, by part'));
+        assert.match(listed[at + 1], /^    code_008000 \(000000\): \d+ unnamed, \d+ refs?; code_/);
+        if (parts.length > 1) assert.equal(listed[at + 2], `    ... ${parts.length - 1} more (--top=N, --json=<path>)`);
     }));
 
     test('one Code part: all mapped, next to nothing verified', () => withGame({ g: { all: { start: 0, end: 0x7FC0, type: 'Code' } } }, async ({ folder, load, extract }) => {
@@ -756,6 +799,22 @@ describe('Documented', () => {
         assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0, base: 0 });
     });
 
+    test('brainlord-F18: the unnamed labels, grouped by the part that holds them, the most first, with the most referenced as examples', () => {
+        const asm = ['code_000000 {\n    JSR $&code_000010 ; {0}\n    JSR $&code_000018 ; {3}\n    JSR $&code_000018 ; {6}\n    RTS ; {9}\n}', 'code_000010 {\n    NOP ; {16}\n}', 'code_000018 {\n    NOP ; {24}\n}',
+            'Main {\n    NOP ; {32}\n}', 'code_000030 {\n    NOP ; {48}\n}', 'word_000040 [\n  #$0001   ;00\n]', 'Table [\n  &word_000058   ;00\n]', 'word_000058 [\n  #$0001   ;00\n]'].join('\n\n') + '\n';
+        const e = evidence(asm, { code_000000: [0, 32, 'Code'], Main: [32, 64, 'Code'], word_000040: [64, 80, 'Word'], Table: [80, 96, '&Word'] });
+        const gen = (l: string) => /_[0-9A-F]{6}$/.test(l), through = new Set([...namedInCodePart(e.map, e.units, e.tree), ...namedInDataPart(e.map, e.units, e.tree, p => !gen(p))]);
+        const unnamed = [...e.tree.files.values()].flatMap(f => f.units.filter(u => gen(u.label) && !through.has(`${f.name}\n${u.label}`)).map(u => ({ file: f.name, label: u.label })));
+        // code_000030 lies in Main and word_000058 in Table, both named: they count as named. The part code_000000 holds
+        // itself and the two it calls; word_000040 is a part of its own
+        assert.deepEqual(unnamedByPart(e.map, e.units, e.tree, unnamed), [
+            { name: 'code_000000', at: 0, labels: 3, refs: 3, examples: ['code_000018', 'code_000010', 'code_000000'] },
+            { name: 'word_000040', at: 64, labels: 1, refs: 0, examples: ['word_000040'] },
+        ]);
+        // a label in no part is listed under its asm file
+        assert.deepEqual(unnamedByPart(e.map, e.units.filter(u => u.label !== 'word_000040'), e.tree, [{ file: 'chunk', label: 'word_000040' }]), [{ name: 'chunk', labels: 1, refs: 0, examples: ['word_000040'] }]);
+    });
+
     test('blazer-F5: a code piece of 6 instructions or fewer that only its fully documented parent reaches counts through it', () => {
         const nops = (from: number, n: number) => Array.from({ length: n }, (_, i) => `    NOP ; {${from + i}}`).join('\n');
         const asm = ['Script {\n    NOP ; {0}\n    JSR $&code_000010 ; {1}\n}', 'code_000010 {\n    JSR $&code_000018 ; {16}\n}', `code_000018 {\n${nops(24, PIECE_MAX - 1)}\n}`, `Tail {\n${nops(30, 1)}\n}`,
@@ -973,6 +1032,21 @@ describe('files of a documented file type (D2)', () => {
         assert.equal(run({ ...fileTypes, Packed: { type: 'Binary', note: typeNote } }).count.through!.fileTypes, 1);
         // without notes on the file types nothing changes
         assert.equal(run({}).count.through!.fileTypes, 0);
+    });
+
+    test('iog-F14: the files of a chain count behind the file a documented unit refers to, not before it', () => {
+        const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
+        const typeNote = 'Sound effect samples of the SPC, each a size word and the sample; the loader walks them from the first to the one it needs.';
+        const asm = ['Main {\n    JSR $&Table ; {0}\n    RTS ; {3}\n}', 'Table [\n  &sfx01   ;00\n]'].join('\n\n') + '\n';
+        const files = { sfx00: { start: 64, end: 96, type: 'Sfx', chain: 'sfx' }, sfx01: { start: 96, end: 128, type: 'Sfx', chain: 'sfx' }, sfx02: { start: 128, end: 160, type: 'Sfx', chain: 'sfx' } };
+        const fileTypes = { Sfx: { type: 'Sound', note: typeNote } };
+        const e = evidence(asm, { Main: [0, 16, 'Code'], Table: [16, 32, '&Word'] }, {}, {}, { files: { g: { '': files } }, fileTypes });
+        const run = (chains: Map<string, string[]>) => measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Table: note }, blockNotes: {}, fileTypes, referredBy: e.referredBy, chains });
+        const chained = run(new Map([['sfx00', ['sfx01', 'sfx02']], ['sfx01', ['sfx02']]]));
+        assert.equal(chained.count.through!.fileTypes, 2, 'sfx01, and sfx02 behind it');
+        assert.deepEqual(chained.undocumented.map(p => p.name).filter(n => n.startsWith('sfx')), ['sfx00']);
+        // without the chain only the file the table names counts
+        assert.equal(run(new Map()).count.through!.fileTypes, 1);
     });
 });
 
