@@ -1,9 +1,9 @@
 // Prepares a release of a package on a computer with ROMs, and checks and publishes it on GitHub, which has none.
 //
-//   npm run release <core|view|analysis> [patch|minor|major|x.y.z]   test, write the report, commit (-- --dry-run: change nothing)
+//   npm run release <core|view|library|analysis> [patch|minor|major|x.y.z]   test, write the report, commit (-- --dry-run: change nothing)
 //                                                               without a step: the version that the change notes give (versions.mjs)
-//   npm run release:versions [core|view|analysis]               which version each package would get now, and why (changes nothing)
-//   npm run release:notes [core|view|analysis]                  what the changelog of the next release would say, and which commits have no note
+//   npm run release:versions [core|view|library|analysis]               which version each package would get now, and why (changes nothing)
+//   npm run release:notes [core|view|library|analysis]                  what the changelog of the next release would say, and which commits have no note
 //   npm run release:check                                       what would be published, and what keeps it from it
 //
 // The changelog is for people who use the package. It comes from the `Change-<package>:` lines of the commit messages since
@@ -27,7 +27,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { bump, kitVersion, overruled, publicNote } from './versions.mjs';
 
-export const PACKAGES = ['core', 'view', 'analysis'];
+export const PACKAGES = ['core', 'view', 'library', 'analysis'];
 const REPO = 'GaiaLabsDev/gaia-kit';
 const readJson = path => JSON.parse(readFileSync(path, 'utf-8'));
 const git = (root, args, env = {}) => execFileSync('git', args, { cwd: root, encoding: 'utf-8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } }).trim();
@@ -394,7 +394,7 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
     const option = key => process.argv.find(a => a.startsWith(`--${key}=`))?.slice(key.length + 3);
     try {
         const run = { prepare: () => release(root, id, step, process.argv.includes('--dry-run'), process.argv.includes('--internal')), versions: () => { if (id && !PACKAGES.includes(id)) throw new Error(`there is no package '${id}' (there is ${PACKAGES.join(', ')})`); for (const line of versionLines(root, id ? [id] : PACKAGES)) console.log(line); return true; }, notes: () => { if (id && !PACKAGES.includes(id)) throw new Error(`there is no package '${id}' (there is ${PACKAGES.join(', ')})`); showNotes(root, id ? [id] : PACKAGES); return true; }, check: () => check(root, 'check'), publish: () => check(root, 'publish'), stage: () => check(root, 'stage'), tag: () => tag(root, { wait: Number(option('wait') ?? 0), published: (option('published') ?? '').split(',').filter(Boolean) }) }[command];
-        if (!run) throw new Error('usage: npm run release <core|view|analysis> [patch|minor|major|x.y.z], npm run release:notes, npm run release:check');
+        if (!run) throw new Error('usage: npm run release <core|view|library|analysis> [patch|minor|major|x.y.z], npm run release:notes, npm run release:check');
         if (!await run()) process.exitCode = 1;
     } catch (error) {
         console.error(`Error: ${error.message}${error.stderr ? `\n${error.stderr}` : ''}`);
