@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `metrics` has new rules for Named: labels inside a named routine or table count through it, and a name counts as generated only when it is a type name of core or of the game, a placeholder word (`func`, `sub`, `unk`, `data`) or a list form, followed by an address
+- `metrics` shows Documented in three parts, code, data and files, and the report has them as `documented.parts`
+- Documented counts a file through a `note` on its file type in fileTypes.json, and a routine of a second region through the same routine of its base region, compared instruction by instruction with addresses aside; notes of files that begin alike are no longer counted as thin
+- fix: `metrics` ends a types.json entry where the extract ends it, and counts a target that a member type reads inside Binary by that type
+- `json` and `blocks` refuse a file type whose extension another type already has, and `merge` and `review --verified` refuse text in which a shell replaced `$0` with its own path
+
 ## 0.5.0 (2026-12-29)
 
 - `merge --check` reports a part note stored in another bank than its label's file as an error and exits 1
