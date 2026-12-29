@@ -17,3 +17,4 @@ export * from './game-folder';
 export * from './views';
 
 export * from './asset-delta';
+export * from './scenes'
