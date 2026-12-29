@@ -104,6 +104,8 @@ export interface DocumentedInput {
     fileTypes?: Readonly<Record<string, { type?: unknown; note?: unknown } | undefined>>;
     /** Unit or file -> the units and files that refer to it (`Evidence.referredBy`): D2 needs it */
     referredBy?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** File -> the files of its chain after it (`chain` in files.json, as evidence follows them): D2 counts a file of a chain that a documented unit refers to, or to a file of the same chain before it (iog-F14) */
+    chains?: ReadonlyMap<string, readonly string[]>;
     /** D3: names of code units of this region that `port` matched, with the same bytes, to a routine of the base region that is documented on its own (metrics.ts `twinEvidence`) */
     sameAsBase?: ReadonlySet<string>;
     /** Which names are generated (generated.ts, N4); without it any `kind_XXXXXX` */
@@ -206,7 +208,7 @@ export function unrolledInstructions(body: readonly string[]): number {
  * Strict: a parent passes on its own. A unit that counts through a parent is never the parent of another. Named does not
  * change with these rules: it has its own (`namedInDataPart`, `namedInCodePart`).
  */
-export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [], generated = AUTO, fileTypes = {}, referredBy = new Map(), sameAsBase = new Set() }: DocumentedInput): DocumentedResult {
+export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [], generated = AUTO, fileTypes = {}, referredBy = new Map(), chains = new Map(), sameAsBase = new Set() }: DocumentedInput): DocumentedResult {
     const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
     for (const [i, u] of units.entries()) if (u.start >= 0) unitAt.fill(i, u.start, Math.min(u.end, size));
     const asm = new Map<string, { instructions: number; commented: number; body: string[] }>();
@@ -343,9 +345,12 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         return typeCounts.get(type)!;
     };
     for (const [i, p] of list.entries()) if (!p.file && !unitNamed.has(p.name)) unitNamed.set(p.name, i);
+    const chainedBefore = new Map<string, string[]>();
+    for (const [first, rest] of chains) for (const name of rest) (chainedBefore.get(name) ?? chainedBefore.set(name, []).get(name)!).push(first);
     for (const [i, p] of list.entries()) {
         if (rules[i] !== undefined || !p.file || missed[i].thin || p.type === undefined || !typeExplained(p.type)) continue;
-        if ([...referredBy.get(p.name) ?? []].some(from => { const at = unitNamed.get(from); return at !== undefined && rules[at] !== undefined; })) rules[i] = 'fileTypes';
+        // iog-F14: the loader walks a chain from the file a unit names, so a reference to a file before it in its chain reaches it too
+        if ([p.name, ...chainedBefore.get(p.name) ?? []].some(file => [...referredBy.get(file) ?? []].some(from => { const at = unitNamed.get(from); return at !== undefined && rules[at] !== undefined; }))) rules[i] = 'fileTypes';
     }
     for (const [i, p] of list.entries()) {
         const { why, thin } = missed[i], unnamed = missed[i].name;
