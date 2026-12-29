@@ -10,7 +10,9 @@
  *   - each as core writes it for a label of that type (`createTypeName`: lower case, `-` and spaces as `_`, without `~`,
  *     `!` and a bank suffix, `Branch` as `loc`), and also in snake case (`SoundProgram` -> `sound_program`), with its
  *     `_list` forms (`&Code` -> `code_list`);
- *   - and the one name a tool writes that is no type: `chunk`, the blocks `npm run new` writes (`HAND_KINDS`).
+ *   - and, by hand (`HAND_KINDS`, User decision 2026-12-29): `chunk`, the blocks `npm run new` writes, and the
+ *     placeholder words of tools and of older maps, which say nothing either: `func`, `sub`, `unk` (also with a number,
+ *     `unk18`), `data`, `label`, `lbl`, `loc`.
  *
  * A list form is generated whatever its word (`<anything>_list_XXXXXX`): a list carries unknown information, so matching
  * on a list never makes a name. A name with words of its own that keeps its address (`door_script_01A3F0`, as guide 14
@@ -21,10 +23,13 @@ import { BinType, MemberType } from '@gaialabs/core';
 import { AUTO_LABEL } from '../lib/asm-index.ts';
 
 /**
- * The only kinds listed by hand: names a tool writes that are no type name. `chunk`: the blocks `npm run new` of
- * gaia-games writes (`chunk_XXXXXX` with a part `binary_XXXXXX`)
+ * The only kinds listed by hand: names a tool writes that are no type name, `chunk` (the blocks `npm run new` of
+ * gaia-games writes, `chunk_XXXXXX` with a part `binary_XXXXXX`), and the placeholder words of tools and older maps
+ * (User decision 2026-12-29). `unk` also with a number (`unk18_XXXXXX`): {@link HAND_PATTERN}
  */
-export const HAND_KINDS = ['chunk'];
+export const HAND_KINDS = ['chunk', 'func', 'sub', 'unk', 'data', 'label', 'lbl', 'loc'];
+/** Placeholder words with a number: `unk18`, `unk36` */
+export const HAND_PATTERN = /^unk\d+$/;
 
 /** Core's own type names: member types and file types */
 export const CORE_TYPES: readonly string[] = [...new Set<string>([...Object.values(MemberType), ...Object.values(BinType)])];
@@ -85,7 +90,7 @@ export function generatedKinds(sources: TypeSources = {}): Set<string> {
  */
 export function generatedName(kinds?: ReadonlySet<string>, files: ReadonlySet<string> = new Set(), { lists = true } = {}): (name: string) => boolean {
     if (!kinds) return name => AUTO_LABEL.test(name);
-    const kind = (prefix: string) => kinds.has(prefix) || kinds.has(prefix.replace(/(?:_list)+$/, '')) || (lists && /_list$/.test(prefix));
+    const kind = (prefix: string) => kinds.has(prefix) || kinds.has(prefix.replace(/(?:_list)+$/, '')) || HAND_PATTERN.test(prefix.replace(/(?:_list)+$/, '')) || (lists && /_list$/.test(prefix));
     return name => {
         const m = SHAPE.exec(name);
         if (!m) return false;
