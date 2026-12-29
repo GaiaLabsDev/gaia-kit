@@ -322,23 +322,64 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained, extractTypes: byExtract, generated, fileTypes: (module.fileTypes ?? {}) as Record<string, { type?: unknown; note?: unknown }> };
 }
 
+/** D3: a routine here with the name of a routine of the base that is documented on its own, and where `port` put that one */
+export interface SameName { name: string; base: { start: number; end: number }; here: { start: number; end: number }; at: number | null; same: boolean }
+
 /**
  * "By twin": a byte that nothing here supports counts as verified when `port` finds its part or file in the region this one
  * extends, with the same type there and here, and that byte is verified there. Needs that region's ROM and extract.
+ *
+ * D3 (User decision 2026-12-29): given the units of this region, also the routines here that are the same as a routine of
+ * the base documented on its own (`sameAsBase`): the same name, a code unit on both sides, and `port` matched the part or
+ * file around the base routine (by its bytes, or code by its shape: the same instructions, address operands aside), so that
+ * the routine here starts where the match puts it and has the same length. `sameName` lists every routine here with the
+ * name of such a base routine, the same or not. Without the base (no ROM, no extract) both stay empty.
  */
-export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array): Promise<MetricsReport['twin']> {
-    if (!project.game) return null;
+export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array, units: readonly { label: string; start: number; end: number; code: boolean }[] = []): Promise<{ twin: MetricsReport['twin']; sameAsBase: Set<string>; sameName: SameName[] }> {
+    const none = () => ({ sameAsBase: new Set<string>(), sameName: [] as SameName[] });
+    if (!project.game) return { twin: null, ...none() };
     const main = project.core.readGameManifest(project.game.folder).regions[project.region]?.extends;
-    if (!main) return null;
+    if (!main) return { twin: null, ...none() };
     let base: Project, from: ReturnType<typeof portSide>, baseEvidence: Awaited<ReturnType<typeof evidenceOf>>;
     try {
         base = await loadGameProject(project.game.folder, { region: main });
         baseEvidence = await evidenceOf(base);
         from = portSide(base, false);
-    } catch (error) { return { with: main, skipped: (error as Error).message.split('\n')[0] }; }
+    } catch (error) { return { twin: { with: main, skipped: (error as Error).message.split('\n')[0] }, ...none() }; }
     const rom = new Uint8Array(readFileSync(project.romPath()));
     const matches = matchUnits(from, { rom, map: { ...from.map }, overrides: {}, names: new Map() }, opcodeTable(project.core.snes.addressingModes as any));
-    return { with: main, bytes: markTwins(matches, baseEvidence.map, baseEvidence.evidence.state, map, state) };
+    const twin = { with: main, bytes: markTwins(matches, baseEvidence.map, baseEvidence.evidence.state, map, state) };
+    if (!units.length) return { twin, ...none() };
+    return { twin, ...sameAsBaseOf(base, baseEvidence, matches, units) };
+}
+
+/** D3: see `twinEvidence`. The routines of the base that pass the test of Documented on their own, with the notes as the base reads them */
+function sameAsBaseOf(base: Project, b: Awaited<ReturnType<typeof evidenceOf>>, matches: readonly { entry: { start: number; end: number }; at: number }[], units: readonly { label: string; start: number; end: number; code: boolean }[]): { sameAsBase: Set<string>; sameName: SameName[] } {
+    const own = measureDocumented({ map: b.map, units: b.evidence.units, tree: b.tree, partNotes: loadNotes(base, 'partNotes'), blockNotes: loadNotes(base, 'blockNotes'), textDelimiters: b.textDelimiters, generated: b.generated, fileTypes: b.fileTypes, referredBy: b.evidence.referredBy }).own;
+    return sameRoutines(own, b.evidence.units, matches, units);
+}
+
+type Span = { label: string; start: number; end: number; code: boolean };
+
+/** D3: of the base routines in `own`, those whose match by `port` puts them where a routine of this region with their name and length starts */
+export function sameRoutines(own: ReadonlySet<string>, baseUnits: readonly Span[], matches: readonly { entry: { start: number; end: number }; at: number }[], units: readonly Span[]): { sameAsBase: Set<string>; sameName: SameName[] } {
+    const here = new Map(units.filter(u => u.code && u.start >= 0).map(u => [u.label, u]));
+    const found = [...matches].sort((x, y) => x.entry.start - y.entry.start), sameName: SameName[] = [], sameAsBase = new Set<string>();
+    const matchAt = (at: number) => {
+        let lo = 0, hi = found.length - 1;
+        while (lo <= hi) { const mid = (lo + hi) >> 1, m = found[mid]; if (at < m.entry.start) hi = mid - 1; else if (at >= m.entry.end) lo = mid + 1; else return m; }
+        return undefined;
+    };
+    for (const u of baseUnits) {
+        if (!u.code || u.start < 0 || !own.has(u.label)) continue;
+        const mine = here.get(u.label);
+        if (!mine) continue;
+        const m = matchAt(u.start), at = m && u.end <= m.entry.end ? m.at + (u.start - m.entry.start) : null;
+        const same = at !== null && mine.start === at && mine.end - mine.start === u.end - u.start;
+        sameName.push({ name: u.label, base: { start: u.start, end: u.end }, here: { start: mine.start, end: mine.end }, at, same });
+        if (same) sameAsBase.add(u.label);
+    }
+    return { sameAsBase, sameName };
 }
 
 /** Marks TWIN where a match carries a verified byte of the base to a typed byte here of the same type that nothing supports */
@@ -358,7 +399,7 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
     const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained, extractTypes: typedByExtract, generated, fileTypes } = await span('evidence', () => evidenceOf(project, options));
-    const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
+    const twins = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state, evidence.units)), twin = twins?.twin ?? null;
     const unverified = span('unverified units', () => evidence.unverified());
 
     // ---- bytes, by evidence and by group
@@ -366,7 +407,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0, documented: 0 };
     const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
     const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
-    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters, generated, fileTypes, referredBy: evidence.referredBy });
+    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters, generated, fileTypes, referredBy: evidence.referredBy, sameAsBase: twins?.sameAsBase });
     const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
     // a types entry inside a part belongs to the review of the part
     const partOf = map.entries.map(e => e.source === 'types' ? map.entries.find(p => p.source === 'part' && p.start <= e.start && e.start < p.end)?.name ?? '' : e.name);
@@ -552,7 +593,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
         out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}${d.parts ? '' : `; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`}`,
             // D1 (iog-F10): code, data and files apart, so that files without notes do not hide how far the code is
             ...(d.parts ? [`             by part: ${(['code', 'data', 'files'] as const).map(k => `${k} ${percent(d.parts![k].bytes, d.parts![k].of)} (${d.parts![k].bytes} of ${d.parts![k].of} bytes)`).join(', ')}`] : []),
-            ...(d.through && Object.values(d.through).some(n => n) ? [`             through a parent: ${d.through.pieces} code pieces, ${d.through.leaves} table leaves, ${d.through.records} records of one table, ${d.through.texts} texts a documented unit shows${d.through.parents ? `, ${d.through.parents} records only documented data reaches` : ''}${d.through.fileTypes ? `, ${d.through.fileTypes} files of a documented file type` : ''}`] : []),
+            ...(d.through && Object.values(d.through).some(n => n) ? [`             through a parent: ${d.through.pieces} code pieces, ${d.through.leaves} table leaves, ${d.through.records} records of one table, ${d.through.texts} texts a documented unit shows${d.through.parents ? `, ${d.through.parents} records only documented data reaches` : ''}${d.through.fileTypes ? `, ${d.through.fileTypes} files of a documented file type` : ''}${d.through.base ? `, ${d.through.base} routines the same as a documented one of the base` : ''}`] : []),
             `             missing: ${m.name} a name${d.onlyName ? ` (${d.onlyName} of them nothing else)` : ''}, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
     }
     if (r.reads?.length) {

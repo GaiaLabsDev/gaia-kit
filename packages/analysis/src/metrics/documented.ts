@@ -67,7 +67,9 @@ export interface DocumentedCount {
      *  (`parents`, brainlord-F15; absent in reports from before) */
     through?: { pieces: number; leaves: number; records: number; texts: number; parents?: number;
         /** D2: files of files.json that count through the note of their file type (absent before 2026-12-29) */
-        fileTypes?: number };
+        fileTypes?: number;
+        /** D3: routines of a second region that are the same as a routine of the base documented on its own (absent before 2026-12-29) */
+        base?: number };
     /** The rule this report was measured with */
     rule: { noteWords: number; commentEvery: number; commentFrom: number };
 }
@@ -84,6 +86,8 @@ export interface DocumentedResult {
     byte: Uint8Array;
     /** Whether a part's own label has a name of its own and a note that counts, by the test of the units. Not in the report */
     explained: (part: string) => boolean;
+    /** The code units that pass the whole test on their own, by name (D3: what a second region's routine can count through). Not in the report */
+    own: Set<string>;
 }
 
 export interface DocumentedInput {
@@ -100,6 +104,8 @@ export interface DocumentedInput {
     fileTypes?: Readonly<Record<string, { type?: unknown; note?: unknown } | undefined>>;
     /** Unit or file -> the units and files that refer to it (`Evidence.referredBy`): D2 needs it */
     referredBy?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** D3: names of code units of this region that `port` matched, with the same bytes, to a routine of the base region that is documented on its own (metrics.ts `twinEvidence`) */
+    sameAsBase?: ReadonlySet<string>;
     /** Which names are generated (generated.ts, N4); without it any `kind_XXXXXX` */
     generated?: IsGenerated;
     /** The delimiters of the string types (` ~ | ...): a data unit whose label line opens a string with one is a text (blazer-F10) */
@@ -200,7 +206,7 @@ export function unrolledInstructions(body: readonly string[]): number {
  * Strict: a parent passes on its own. A unit that counts through a parent is never the parent of another. Named does not
  * change with these rules: it has its own (`namedInDataPart`, `namedInCodePart`).
  */
-export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [], generated = AUTO, fileTypes = {}, referredBy = new Map() }: DocumentedInput): DocumentedResult {
+export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [], generated = AUTO, fileTypes = {}, referredBy = new Map(), sameAsBase = new Set() }: DocumentedInput): DocumentedResult {
     const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
     for (const [i, u] of units.entries()) if (u.start >= 0) unitAt.fill(i, u.start, Math.min(u.end, size));
     const asm = new Map<string, { instructions: number; commented: number; body: string[] }>();
@@ -246,7 +252,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const explained = (part: string) => !generated(part) && noteCounts(own(partNotes, part) ?? own(blockNotes, wholeBlock(part)), part);
     const count: DocumentedCount = {
         bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 }, parts: { code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 }, files: { bytes: 0, of: 0 } },
-        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, through: { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0 }, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
+        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, through: { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0, base: 0 }, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
     };
     // first each unit on its own, then the pieces whose parent passes on its own
     const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [], onlyName: DocumentedPlace[] = [];
@@ -307,7 +313,8 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const shownByRoutine = (i: number) => isText(i) && fromOf(i).some(at => at !== undefined && list[at].code && missed[at].why.length === 0);
     // a leaf, record or text with a note of its own that fails the test stays undocumented: its note is to repair, not to hide
     type Rule = keyof NonNullable<DocumentedCount['through']> | null | undefined;
-    const rules: Rule[] = list.map((p, i): Rule => !missed[i].why.length ? null : throughParent(i) ? 'pieces' as const : p.asmKey === null || !missed[i].note ? undefined : leaves.has(p.asmKey) ? 'leaves' as const
+    // D3: a routine that is the same as a routine of the base documented on its own (its comments are there, one link away)
+    const rules: Rule[] = list.map((p, i): Rule => !missed[i].why.length ? null : throughParent(i) ? 'pieces' as const : p.code && !missed[i].thin && sameAsBase.has(p.name) ? 'base' as const : p.asmKey === null || !missed[i].note ? undefined : leaves.has(p.asmKey) ? 'leaves' as const
         : p.code || p.file ? undefined : throughTable(i) ? 'records' as const : shownByRoutine(i) ? 'texts' as const : undefined);
     // blazer-R9: a text with a name of its own that any unit documented by the rules above refers to (a piece through its
     // parent, a table on its own). Its words are readable; a generated name never counts this way
@@ -363,7 +370,8 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     // (most files and tables of a fresh map), the largest, which is the most bytes for one note (blazer-F2)
     const largest = (a: DocumentedPlace, b: DocumentedPlace) => b.bytes - a.bytes || a.at - b.at;
     const reached = (a: DocumentedPlace, b: DocumentedPlace) => (b.refs ?? 0) - (a.refs ?? 0) || largest(a, b);
-    return { count, undocumented: undocumented.sort(reached).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), onlyName: onlyName.sort(reached).slice(0, DOCUMENTED_LIST_MAX), byte, explained };
+    return { count, undocumented: undocumented.sort(reached).slice(0, DOCUMENTED_LIST_MAX), thinNotes: thinNotes.sort(largest).slice(0, DOCUMENTED_LIST_MAX), onlyName: onlyName.sort(reached).slice(0, DOCUMENTED_LIST_MAX), byte, explained,
+        own: new Set(list.filter((p, i) => p.code && rules[i] === null).map(p => p.name)) };
 }
 
 /**

@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-29 · metrics
+In a region that extends another, a routine counts as documented when it is the same as a routine of the base that is documented on its own (D3, User decision 2026-12-29): the same name, and `port` matched the base routine to it with the same bytes or instructions, start and length. Notes are shared by name; this covers the comments, which stay in the base. A routine that differs from its base still needs its own comments. Needs the base's ROM and extract, as "by twin" (core guide 04, "Documented").
+Run: `npm run metrics <game> <second region>`. Expect: "through a parent: ... routines the same as a documented one of the base"; what is left of the code is what differs from the base.
+
 ## 2026-12-29 · metrics, json
 A file of files.json counts as documented through its file type (D2, User decision 2026-12-29): when the type in fileTypes.json has a `note` above the floor of a part note (15 words, 5 of their own, no placeholder; not compared by the "same 6 words" rule), reads as no `Binary`, and a documented unit (its table, its loader) refers to the file. The file needs no name or note of its own then; one with a thin note of its own stays undocumented. `json` sets the note: `{ "file": "fileTypes", "path": ["<type>", "note"], "set": "..." }`; core ignores it. `metrics` counts such files under "through a parent: ... files of a documented file type" (core guide 04, "Documented"; guide 10, "fileTypes.json").
 Run: `npm run json -- <spec.json> --game=<id> --region=<region>` with a note on your largest file type, then `npm run metrics <game> <region>`. Expect: the files of that type that a documented table or loader reaches leave the undocumented list; `by part:` files goes up.

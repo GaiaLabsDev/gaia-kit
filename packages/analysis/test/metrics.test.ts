@@ -16,7 +16,7 @@ import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import { extractTypes } from '../src/metrics/extract-types.ts';
 import type { MapInput } from '../src/metrics/map.ts';
-import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, typeSizer } from '../src/metrics/metrics.ts';
+import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, sameRoutines, typeSizer } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
 import { applyNames } from '../src/notes/names.ts';
 import { enteredOffsets, executedRanges, readRanges, runTrace } from '../src/metrics/trace.ts';
@@ -751,7 +751,7 @@ describe('Documented', () => {
         // Named only: Documented does not change, code_000010 still needs its own test or a parent's span
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Other: note }, blockNotes: {} });
         assert.ok(d.undocumented.some(p => p.name === 'code_000010'));
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0, base: 0 });
     });
 
     test('blazer-F5: a code piece of 6 instructions or fewer that only its fully documented parent reaches counts through it', () => {
@@ -779,7 +779,7 @@ describe('Documented', () => {
         const e = evidence(asm, blocks);
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Thin_Far: 'Jumps to Main.' }, blockNotes: {} });
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Jump_U', 'Thin_Far', 'Three', 'Undoc']);
-        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0 });
+        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0, base: 0 });
         // with Undoc documented, Jump_U counts too
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Undoc: note }, blockNotes: {} }).count.through!.pieces, 4);
     });
@@ -798,7 +798,7 @@ describe('Documented', () => {
         // word_000050: nothing refers to it. word_000060: Table and code. word_000080: only word_000020, which counts through a parent itself.
         // word_000030 and word_000080 count all the same by brainlord-F15: only documented data reaches them
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'word_000040', 'word_000050', 'word_000060']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0, parents: 2, fileTypes: 0 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0, parents: 2, fileTypes: 0, base: 0 });
         // Named does not change: none of them is a leaf of an explained table
         assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], []);
         // a record with a note of its own that fails the test stays undocumented, so that its note shows up to be repaired
@@ -823,7 +823,7 @@ describe('Documented', () => {
         });
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note, Main: note }, blockNotes: {} });
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Bare', 'Named', 'frame_def_000050', 'frame_def_000058', 'word_000068']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 1, texts: 0, parents: 2, fileTypes: 0 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 1, texts: 0, parents: 2, fileTypes: 0, base: 0 });
         // a frame with a note of its own that fails the floor stays, so that its note is repaired
         const thin = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note, Main: note, frame_def_000040: 'A frame.' }, blockNotes: {} });
         assert.ok(thin.undocumented.some(p => p.name === 'frame_def_000040'));
@@ -843,7 +843,7 @@ describe('Documented', () => {
         // text_000070: Main shows it. text_000098: Both shows it, a table without a note refers to it as well. text_000078: its
         // routine has a thin note. text_000088: only a table without a note. word_0000A0: a routine reads it, but it is no text
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'Thin', 'Words', 'text_000078', 'text_000088', 'word_0000A0']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 2, parents: 0, fileTypes: 0 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 2, parents: 0, fileTypes: 0, base: 0 });
         // without the delimiters of the string types no unit is a text
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: {} }).count.through!.texts, 0);
     });
@@ -864,7 +864,7 @@ describe('Documented', () => {
         // PieceText: a piece documented through Main shows it. PageText: a table documented on its own refers to it.
         // text_000078 and text_000098: the same, but generated names. ByThin: only a routine with a thin note. Noted: a thin note of its own
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['ByThin', 'Noted', 'Thin', 'text_000078', 'text_000098']);
-        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2, parents: 0, fileTypes: 0 });
+        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2, parents: 0, fileTypes: 0, base: 0 });
     });
 
     test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ load }) => {
@@ -1011,5 +1011,32 @@ describe('generated names (N4)', () => {
         assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, p => !/_[0-9A-F]{6}$/.test(p))], []);
         // a code part with a generated name names nothing (terranigma-F9)
         assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree, gen)], []);
+    });
+});
+
+describe('routines the same as the base (D3)', () => {
+    test('a routine of the same name, where port matched the base routine, with the same length', () => {
+        const own = new Set(['Same', 'Moved', 'Longer', 'Unmatched']);
+        const code = (label: string, start: number, end: number) => ({ label, start, end, code: true });
+        const base = [code('Same', 0x100, 0x110), code('Moved', 0x110, 0x120), code('Longer', 0x200, 0x210), code('Unmatched', 0x300, 0x310), code('NotOwn', 0x120, 0x130)];
+        const matches = [{ entry: { start: 0x100, end: 0x130 }, at: 0x1100 }, { entry: { start: 0x200, end: 0x210 }, at: 0x1200 }];
+        const here = [code('Same', 0x1100, 0x1110), code('Moved', 0x1118, 0x1128), code('Longer', 0x1200, 0x1214), code('Unmatched', 0x1300, 0x1310), code('NotOwn', 0x1120, 0x1130), { label: 'data', start: 0, end: 1, code: false }];
+        const r = sameRoutines(own, base, matches, here);
+        assert.deepEqual([...r.sameAsBase], ['Same']);
+        assert.deepEqual(r.sameName.map(s => [s.name, s.at, s.same]), [['Same', 0x1100, true], ['Moved', 0x1110, false], ['Longer', 0x1200, false], ['Unmatched', null, false]]);
+    });
+
+    test('such a routine counts as documented through the base, never as a parent; a thin note of its own stays', () => {
+        const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
+        const nops = (from: number, n: number) => Array.from({ length: n }, (_, i) => `    LDA #$${(i * i).toString(16).toUpperCase()} ; {${from + i}}`).join('\n');
+        const asm = [`Long {\n${nops(0, 20)}\n}`, 'code_000020 {\n    NOP ; {32}\n}', `Thin {\n${nops(48, 20)}\n}`].join('\n\n') + '\n';
+        const e = evidence(asm, { Long: [0, 48, 'Code'], Thin: [48, 96, 'Code'] });
+        const input = { map: e.map, units: e.units, tree: e.tree, partNotes: { Long: note, Thin: 'Waits.' }, blockNotes: {} };
+        assert.deepEqual(measureDocumented(input).undocumented.map(p => p.name).sort(), ['Long', 'Thin', 'code_000020']);
+        const d = measureDocumented({ ...input, sameAsBase: new Set(['Long', 'Thin']) });
+        // Long has no comments here: the base's are one link away. code_000020 in its span does not count through it
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Thin', 'code_000020']);
+        assert.equal(d.count.through!.base, 1);
+        assert.deepEqual([...d.own], []);
     });
 });
