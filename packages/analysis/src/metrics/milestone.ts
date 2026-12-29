@@ -112,7 +112,7 @@ export const MILESTONES: Record<MilestoneId, MilestoneInfo> = {
             'Spot-check boot, menus, battle, saving and sound in Mesen',
             'npm run milestone <game> <region> finished -- --evidence="<the checklist in the plan, the spot-checks>"',
         ] },
-    P1: { name: 'Ported', check: 'the base region at M6 or later, port exact applied, 0 names that mean something else in the base, 0 bytes disputed',
+    P1: { name: 'Ported', check: 'the base region at M6 or later, port exact applied, 0 names that mean something else in the base (a routine that the Similar test of port finds counts as the same), 0 bytes disputed',
         tools: ['npm run port', 'npm run blocks', 'npm run names', 'npm run audit -- --suspects'],
         steps: [
             'npm run port -- --game=<game> --region=<region> --out=local/<game>/specs/port-blocks.json --names=local/<game>/specs/port-names.json',
@@ -153,6 +153,8 @@ export interface MilestoneFacts {
     base: { region: string; reached: MilestoneId | null } | null;
     /** Names that mean something else in the base (the report's `agreement.conflicts`) */
     conflicts: number | null;
+    /** Routines with a base routine's name and other instructions that port's Similar test finds the same; not in `conflicts` (iog-F11) */
+    similar?: number;
     evidence: Partial<Record<RecordKind, MilestoneEvidence>>;
 }
 
@@ -254,7 +256,7 @@ export function rungsOf(f: MilestoneFacts, ladder: 'base' | 'port', t: Milestone
                     else parts.push(`${f.base.region} is at ${milestoneTitle(f.base.reached)}`);
                 }
                 if (f.conflicts === null) { if (ok) ok = null; parts.push('names shared with the base not compared'); }
-                else { if (f.conflicts) ok = false; parts.push(`${f.conflicts} name(s) mean something else in the base`); }
+                else { if (f.conflicts) ok = false; parts.push(`${f.conflicts} name(s) mean something else in the base${f.similar ? ` (${f.similar} the same through Similar)` : ''}`); }
                 if (f.disputed) ok = false;
                 parts.push(`${num(f.disputed)} bytes disputed`);
                 return { id, ok, now: parts.join(', ') };
@@ -331,6 +333,7 @@ export function factsOf(r: any, more: Partial<MilestoneFacts> = {}): MilestoneFa
         byTrace: r.verified?.byTrace ?? 0,
         outsideCode: null, vectors: null, sanity: null, base: null,
         conflicts: r.agreement ? r.agreement.conflicts : null,
+        similar: r.agreement?.similar ?? 0,
         evidence: { ...r.milestone?.evidence },
         ...more,
     };

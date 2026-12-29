@@ -17,7 +17,7 @@ import { AUTO_LABEL, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import { opcodeTable } from '../lib/overruns.ts';
 import { collectEvidence, type TraceReadResult, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE, TWIN } from './evidence.ts';
-import { addressMask, matchUnits, portSide, sameInstructions, sameMasked } from '../port/port.ts';
+import { SIMILAR, addressMask, likeness, matchUnits, portSide, sameInstructions, sameMasked } from '../port/port.ts';
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 import type { Finding, Unverified } from './evidence.ts';
@@ -111,12 +111,16 @@ export interface MetricsReport {
         reviewed: { bytes: number; people: number; agents: number };
     };
     /** Names shared with the region this one extends, and those that mean something else there. Null: it extends none, or that one has no extract */
-    agreement: { with: string; shared: number; conflicts: number } | null;
+    agreement: { with: string; shared: number; conflicts: number;
+        /** Routines with a base routine's name and other instructions that port's Similar test still finds the same (iog-F11; absent before 2026-12-29). They do not count in `conflicts` */
+        similar?: number } | null;
     groups: Record<string, GroupMetrics>;
     lists: {
         disputed: Finding[];
         unfit: Finding[];
         conflicts: { name: string; why: string }[];
+        /** The routines of `agreement.similar`, with where they part and how many bytes are the same (iog-F11) */
+        similarToBase?: { name: string; why: string }[];
         /** The largest ones; `unreferenced` has the totals */
         unreferencedData: Omit<Finding, 'why'>[];
         /** Units and files with mapped bytes that nothing verifies, the largest first, with why (rs1-R31); `unverified` has the totals */
@@ -257,8 +261,14 @@ export function typeSizer(structs: Record<string, any>, memberTypes: Record<stri
     return sizeOf;
 }
 
-/** Names that mean something else in the region this one extends: code there and data here, or other instructions */
-export function regionConflicts(tree: AsmTree, main: AsmTree, ownNotes: Readonly<Record<string, string>>): { shared: number; conflicts: { name: string; why: string }[] } {
+/**
+ * Names that mean something else in the region this one extends: code there and data here, or other instructions.
+ * iog-F11 (User decision 2026-12-29, option a): a routine with other instructions is still the same routine when port's
+ * Similar test takes it (`similar`: the share of the base routine's bytes that are the same at the start of the routine
+ * here, `SIMILAR` or more), as with a run of instructions inserted or removed near the end. Those go to `similar`, not
+ * to the conflicts. Without the shares (no base ROM) each such routine stays a conflict.
+ */
+export function regionConflicts(tree: AsmTree, main: AsmTree, ownNotes: Readonly<Record<string, string>>, similar: ReadonlyMap<string, number> = new Map()): { shared: number; conflicts: { name: string; why: string }[]; similar: { name: string; why: string }[] } {
     const kinds = new Map<string, string>(), conflicts = new Map<string, string>();
     for (const file of main.files.values()) for (const u of file.units) kinds.set(u.label, u.kind);
     let shared = 0;
@@ -268,8 +278,15 @@ export function regionConflicts(tree: AsmTree, main: AsmTree, ownNotes: Readonly
         shared++;
         if ((there === 'code') !== (u.kind === 'code')) conflicts.set(u.label, `${u.kind === 'code' ? 'code' : 'data'} here, ${there === 'code' ? 'code' : 'data'} in the main region`);
     }
-    for (const s of unlikeTwins(tree, main, ownNotes)) if (!conflicts.has(s.label)) conflicts.set(s.label, s.reason);
-    return { shared, conflicts: [...conflicts].map(([name, why]) => ({ name, why })).sort((a, b) => (a.name < b.name ? -1 : 1)) };
+    const alike = new Map<string, string>();
+    for (const s of unlikeTwins(tree, main, ownNotes)) {
+        if (conflicts.has(s.label)) continue;
+        const share = similar.get(s.label);
+        if (share !== undefined && share >= SIMILAR) alike.set(s.label, `${s.reason}; port's Similar: ${Math.round(share * 100)} % of the bytes the same`);
+        else conflicts.set(s.label, s.reason);
+    }
+    const sorted = (m: Map<string, string>) => [...m].map(([name, why]) => ({ name, why })).sort((a, b) => (a.name < b.name ? -1 : 1));
+    return { shared, conflicts: sorted(conflicts), similar: sorted(alike) };
 }
 
 export interface MeasureOptions {
@@ -355,8 +372,8 @@ export interface SameName { name: string; base: { start: number; end: number }; 
  * constants may not; or, where decoding cannot follow, `port`'s address mask of the base extract). Whether `port` found the part around it does not matter. `sameName` lists every routine here with
  * the name of such a base routine, the same or not. Without the base (no ROM, no extract) both stay empty.
  */
-export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array, units: readonly { label: string; start: number; end: number; code: boolean }[] = []): Promise<{ twin: MetricsReport['twin']; sameAsBase: Set<string>; sameName: SameName[] }> {
-    const none = () => ({ sameAsBase: new Set<string>(), sameName: [] as SameName[] });
+export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array, units: readonly { label: string; start: number; end: number; code: boolean }[] = []): Promise<{ twin: MetricsReport['twin']; sameAsBase: Set<string>; sameName: SameName[]; similar: Map<string, number> }> {
+    const none = () => ({ sameAsBase: new Set<string>(), sameName: [] as SameName[], similar: new Map<string, number>() });
     if (!project.game) return { twin: null, ...none() };
     const main = project.core.readGameManifest(project.game.folder).regions[project.region]?.extends;
     if (!main) return { twin: null, ...none() };
@@ -370,19 +387,30 @@ export async function twinEvidence(project: Project, map: RomMap, state: Uint8Ar
     const matches = matchUnits(from, { rom, map: { ...from.map }, overrides: {}, names: new Map() }, opcodeTable(project.core.snes.addressingModes as any));
     const twin = { with: main, bytes: markTwins(matches, baseEvidence.map, baseEvidence.evidence.state, map, state) };
     if (!units.length) return { twin, ...none() };
+    const similar = similarShares(baseEvidence.evidence.units, from.rom, units, rom);
     const opcodes = opcodeTable(project.core.snes.addressingModes as any);
     // the instructions as the base extract prints them, every operand but an immediate constant set aside (it knows M and X
     // and the operands of COP); without an extract, decoded from the start of the routine
     const operands = units.length ? addressMask(base.extractedDir, from.rom, opcodes, { everyOperand: true }) : undefined;
     const alike = (b: Span, h: Span) => operands?.some(Boolean) ? sameMasked(from.rom, b.start, rom, h.start, b.end - b.start, operands)
         : sameInstructions(from.rom, b.start, rom, h.start, b.end - b.start, opcodes, ...flagsOf(from.overrides, b.start));
-    return { twin, ...sameAsBaseOf(base, baseEvidence, alike, units) };
+    return { twin, ...sameAsBaseOf(base, baseEvidence, alike, units), similar };
 }
 
 /** D3: see `twinEvidence`. The routines of the base that pass the test of Documented on their own, with the notes as the base reads them */
 function sameAsBaseOf(base: Project, b: Awaited<ReturnType<typeof evidenceOf>>, alike: (base: Span, here: Span) => boolean, units: readonly Span[]): { sameAsBase: Set<string>; sameName: SameName[] } {
     const own = measureDocumented({ map: b.map, units: b.evidence.units, tree: b.tree, partNotes: loadNotes(base, 'partNotes'), blockNotes: loadNotes(base, 'blockNotes'), textDelimiters: b.textDelimiters, generated: b.generated, fileTypes: b.fileTypes, referredBy: b.evidence.referredBy }).own;
     return sameRoutines(own, b.evidence.units, units, alike);
+}
+
+/** iog-F11: for each routine here with the name of a routine of the base, port's `likeness` of the base routine's bytes at its start here */
+export function similarShares(baseUnits: readonly Span[], baseRom: Uint8Array, units: readonly Span[], rom: Uint8Array): Map<string, number> {
+    const here = new Map(units.filter(u => u.code && u.start >= 0).map(u => [u.label, u])), out = new Map<string, number>();
+    for (const b of baseUnits) {
+        const h = b.code && b.start >= 0 ? here.get(b.label) : undefined;
+        if (h && !out.has(b.label)) out.set(b.label, likeness(baseRom, b.start, b.end, rom, h.start));
+    }
+    return out;
 }
 
 /** M and X at a routine's start, from the base's overrides.json; 8 bits where it says nothing */
@@ -479,12 +507,12 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     named.parts = unnamedParts.length;
 
     // ---- the region this one extends
-    let agreement: MetricsReport['agreement'] = null, conflicts: { name: string; why: string }[] = [];
+    let agreement: MetricsReport['agreement'] = null, conflicts: { name: string; why: string }[] = [], similarToBase: { name: string; why: string }[] = [];
     if (project.game && project.mainExtractedDir && core.readExtractState(project.mainExtractedDir)?.status === 'complete') {
         const main = core.readGameManifest(project.game.folder).regions[project.region].extends!;
-        const found = regionConflicts(tree, loadAsmTree(project.mainExtractedDir), loadNotes(project, 'partNotes', false));
-        conflicts = found.conflicts;
-        agreement = { with: main, shared: found.shared, conflicts: conflicts.length };
+        const found = regionConflicts(tree, loadAsmTree(project.mainExtractedDir), loadNotes(project, 'partNotes', false), twins?.similar);
+        conflicts = found.conflicts; similarToBase = found.similar;
+        agreement = { with: main, shared: found.shared, conflicts: conflicts.length, similar: similarToBase.length };
     }
 
     const report: MetricsReport = {
@@ -499,7 +527,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         agreement,
         groups: Object.fromEntries(Object.entries(groups).sort(([a], [b]) => (a < b ? -1 : 1))),
         lists: {
-            disputed: evidence.disputed, unfit: evidence.unfit, conflicts,
+            disputed: evidence.disputed, unfit: evidence.unfit, conflicts, ...(agreement ? { similarToBase } : {}),
             unreferencedData: evidence.unreferenced.slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
             unverified: unverified.slice(0, UNREFERENCED_MAX),
             rawBlocks: map.rawBlocks.slice(0, RAW_BLOCKS_MAX),
@@ -657,7 +685,7 @@ export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: bo
         for (const t of left) out.push(`    left out: ${t.trace}: ${t.why}`);
     }
     if (r.twin && 'skipped' in r.twin) out.push(`  By twin: not counted, ${r.twin.skipped}`);
-    if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there`);
+    if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there${r.agreement.similar ? ` (${r.agreement.similar} the same through Similar)` : ''}`);
     const list = (title: string, items: { name: string; at?: number; bytes?: number; why?: string; refs?: number }[], total = items.length) => {
         if (!total) return;
         out.push(`  ${title}: ${total}`);
@@ -671,6 +699,7 @@ export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: bo
     list('Disputed: the bytes speak against the type', r.lists.disputed);
     list('Reached, but the range does not fit the type', r.lists.unfit);
     list('Names that mean something else in the other region', r.lists.conflicts);
+    list(`The same routine through port's Similar, though the instructions differ: not counted as meaning something else (iog-F11)`, r.lists.similarToBase ?? []);
     if (r.unverified) list(`Unverified, the largest first, ${r.unverified.bytes} bytes: each routine, part or file with mapped bytes that nothing verifies, and why. Settle the start of a chain first: one link verifies what waits behind it`, r.lists.unverified ?? [], r.unverified.places);
     list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes. Mostly the map lacks a link: a pointer that is still a number, or a chain`, r.lists.unreferencedData, r.unreferenced.places);
     const why = new Map((r.lists.fillerChecks ?? []).map(c => [c.name, c]));

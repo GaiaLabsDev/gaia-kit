@@ -18,7 +18,7 @@ import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import { extractTypes } from '../src/metrics/extract-types.ts';
 import type { MapInput } from '../src/metrics/map.ts';
-import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, sameRoutines, typeSizer, unnamedByPart } from '../src/metrics/metrics.ts';
+import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, sameRoutines, similarShares, typeSizer, unnamedByPart } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
 import { applyNames } from '../src/notes/names.ts';
 import { enteredOffsets, executedRanges, readRanges, runTrace } from '../src/metrics/trace.ts';
@@ -392,6 +392,35 @@ test('names that mean something else in the other region', () => {
     const found = regionConflicts(tree('Same {\n    RTS ; {0}\n}\n\nOther {\n    RTS ; {1}\n}\n\nKind #00\n\ncode_000003 #00\n'), main, {});
     assert.equal(found.shared, 3);
     assert.deepEqual(found.conflicts.map(c => c.name), ['Kind', 'Other']);
+    assert.deepEqual(found.similar, []);
+});
+
+test('iog-F11: a routine that port finds similar is the same routine, an unrelated one still means something else', () => {
+    // the base routine, and here the same one with a run inserted before its end (two STX, as iog jp's OpenInventoryScreen
+    // lacks), one with a run removed, and one of the same name that is something else
+    const body = [0x08, 0xE2, 0x20, 0xA9, 0x01, 0x8D, 0x00, 0x21, 0xA2, 0x00, 0x00, 0x8E, 0x10, 0x00, 0xA9, 0x0F, 0x8D, 0x00, 0x21, 0x22, 0x00, 0x80, 0x01, 0x28, 0x60];
+    const base = new Uint8Array(0x100), rom = new Uint8Array(0x100);
+    base.set(body, 0);
+    rom.set([...body.slice(0, 19), 0x8E, 0xF4, 0x00, 0x8E, 0xF8, 0x00, ...body.slice(19)], 0x20);   // a run inserted near the end
+    rom.set([...body.slice(0, 14), ...body.slice(19)], 0x60);                                         // a run removed, past the middle
+    rom.set(Array.from({ length: 25 }, (_, i) => 0x40 + i * 7), 0xA0);                                  // something else
+    const unit = (label: string, start: number, end: number) => ({ label, start, end, code: true });
+    const shares = similarShares([unit('Inserted', 0, 25), unit('Removed', 0, 25), unit('Unrelated', 0, 25), unit('Elsewhere', 0, 25)], base,
+        [unit('Inserted', 0x20, 0x20 + 30), unit('Removed', 0x60, 0x60 + 20), unit('Unrelated', 0xA0, 0xA0 + 25)], rom);
+    assert.ok(shares.get('Inserted')! >= 0.5 && shares.get('Removed')! >= 0.5, `${shares.get('Inserted')} ${shares.get('Removed')}`);
+    assert.ok(shares.get('Unrelated')! < 0.5);
+    assert.equal(shares.has('Elsewhere'), false);
+
+    const tree = (asm: string) => { const dir = mkdtempSync(join(tmpdir(), 'gaia-twin-')); try { writeFileSync(join(dir, 'chunk.asm'), `-----\n\n${asm}`); return loadAsmTree(dir); } finally { rmSync(dir, { recursive: true, force: true }); } };
+    const routine = (name: string, ops: string[]) => `${name} {\n${ops.map((op, i) => `    ${op} ; {${i}}\n`).join('')}}\n\n`;
+    const main = tree(routine('Inserted', ['PHP', 'SEP #$20', 'LDA #$01', 'STA $2100', 'JSL $018000', 'PLP', 'RTS']) + routine('Unrelated', ['PHP', 'PLP', 'RTS']) + routine('Kind', ['RTS']));
+    const here = tree(routine('Inserted', ['PHP', 'SEP #$20', 'LDA #$01', 'STX $00F4', 'STX $00F8', 'STA $2100', 'JSL $018000', 'PLP', 'RTS']) + routine('Unrelated', ['LDA #$00', 'RTL']) + 'Kind #00\n');
+    const found = regionConflicts(here, main, {}, new Map([['Inserted', 0.8], ['Unrelated', 0.2], ['Kind', 0.9]]));
+    assert.deepEqual(found.conflicts.map(c => c.name), ['Kind', 'Unrelated']);   // code against data stays a conflict whatever the bytes
+    assert.deepEqual(found.similar.map(c => c.name), ['Inserted']);
+    assert.match(found.similar[0].why, /instruction 4 is STX.*80 % of the bytes the same/);
+    // without the shares (no base ROM) it means something else, as before
+    assert.deepEqual(regionConflicts(here, main, {}).conflicts.map(c => c.name), ['Inserted', 'Kind', 'Unrelated']);
 });
 
 test('packed files: garbage is broken, unused bytes make a file loose, the end of the packer does not', () => {
