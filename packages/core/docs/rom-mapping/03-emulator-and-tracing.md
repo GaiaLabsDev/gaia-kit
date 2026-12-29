@@ -150,7 +150,9 @@ play_input / play_input_file / advance_frame ...      play boot, the title, a sc
 mapping_session {action: "stop"}                      -> the .gmap path, in local/<game>/sessions/
 ```
 
-Drive the game with input. `write_memory`, `write_word` and `assemble` with `write: true` taint the segment (`memoryWrite`), and what a tainted segment ran first is left out of the evidence. A state load starts a new segment, so playing from save states is fine.
+Drive the game with input. `write_memory`, `write_word` and `assemble` with `write: true` taint the segment (`memoryWrite`), and what a tainted segment ran first is left out of the evidence. **A Lua script that writes memory (`emu.write`, a warp recipe) and `set_cpu_state` do not taint it** (GaiaMesen 0.10.0): the server does not see those writes, so the bundle would pass them off as play. Run no such script and set no register while a session records; to reach a place, load a save state instead. A state load starts a new segment, so playing from save states is fine.
+
+**Work of others.** Packs (`mapping.json`) are in gaia-games and come with its `dev`, which User updates in the main checkout: `git log -1 -- games/<game>/regions/<region>/mapping.json` there shows the newest. Bundles are not shared yet: your own are in `local/<game>/sessions`, and the bundles players send go to a private store that no command reads yet. Until one does, take another agent's bundle only from a path User gives you, and read it with `npm run bundles` and `npm run trace` like your own.
 
 **Make it evidence:** `npm run trace -- local/<game>/sessions/<file>.gmap --game=<game> --region=<region>`, as for a `.cdl` ([Code/data log](#codedata-log)); no `--what` is needed. `census` takes a bundle the same way and keeps a label at each pointer table that an indirect jump of the session read through. A bundle of another ROM is refused by its SHA-1.
 
