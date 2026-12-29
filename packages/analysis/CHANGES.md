@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-29 · iog-F12 · merge
+A part note stored in another bank file than the bank its file resolves to (`merge --check`: `stored in bank09 but <file> resolves to bank00`, gate warning `note-bank`) moves to the bank of its file when a `merge` spec gives it, also with the same text. Before, merge kept the old bank and wrote nothing, and `--prune` refused the key, because it is no orphan. merge prints `<file>: part note 'X' moves from bank09 to bank00, the bank of its file`, counts it as `~1`, and the dry run lists both bank files.
+Run: `npm run merge -- <spec.json> --dry-run` with `{ "<file>": { "partNotes": { "X": "<its text>" } } }` for each `note-bank` warning, then without `--dry-run`, then `merge --check`. Expect: the move line and `parts +0 ~1`; after it the error is gone.
+
 ## 2026-12-29 · GaiaMesen 0.10.0 · npm start, guide 03
 GaiaMesen 0.10.0 adds playthrough mapping: `mapping_session` records a play into a `.gmap` bundle, and `load_mapping_bundle`, `get_segment_facts`, `merge_mapping_bundles` and `get_naming_candidates` read bundles. `npm start <game>` now asks for `serverVersion` 0.10.0 or later, names `mapping_session` under M3 and `get_naming_candidates` under M7. Core guide 03 has the steps ("Playthrough mapping"), where to download the server ([releases](https://github.com/GaiaLabsDev/GaiaMesen/releases/latest), which zip for which system) and how to see whether yours is the newest ("Check it").
 Run: `get_capabilities` and compare `serverVersion` with the latest release. Expect: 0.10.0 or later, and `mapping_session` in your tool list; older, tell User the two versions and go on with the tools you have.
@@ -66,7 +70,7 @@ Run: `npm run gate <game> <region>`. Expect: the list at the end of each region,
 
 ## 2026-12-28 · merge --check
 A part note stored in another bank file than the file of its label (`! partNotes bank09 'X': stored in bank09 but <file> resolves to bank00`) is an error of `merge --check` now, not a warning: the engine looks a note up in the bank of its file and never finds it there. `merge --check` exits 1 on it, and the gate counts it as a warning of kind `note-bank` (gaia-games AGENTS.md, "The loop"): one that was there at the switch is recorded, a new one fails the gate until it is moved or accepted.
-Run: `npm run merge -- --check --game=<game> --region=<region>`. Expect: such a note under `Errors`; move it with a `merge` spec into the bank file the message names, and remove the old key with `merge --prune`.
+Run: `npm run merge -- --check --game=<game> --region=<region>`. Expect: such a note under `Errors`; give the note in a `merge` spec for its file, with its text: merge moves it to that bank (since 2026-12-29, iog-F12; `--prune` does not take it).
 
 ## 2026-12-28 · extract, byte-exact test
 The extraction no longer prints its progress lines (`analyzeAndResolve started`, `createChunkFilesFromDatabase`, `Re-read N parts for records ...`, `stale files removed: 0` and the like); `GAIA_VERBOSE=1` brings them back. A count of stale files above 0 still prints. A warning of the extraction, such as `JMP (abs,X) at ... reads a table at ... that no type declares`, prints once per test: the second read of the byte-exact test, of the same ROM with the same map, no longer repeats it. What is left on the console of `npm run extract` and `npm test` is the warnings and the result.

@@ -329,6 +329,8 @@ merge --prune <orphans.json> [--dry-run]
 
 If an orphan still holds a fact, move it with a `merge` spec before you prune it.
 
+A part note in the wrong bank file (`stored in bank09 but <file> resolves to bank00`) is no orphan, and `--prune` does not take it. Give it in a `merge` spec for its file, with its text (the same text is enough, or `{ "add": "..." }`): `merge` moves it to the bank of the file and prints `part note 'X' moves from bank09 to bank00, the bank of its file`; the dry run lists both bank files.
+
 ## blocks
 
 ```

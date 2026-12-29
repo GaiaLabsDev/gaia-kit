@@ -411,12 +411,16 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
             const text = normalizeNote(value as string | string[]);
             for (const m of blockGuard?.checkLiteral(text, `part note '${name}'`) ?? []) err(m);
             const existingBank = store.bankOf(storeKey);
-            if (existingBank !== undefined && fileBank !== null && existingBank !== fileBank) {
-                warn(`part note '${name}' already lives in bank${existingBank.toString(16).toUpperCase().padStart(2, '0')} ` +
-                    `but the file resolves to bank${fileBank.toString(16).toUpperCase().padStart(2, '0')}; keeping the existing bank`);
+            // A note in another bank file than the file of its label is never found by the engine (merge --check,
+            // note-bank): move it to the bank of the file, also when its text stays the same (iog-F12).
+            const moving = existingBank !== undefined && fileBank !== null && existingBank !== fileBank;
+            if (moving) {
+                const hex = (b: number) => `bank${b.toString(16).toUpperCase().padStart(2, '0')}`;
+                console.log(`${label}: part note '${storeKey}' moves from ${hex(existingBank!)} to ${hex(fileBank!)}, the bank of its file`);
+                store.remove(storeKey);
             }
-            const bank = existingBank ?? fileBank!;
-            tally(cPart, cur !== undefined, cur !== text, false);
+            const bank = fileBank ?? existingBank!;
+            tally(cPart, cur !== undefined, cur !== text || moving, false);
             store.set(storeKey, bank, text);
             expected.partNotes.set(storeKey, text);
         }
