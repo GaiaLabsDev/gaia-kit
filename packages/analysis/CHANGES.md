@@ -8,11 +8,11 @@ This is not the release changelog (`CHANGELOG.md`): an entry is written in the c
 `merge` refuses a spec whose note or comment holds the path a shell puts in place of `$0` (`/usr/bin/bash000` for `$0000`), and so does `review --verified`: inside double quotes (`node -e "..."`) bash eats every `$` name, and the note loses its addresses without a word. Write notes in a `.json` spec file or a `.mjs` script. Core guide 14, "Notes". Guide 04 also says to read the filler list of `npm run metrics` before a commit with a `Checked filler:` note: a trace may have read a byte of it.
 Run: `git grep -n /usr/bin/ -- local/<game>/notes local/<game>/db-*` in gaia-games. Expect: nothing; repair each note it finds with `merge` (its $ signs are gone too).
 
-## 2026-12-28 · terranigma-R21 · json, blocks
+## 2026-12-29 · terranigma-R21 · json, blocks
 A `json` operation that gives a file type the extension of another type is refused, before the byte-exact test: `fileTypes: PackedTilemap and PackedScreenMap have the same extension 'lzs': a rebuild reads every .lzs file as PackedScreenMap, so the files of PackedTilemap lose their place ...`. Before, the dry run only failed the byte-exact test with `Unable to match 1 files: ... rules: pinned layout`, as if the layout had moved. Core guide 10, "fileTypes.json".
 Run: the dry run of a `json` op that adds a file type with an extension that another type has (`lzs` in terranigma). Expect: that error; with an extension no type has, the dry run passes.
 
-## 2026-12-28 · terranigma-R19 · view
+## 2026-12-29 · terranigma-R19 · view
 The view codec `sprite-frames` has a parameter `frames`: the number of words at the end of the sheet's table that lead to frames, not animations (0). Terranigma's PackedActor sheets end their table with such a word; in one of them (packed_0D51B1) the frame stands in front of the frames of the animations, and without the parameter the codec read it as an animation and stopped. Core guide 10, "Views".
 Run: the view `{ "codec": "sprite-frames", "head": 16, "frames": 1 }` on the PackedActor type, then `npm test terranigma eu`. Expect: all PackedActor files read, packed_0D51B1 too, with no "the frame at 216 leads to 2064".
 
