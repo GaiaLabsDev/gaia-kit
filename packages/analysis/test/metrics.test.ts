@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
 import { opcodeTable } from '../src/census/census.ts';
-import { sameShape } from '../src/port/port.ts';
+import { sameInstructions } from '../src/port/port.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
@@ -1038,17 +1038,20 @@ describe('generated names (N4)', () => {
 
 describe('routines the same as the base (D3)', () => {
     test('a routine of the same name and length with the same instructions, addresses set aside, wherever it lies', () => {
-        // REP #$20; LDA #$0005; STA $1234; JSL $018000; BNE +2; LDA $7E2000; RTL
-        const body = (lda: number, sta: number, jsl: number, ram: number) => [0xC2, 0x20, 0xA9, lda, 0x00, 0x8D, sta & 0xFF, sta >> 8, 0x22, jsl & 0xFF, (jsl >> 8) & 0xFF, jsl >> 16, 0xD0, 0x02, 0xAF, ram & 0xFF, (ram >> 8) & 0xFF, ram >> 16, 0x6B];
+        // REP #$20; LDA #$0005; STA $1234; JSL $018000; BNE +2; LDA $7E2000; INC $38; RTL
+        const body = (lda: number, sta: number, jsl: number, ram: number, dp = 0x38) => [0xC2, 0x20, 0xA9, lda, 0x00, 0x8D, sta & 0xFF, sta >> 8, 0x22, jsl & 0xFF, (jsl >> 8) & 0xFF, jsl >> 16, 0xD0, 0x02, 0xAF, ram & 0xFF, (ram >> 8) & 0xFF, ram >> 16, 0xE6, dp, 0x6B];
         const A = new Uint8Array(0x400), B = new Uint8Array(0x2000);
         A.set(body(5, 0x1234, 0x018000, 0x7E2000), 0x100);
-        B.set(body(5, 0x1240, 0x018040, 0x7E2010), 0x1100);           // Same: other addresses (RAM too), elsewhere
+        B.set(body(5, 0x1240, 0x018040, 0x7E2010, 0x36), 0x1100);     // Same: other addresses (RAM and direct page too), elsewhere
         A.set(body(5, 0x1234, 0x018000, 0x7E2000), 0x200);
         B.set(body(6, 0x1234, 0x018000, 0x7E2000), 0x1200);           // Constant: LDA #$0006, a real difference (EnemyDeathAnim)
         A.set(body(5, 0x1234, 0x018000, 0x7E2000), 0x300);
         B.set([...body(5, 0x1234, 0x018000, 0x7E2000).slice(0, -1), 0xEA, 0x6B], 0x1300); // Longer: one NOP more (Cop1D_SetActorFlags)
-        const opcodes = opcodeTable(core.snes.addressingModes as any), n = 19;
-        const alike = (b: { start: number; end: number }, h: { start: number }) => sameShape(A, b.start, B, h.start, b.end - b.start, opcodes);
+        const opcodes = opcodeTable(core.snes.addressingModes as any), n = 21;
+        const alike = (b: { start: number; end: number }, h: { start: number }) => sameInstructions(A, b.start, B, h.start, b.end - b.start, opcodes);
+        // another mode is another instruction: INC $38 (E6) is not INC $0038 (EE)
+        const C = new Uint8Array(0x2000); C.set([...body(5, 0x1234, 0x018000, 0x7E2000).slice(0, -3), 0xEE, 0x38, 0x00], 0x100);
+        assert.equal(sameInstructions(A, 0x100, C, 0x100, n, opcodes), false);
         const code = (label: string, start: number, end: number) => ({ label, start, end, code: true });
         const own = new Set(['Same', 'Constant', 'Longer', 'Missing']);
         const base = [code('Same', 0x100, 0x100 + n), code('Constant', 0x200, 0x200 + n), code('Longer', 0x300, 0x300 + n), code('Missing', 0x380, 0x390), code('NotOwn', 0x100, 0x100 + n)];

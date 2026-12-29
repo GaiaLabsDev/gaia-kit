@@ -17,7 +17,7 @@ import { AUTO_LABEL, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import { opcodeTable } from '../lib/overruns.ts';
 import { collectEvidence, type TraceReadResult, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE, TWIN } from './evidence.ts';
-import { matchUnits, portSide, sameMasked, sameShape } from '../port/port.ts';
+import { addressMask, matchUnits, portSide, sameInstructions, sameMasked } from '../port/port.ts';
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 import type { Finding, Unverified } from './evidence.ts';
@@ -331,9 +331,9 @@ export interface SameName { name: string; base: { start: number; end: number }; 
  *
  * D3 (User decision 2026-12-29, option a): given the units of this region, also the routines here that are the same as a
  * routine of the base documented on its own (`sameAsBase`): the same name, a code unit on both sides, the same length, and
- * the same instructions with the addresses set aside, routine by routine (`port`'s address mask of the base extract: the
- * operands it prints as labels, branch targets among them, and every absolute or long operand may differ; opcodes, modes
- * and constants may not). Whether `port` found the part around it does not matter. `sameName` lists every routine here with
+ * the same instructions with the addresses set aside, routine by routine (`sameInstructions`: every operand that is no
+ * immediate constant is an address, direct page, absolute, long or a branch target, and may differ; opcodes, modes and
+ * constants may not; or, where decoding cannot follow, `port`'s address mask of the base extract). Whether `port` found the part around it does not matter. `sameName` lists every routine here with
  * the name of such a base routine, the same or not. Without the base (no ROM, no extract) both stay empty.
  */
 export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array, units: readonly { label: string; start: number; end: number; code: boolean }[] = []): Promise<{ twin: MetricsReport['twin']; sameAsBase: Set<string>; sameName: SameName[] }> {
@@ -352,8 +352,11 @@ export async function twinEvidence(project: Project, map: RomMap, state: Uint8Ar
     const twin = { with: main, bytes: markTwins(matches, baseEvidence.map, baseEvidence.evidence.state, map, state) };
     if (!units.length) return { twin, ...none() };
     const opcodes = opcodeTable(project.core.snes.addressingModes as any);
-    const alike = (b: Span, h: Span) => from.addresses ? sameMasked(from.rom, b.start, rom, h.start, b.end - b.start, from.addresses)
-        : sameShape(from.rom, b.start, rom, h.start, b.end - b.start, opcodes, ...flagsOf(from.overrides, b.start));
+    // the instructions as the base extract prints them, every operand but an immediate constant set aside (it knows M and X
+    // and the operands of COP); without an extract, decoded from the start of the routine
+    const operands = units.length ? addressMask(base.extractedDir, from.rom, opcodes, { everyOperand: true }) : undefined;
+    const alike = (b: Span, h: Span) => operands?.some(Boolean) ? sameMasked(from.rom, b.start, rom, h.start, b.end - b.start, operands)
+        : sameInstructions(from.rom, b.start, rom, h.start, b.end - b.start, opcodes, ...flagsOf(from.overrides, b.start));
     return { twin, ...sameAsBaseOf(base, baseEvidence, alike, units) };
 }
 

@@ -8,7 +8,7 @@ import { NOTHING, REFERENCE, TWIN, DISPUTED } from '../src/metrics/evidence.ts';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extractLabels, port, sameMasked, sameShape, type Opcodes, type PortSide } from '../src/port/port.ts';
+import { addressMask, extractLabels, port, sameMasked, sameShape, type Opcodes, type PortSide } from '../src/port/port.ts';
 
 // the operand sizes of the few opcodes the fixtures use: LDA #, LDA abs, STA abs, JSL long, RTS
 const OPCODES: Opcodes = Array(256).fill(0);
@@ -164,4 +164,22 @@ test('port cuts a unit of another type out of a struct part, not out of a table 
     const item = r.items.find(i => i.base.startsWith('in_table'))!;
     assert.equal(item.class, 'conflict');
     assert.match(item.detail, /inside table \(&Code\), but it is a table of other entries/);
+});
+
+test('D3: with everyOperand the mask sets every operand aside but immediate constants, from the tagged extract', () => {
+    const ops: Opcodes = Array(256).fill(0);
+    Object.assign(ops, { 0xA9: 'm', 0xC2: 1, 0xE6: 1, 0xD0: 1, 0x8D: 2, 0x6B: 0 });
+    // REP #$20 ; LDA #$0005 ; INC $38 ; BNE +2 ; STA $1234 ; RTL
+    const code = [0xC2, 0x20, 0xA9, 0x05, 0x00, 0xE6, 0x38, 0xD0, 0x02, 0x8D, 0x34, 0x12, 0x6B], r = Uint8Array.from(code);
+    const dir = mkdtempSync(join(tmpdir(), 'port-operands-'));
+    try {
+        writeFileSync(join(dir, 'a.asm'), ['R {', '    REP #$20 ; {0}', '    LDA #$0005 ; {2}', '    INC $38 ; {5}', '    BNE loc_00000B ; {7}', '    STA $1234 ; {9}', '    RTL ; {12}', '}'].join('\n'));
+        const every = addressMask(dir, r, ops, { everyOperand: true }), plain = addressMask(dir, r, ops);
+        assert.deepEqual([...every], [0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0]);
+        assert.deepEqual([...plain], [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0], 'without it: labels and absolute operands only');
+        const other = Uint8Array.from(code); other[6] = 0x36; other[10] = 0x40;
+        assert.equal(sameMasked(r, 0, other, 0, code.length, every), true);
+        other[3] = 0x06;
+        assert.equal(sameMasked(r, 0, other, 0, code.length, every), false, 'LDA #$0006 is another constant');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
 });
