@@ -17,6 +17,7 @@
  * never that it is right: that is what Accuracy and reviews are for.
  *
  * `namedThroughParent` gives Named (metrics.ts) the leaves of explained tables, which count as named (blazer-F4) and documented.
+ * `namedInCodePart` gives it the labels inside a code part with a name of its own (terranigma-F9), for Named only.
  */
 import type { AsmTree } from '../lib/asm-index.ts';
 import { AUTO_LABEL } from '../lib/asm-index.ts';
@@ -181,7 +182,8 @@ export function unrolledInstructions(body: readonly string[]): number {
  * this rule itself, and it needs its own name and note. Applied once, after the other rules.
  *
  * Strict: a parent passes on its own. A unit that counts through a parent is never the parent of another. Named does not
- * change with these two rules: only leaves of explained tables count as named through a parent.
+ * change with these two rules: only leaves of explained tables (blazer-F4) and labels inside a named code part
+ * (terranigma-F9, `namedInCodePart`) count as named through a parent.
  */
 export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [] }: DocumentedInput): DocumentedResult {
     const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
@@ -343,7 +345,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
  *   - and that part is explained: its own label has a name of its own and a note that counts (`explained`).
  *
  * The leaves of such a table (its steps, frames, words) have no honest name but an index; the table's note explains them.
- * Labels inside a file of files.json are not counted by Named at all; code pieces are never named through a parent.
+ * Labels inside a file of files.json are not counted by Named at all. Code parts: `namedInCodePart`.
  */
 export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, explained: (part: string) => boolean): Set<string> {
     const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
@@ -359,6 +361,30 @@ export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], 
         if (part === u.label) continue;
         if (!seen.has(part)) seen.set(part, explained(part));
         if (seen.get(part)) named.add(key);
+    }
+    return named;
+}
+
+/**
+ * terranigma-F9: the top-level labels that count as named through the code part they lie in, as `<asm file>\n<label>`.
+ * Such a label has a generated name (`code_0A1234`, also a data label such as `word_0A1240`), starts inside a part of
+ * blocks.json whose type is `Code` (its offset lies in [start, end) of the part), is not the part's own label, and that
+ * part's own label has a name of its own. No note is asked: User's rule is "labels inside a named part count as named",
+ * as most of them are branch targets of the routine the part is named after. Also a label that code outside the part
+ * calls counts. Named only: Documented does not change, a code piece still needs its own test or a parent's span.
+ * Data parts keep blazer-F4 (`namedThroughParent`): a name and a note above the floor.
+ */
+export function namedInCodePart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree): Set<string> {
+    const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
+    for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type === 'Code' && !AUTO_LABEL.test(e.name)) partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
+    const startOf = new Map<string, number>();
+    for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
+    const named = new Set<string>();
+    for (const file of tree.files.values()) for (const u of file.units) {
+        if (!AUTO_LABEL.test(u.label)) continue;
+        const key = `${file.name}\n${u.label}`, at = startOf.get(key);
+        if (at === undefined || at >= size || partAt[at] < 0 || map.entries[partAt[at]].name === u.label) continue;
+        named.add(key);
     }
     return named;
 }

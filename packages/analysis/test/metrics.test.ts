@@ -10,7 +10,7 @@ import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
-import { commentProblem, measureDocumented, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
+import { commentProblem, measureDocumented, namedInCodePart, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import type { MapInput } from '../src/metrics/map.ts';
@@ -671,9 +671,25 @@ describe('Documented', () => {
         assert.deepEqual(['Steps', 'Plain', 'Thin', 'Main', 'word_000010'].map(d.explained), [true, false, false, true, false], 'a name of its own and a note above the floor');
         // Plain has no note, Thin a thin one, Main is code: a data label in a code part, and a code piece, keep their own test
         assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], ['chunk\nword_000010']);
+        // terranigma-F9: for Named alone, the two labels in Main count through that code part
+        assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree)].sort(), ['chunk\ncode_000070', 'chunk\nword_000068']);
         // and documented through it: Steps, word_000010 and Main pass, and code_000070 in Main's span (blazer-F5); the leaves of Plain and Thin and the data label in Main do not
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'Thin', 'word_000030', 'word_000050', 'word_000068']);
         assert.deepEqual(d.count.missing.name, 3, 'word_000010 is not missing a name');
+    });
+
+    test('terranigma-F9: a label with a generated name inside a code part with a name of its own counts as named through it', () => {
+        const asm = ['Main {\n    JSR $&code_000010 ; {0}\n    RTS ; {3}\n}', 'code_000010 {\n    NOP ; {16}\n    RTS ; {17}\n}', 'word_000018 [\n  #$0001   ;00\n]',
+            'code_000020 {\n    NOP ; {32}\n}', 'code_000030 {\n    NOP ; {48}\n}', 'Other {\n    JSR $&code_000010 ; {64}\n}',
+            'Table [\n  &word_000058   ;00\n]', 'word_000058 [\n  #$0001   ;00\n]'].join('\n\n') + '\n';
+        const e = evidence(asm, { Main: [0, 32, 'Code'], code_000020: [32, 64, 'Code'], Other: [64, 80, 'Code'], Table: [80, 96, '&Word'] });
+        // in Main: a code label (Other calls it too, which does not matter) and a data label. code_000030 lies in a part with a
+        // generated name; word_000058 in a data part, which keeps blazer-F4 (a name and a note); a part's own label never counts
+        assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree)].sort(), ['chunk\ncode_000010', 'chunk\nword_000018']);
+        // Named only: Documented does not change, code_000010 still needs its own test or a parent's span
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Other: note }, blockNotes: {} });
+        assert.ok(d.undocumented.some(p => p.name === 'code_000010'));
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0 });
     });
 
     test('blazer-F5: a code piece of 6 instructions or fewer that only its fully documented parent reaches counts through it', () => {
