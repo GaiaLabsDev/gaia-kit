@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 (2026-12-29)
+
+- The package includes its documentation: the ROM mapping guide and the notes on comments, graphics and patches, so the links of the README work on npmjs.com
+- The extraction prints no progress lines unless `GAIA_VERBOSE=1` is set, and the byte-exact test prints each warning of the extraction once
+
 ## 1.2.0 (2026-12-28)
 
 - A game folder may now hold the playthrough mapping pack of GaiaMesen (`regions/<region>/mapping.json`); before, a region with one did not load.
