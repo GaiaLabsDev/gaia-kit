@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-29 · GaiaMesen 0.10.0 · npm start, guide 03
+GaiaMesen 0.10.0 adds playthrough mapping: `mapping_session` records a play into a `.gmap` bundle, and `load_mapping_bundle`, `get_segment_facts`, `merge_mapping_bundles` and `get_naming_candidates` read bundles. `npm start <game>` now asks for `serverVersion` 0.10.0 or later, names `mapping_session` under M3 and `get_naming_candidates` under M7. Core guide 03 has the steps ("Playthrough mapping"), where to download the server ([releases](https://github.com/GaiaLabsDev/GaiaMesen/releases/latest), which zip for which system) and how to see whether yours is the newest ("Check it").
+Run: `get_capabilities` and compare `serverVersion` with the latest release. Expect: 0.10.0 or later, and `mapping_session` in your tool list; older, tell User the two versions and go on with the tools you have.
+
 ## 2026-12-29 · metrics (placeholder names)
 The placeholder words of tools and older maps are generated again for Named and Documented (User decision): `func_`, `sub_`, `unk_` (also `unk18_`), `data_`, `label_`, `lbl_` and `loc_`, followed by an address, are no name of their own, and neither is a part named so (the labels inside it count through no named part). Other words that are no type (`anim_`, `frames_`, `choice_table_`) still count. Core guide 04, Named.
 Run: `npm run metrics <game> <region>`. Expect: Named a little lower where parts or labels are called `func_`, `sub_` or `unkNN_` (iog us, rs1 jp); rename them after what they do.
