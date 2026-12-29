@@ -365,26 +365,30 @@ export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], 
 }
 
 /**
- * Named (User decision N2, 2026-12-29): the top-level labels with a generated name that count as named through the
- * data part they lie in, as `<asm file>\n<label>`. Such a label starts inside a part of blocks.json whose type is not
- * `Code` (its offset lies in [start, end) of the part), is not the part's own label, is no code label, and the part's own
- * label has a name of its own (`named`). No note is asked (N2): the part's name says what its records are. Documented keeps
- * blazer-F4 (`namedThroughParent`: a name and a note above the floor).
+ * Named (User decisions N2 and N3, 2026-12-29): the top-level labels with a generated name that count as named through
+ * the data part they lie in, as `<asm file>\n<label>`. Such a label starts inside a part of blocks.json whose type is not
+ * `Code` (its offset lies in [start, end) of the part), is not the part's own label, and
+ *
+ *   - N2: is no code label, and the part's own label has a name of its own (`named`). No note is asked: the part's name
+ *     says what its records are. Documented keeps blazer-F4 (`namedThroughParent`: a name and a note above the floor);
+ *   - N3: is a code label (script code inside script data, iog), and the part is explained (`explained`: a name of its
+ *     own and a note above the floor). Named only: Documented does not change.
  */
-export function namedInDataPart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, named: (part: string) => boolean): Set<string> {
+export function namedInDataPart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, named: (part: string) => boolean, explained: (part: string) => boolean = () => false): Set<string> {
     const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
     for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type !== 'Code') partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
     const startOf = new Map<string, number>();
     for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
-    const out = new Set<string>(), seen = new Map<string, boolean>();
+    const out = new Set<string>(), seen = new Map<string, boolean>(), seenCode = new Map<string, boolean>();
     for (const file of tree.files.values()) for (const u of file.units) {
-        if (u.kind === 'code' || !AUTO_LABEL.test(u.label)) continue;
+        if (!AUTO_LABEL.test(u.label)) continue;
         const key = `${file.name}\n${u.label}`, at = startOf.get(key);
         if (at === undefined || at >= size || partAt[at] < 0) continue;
         const part = map.entries[partAt[at]].name;
         if (part === u.label) continue;
-        if (!seen.has(part)) seen.set(part, named(part));
-        if (seen.get(part)) out.add(key);
+        const cache = u.kind === 'code' ? seenCode : seen;
+        if (!cache.has(part)) cache.set(part, (u.kind === 'code' ? explained : named)(part));
+        if (cache.get(part)) out.add(key);
     }
     return out;
 }

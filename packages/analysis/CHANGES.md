@@ -5,6 +5,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
 ## 2026-12-29 · metrics
+Named counts code labels inside an explained data part (N3, User decision 2026-12-29): a code label with a generated name that starts inside a part whose type is not `Code` counts as named when the part's own label has a name of its own and a note above the floor, as script code embedded in script data (iog). Named only: Documented still asks that code for its own name, note and comments.
+Run: `npm run metrics <game> <region>`. Expect: Named up by the code labels inside your explained script data.
+
+## 2026-12-29 · metrics
 Named counts the records inside a named data part by the part's name alone (N2, User decision 2026-12-29): a label with a generated name, no code label, that starts inside a part of blocks.json whose type is not `Code` counts as named when the part's own label has a name of its own. The note above the floor is no longer asked for Named; Documented still asks it for such a leaf (blazer-F4). So for tables the lever for Named is the name of the part (core guide 04, "Mapped, accuracy, named").
 Run: `npm run metrics <game> <region>`. Expect: Named up by the records of your named data parts that have no note yet; Documented unchanged.
 

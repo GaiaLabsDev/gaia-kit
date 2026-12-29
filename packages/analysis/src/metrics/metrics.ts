@@ -388,9 +388,10 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
 
     // ---- names and notes. Labels inside a file of files.json are the game's data format, not something to name
     const assets = new Set(map.entries.filter(e => e.source === 'file').map(e => e.name)), blockGroup = new Map(map.entries.filter(e => e.source === 'part').map(e => [e.owner, e.group]));
-    // N2: a data label with a generated name inside a data part whose own label has a name of its own counts as named (no note asked)
+    // N2: a data label with a generated name inside a data part whose own label has a name of its own counts as named (no note asked);
+    // N3: a code label with a generated name inside an explained data part (a name of its own and a note above the floor) too
     // terranigma-F9: a label with a generated name inside a code part whose own label has a name of its own counts as named
-    const through = namedInDataPart(map, evidence.units, tree, part => !AUTO_LABEL.test(part));
+    const through = namedInDataPart(map, evidence.units, tree, part => !AUTO_LABEL.test(part), documented.explained);
     for (const key of namedInCodePart(map, evidence.units, tree)) through.add(key);
     const named = { labels: 0, of: 0 }, described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
     for (const [block] of blockGroup) { described.ofBlocks++; if (blockNotes[block] !== undefined) described.blocks++; }
