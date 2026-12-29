@@ -83,6 +83,8 @@ export interface Evidence {
     inline: { calls: number; tables: number; unknown: string[] };
     /** Unit or file -> the references to it from other units: instructions and table entries, each one counted */
     references: Map<string, number>;
+    /** Unit or file -> the units and files whose instructions or entries refer to it (D2: a file that a documented unit reaches) */
+    referredBy: Map<string, Set<string>>;
     /** For each trace with read ranges, whether its reads count and the bytes that only they support */
     reads: TraceReadResult[];
     /**
@@ -387,9 +389,19 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     // ---- data that a trace read: its read bytes, in a unit or file that fits its type, from a trace that ran only known code
     const reads: TraceReadResult[] = [], wasRead = new Uint8Array(size);
     for (const t of input.reads ?? []) {
-        let unknown = 0, first = -1;
-        for (const [from, to] of t.executed) for (let at = from; at < Math.min(to, size); at++) if (!isCode[at] || !map.typed[at]) { unknown++; if (first < 0) first = at; }
-        if (unknown) { reads.push({ trace: t.name, counted: false, bytes: 0, why: `it ran ${unknown} bytes that the map does not have as code, the first at offset ${first}` }); continue; }
+        // a byte it ran counts as known when the extract prints an instruction there and the map types it
+        let notDecoded = 0, untyped = 0, first = -1;
+        for (const [from, to] of t.executed) for (let at = from; at < Math.min(to, size); at++) {
+            if (isCode[at] && map.typed[at]) continue;
+            if (!isCode[at]) notDecoded++; else untyped++;
+            if (first < 0) first = at;
+        }
+        if (notDecoded || untyped) {
+            const owner = map.owner[first] ? map.entries[map.owner[first] - 1] : null, where = owner ? `, in ${owner.name} (${owner.type})` : ', outside every part and file';
+            const what = [notDecoded ? `${notDecoded} that the extract does not print as instructions` : '', untyped ? `${untyped} in instructions of an entry that counts as raw (Binary, Unknown or a bare array)` : ''].filter(Boolean).join(' and ');
+            reads.push({ trace: t.name, counted: false, bytes: 0, why: `it ran ${notDecoded + untyped} bytes the map does not have as code: ${what}; the first at offset ${first} (${first.toString(16).toUpperCase().padStart(6, '0')})${where}` });
+            continue;
+        }
         reads.push({ trace: t.name, counted: true, bytes: 0, why: 'every byte it ran is code of the map' });
         for (const [from, to] of t.read) wasRead.fill(1, from, Math.min(to, size));
     }
@@ -426,8 +438,8 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     }
 
     // ---- typed data that nothing refers to, not even code that is not reached itself
-    const named = new Set<string>(), references = new Map<string, number>();
-    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) { named.add(to); references.set(to, (references.get(to) ?? 0) + 1); } } };
+    const named = new Set<string>(), references = new Map<string, number>(), referredBy = new Map<string, Set<string>>();
+    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) { named.add(to); references.set(to, (references.get(to) ?? 0) + 1); (referredBy.get(to) ?? referredBy.set(to, new Set()).get(to)!).add(from); } } };
     for (const u of units) note(u.asset ?? u.label, u.refs);
     for (const i of code.values()) note(units[i.unit].asset ?? units[i.unit].label, i.refs);
     for (const [at, table] of inlineTable) if (table >= 0 && units[table].label !== units[code.get(at)!.unit].label) { const to = units[table].label; named.add(to); references.set(to, (references.get(to) ?? 0) + 1); }
@@ -544,5 +556,5 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
     unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
     const inline = { calls: inlineTable.size, tables: new Set([...inlineTable.values()].filter(t => t >= 0)).size, unknown: unknownInline };
-    return { state, disputed, unfit, unreferenced, inline, reads, unverified, outsideCode: { bytes: outsideBytes, places: [...outside.values()].sort((a, b) => b.bytes - a.bytes) }, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
+    return { state, disputed, unfit, unreferenced, inline, reads, unverified, outsideCode: { bytes: outsideBytes, places: [...outside.values()].sort((a, b) => b.bytes - a.bytes) }, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references, referredBy };
 }

@@ -6,15 +6,19 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
+import { opcodeTable } from '../src/census/census.ts';
+import { sameInstructions } from '../src/port/port.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
-import { commentProblem, measureDocumented, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
+import { CORE_TYPES, HAND_KINDS, generatedKinds, generatedName, kindsOfType } from '../src/metrics/generated.ts';
+import { commentProblem, measureDocumented, namedInCodePart, namedInDataPart, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
+import { extractTypes } from '../src/metrics/extract-types.ts';
 import type { MapInput } from '../src/metrics/map.ts';
-import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, typeSizer } from '../src/metrics/metrics.ts';
+import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, sameRoutines, typeSizer } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
 import { applyNames } from '../src/notes/names.ts';
 import { enteredOffsets, executedRanges, readRanges, runTrace } from '../src/metrics/trace.ts';
@@ -84,6 +88,45 @@ describe('Mapped', () => {
         assert.deepEqual([asBinary.mapped, asBinary.opaque], [64, 0xA00]);
         assert.deepEqual([asInput.mapped, asInput.opaque], [64 + 0xA00, 0]);
         assert.deepEqual(asInput.rawBlocks, []);
+    });
+});
+
+describe('what the extract reads with another type (evermore-R17, terranigma-R20, mariokart-F10, terranigma-F11)', () => {
+    const asm = [
+        'main {\n    RTS ; {0}\n}\n', 'binary_000004 #01020304\n', 'code_000008 {\n    RTS ; {8}\n}\n',
+        'blob #0102\n', 'script_000050 [\n  End <  >   ;00\n]\n', 'named_target [\n  End <  >   ;00\n]\n',
+        'calls [\n  Call < !script_000050 >   ;00\n  Call < !named_target >   ;01\n]\n',
+    ].join('\n');
+    const blocks = { g: { chunk: { parts: { main: { start: 0, end: 64, type: 'Code' }, blob: { start: 64, end: 128, type: 'Binary' }, calls: { start: 128, end: 134, type: 'Word' } } } } };
+    const measure = (types: Record<string, string>) => {
+        const dir = mkdtempSync(join(tmpdir(), 'gaia-extract-types-'));
+        try {
+            mkdirSync(join(dir, 'g'));
+            writeFileSync(join(dir, 'g', 'chunk.asm'), `-----\n\n${asm}`);
+            const tree = loadAsmTree(dir), base = input({ blocks, types }), map = buildMap(base);
+            const found = extractTypes(tree, map, new Map([['main', 0], ['blob', 64], ['calls', 128], ['named_target', 96]]), ['Script', 'Binary']);
+            return { found, before: map, after: buildMap({ ...base, extractTypes: found }) };
+        } finally { rmSync(dir, { recursive: true, force: true }); }
+    };
+
+    test('a routine after a types.json entry ends the entry where the extract ends it', () => {
+        const { found, before, after } = measure({ 4: 'Binary' });
+        assert.deepEqual(found.filter(x => x.type === 'Code'), [{ name: 'code_000008', at: 8, end: 64, type: 'Code' }]);
+        assert.equal(before.entries[before.owner[8] - 1].type, 'Binary', 'without it the entry ran to the end of the part');
+        assert.equal(after.entries[after.owner[8] - 1].type, 'Code');
+        assert.equal(after.entries[after.owner[5] - 1].type, 'Binary', 'the table itself stays what types.json says');
+        assert.equal(after.mapped - before.mapped, 56 + 16, 'and the script target of the next test');
+    });
+
+    test('a member type target inside Binary counts by the type of its generated label', () => {
+        const { found, before, after } = measure({});
+        assert.deepEqual(found, [{ name: 'script_000050', at: 80, end: 96, type: 'Script' }], 'not the named target: the extract does not show its type');
+        assert.equal(after.mapped - before.mapped, 16);
+        assert.equal(after.binary, before.binary - 16);
+    });
+
+    test('nothing where the map already has the type, or types.json says Binary at the target itself', () => {
+        assert.deepEqual(measure({ 8: 'Code', 80: 'Binary' }).found, []);
     });
 });
 
@@ -264,7 +307,7 @@ describe('Accuracy', () => {
         const stray = { name: 'us-stray.json', executed: [[0, 1], [60, 62]] as [number, number][], read: [[48, 50]] as [number, number][] };
         const left = evidence(asm, blocks, { 0: [0x60] }, { reads: [stray] });
         assert.deepEqual(left.at(48), [NOTHING]);
-        assert.deepEqual(left.reads, [{ trace: 'us-stray.json', counted: false, bytes: 0, why: 'it ran 2 bytes that the map does not have as code, the first at offset 60' }]);
+        assert.deepEqual(left.reads, [{ trace: 'us-stray.json', counted: false, bytes: 0, why: 'it ran 2 bytes the map does not have as code: 2 that the extract does not print as instructions; the first at offset 60 (00003C), outside every part and file' }]);
     });
 
     test('the typed table right after a call to a routine of inlineTables.json is referred to and reached; the call does not go on (robotrek-R8)', () => {
@@ -645,6 +688,7 @@ describe('Documented', () => {
         assert.deepEqual([d.count.bytes, d.count.units, d.count.ofUnits], [32, 2, 6], 'Good and Words');
         assert.deepEqual(d.count.missing, { name: 1, note: 1, thinNote: 1, comments: 1 });
         assert.deepEqual([d.count.code, d.count.data], [{ bytes: 16, of: 64 }, { bytes: 16, of: 32 }]);
+        assert.deepEqual(d.count.parts, { code: { bytes: 16, of: 64 }, data: { bytes: 16, of: 32 }, files: { bytes: 0, of: 0 } });
         assert.deepEqual(d.undocumented.map(p => [p.name, p.why]), [
             ['Sparse', '1 of 12 instructions have a comment, the floor is 2'], ['code_000020', 'no name of its own'], ['Thin', 'the note has 3 word(s), the floor is 15'], ['Bare', 'no part note'],
         ]);
@@ -671,9 +715,45 @@ describe('Documented', () => {
         assert.deepEqual(['Steps', 'Plain', 'Thin', 'Main', 'word_000010'].map(d.explained), [true, false, false, true, false], 'a name of its own and a note above the floor');
         // Plain has no note, Thin a thin one, Main is code: a data label in a code part, and a code piece, keep their own test
         assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], ['chunk\nword_000010']);
+        // terranigma-F9: for Named alone, the two labels in Main count through that code part
+        assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree)].sort(), ['chunk\ncode_000070', 'chunk\nword_000068']);
         // and documented through it: Steps, word_000010 and Main pass, and code_000070 in Main's span (blazer-F5); the leaves of Plain and Thin and the data label in Main do not
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'Thin', 'word_000030', 'word_000050', 'word_000068']);
         assert.deepEqual(d.count.missing.name, 3, 'word_000010 is not missing a name');
+    });
+
+    test('N2, N3: a data label inside a data part with a name of its own counts as named, with no note asked; a code label when the part is explained', () => {
+        const asm = ['Steps [\n  &word_000010   ;00\n]', 'word_000010 [\n  #$0001   ;00\n]', 'Plain [\n  &word_000030   ;00\n]', 'word_000030 [\n  #$0001   ;00\n]',
+            'word_000040 [\n  &word_000050   ;00\n]', 'word_000050 [\n  #$0001   ;00\n]', 'Main {\n    NOP ; {96}\n}', 'word_000068 [\n  #$0001   ;00\n]', 'code_000038 {\n    NOP ; {56}\n}'].join('\n\n') + '\n';
+        const e = evidence(asm, { Steps: [0, 32, '&Word'], Plain: [32, 64, '&Word'], word_000040: [64, 96, '&Word'], Main: [96, 128, 'Code'] });
+        const named = (part: string) => !/_[0-9A-F]{6}$/.test(part);
+        // Steps has a note, Plain none: both name their leaves. word_000040 is a part with a generated name, Main a code part
+        // (terranigma-F9), and code_000038 a code label in Plain, which a name alone does not name
+        assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, named)].sort(), ['chunk\nword_000010', 'chunk\nword_000030']);
+        // Documented keeps blazer-F4: only the leaf of the noted table counts through it
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Steps: note, Main: note }, blockNotes: {} });
+        assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], ['chunk\nword_000010']);
+        assert.ok(d.undocumented.some(p => p.name === 'word_000030'));
+        // N3: a code label counts through an explained data part (a name and a note), not through a part that only has a name
+        assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, named, d.explained)].sort(), ['chunk\nword_000010', 'chunk\nword_000030']);
+        const f = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Plain: note }, blockNotes: {} });
+        assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, named, f.explained)].sort(), ['chunk\ncode_000038', 'chunk\nword_000010', 'chunk\nword_000030']);
+        // Named only: the code label still needs its own name and note for Documented
+        assert.ok(f.undocumented.some(p => p.name === 'code_000038'));
+    });
+
+    test('terranigma-F9: a label with a generated name inside a code part with a name of its own counts as named through it', () => {
+        const asm = ['Main {\n    JSR $&code_000010 ; {0}\n    RTS ; {3}\n}', 'code_000010 {\n    NOP ; {16}\n    RTS ; {17}\n}', 'word_000018 [\n  #$0001   ;00\n]',
+            'code_000020 {\n    NOP ; {32}\n}', 'code_000030 {\n    NOP ; {48}\n}', 'Other {\n    JSR $&code_000010 ; {64}\n}',
+            'Table [\n  &word_000058   ;00\n]', 'word_000058 [\n  #$0001   ;00\n]'].join('\n\n') + '\n';
+        const e = evidence(asm, { Main: [0, 32, 'Code'], code_000020: [32, 64, 'Code'], Other: [64, 80, 'Code'], Table: [80, 96, '&Word'] });
+        // in Main: a code label (Other calls it too, which does not matter) and a data label. code_000030 lies in a part with a
+        // generated name; word_000058 in a data part, which keeps blazer-F4 (a name and a note); a part's own label never counts
+        assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree)].sort(), ['chunk\ncode_000010', 'chunk\nword_000018']);
+        // Named only: Documented does not change, code_000010 still needs its own test or a parent's span
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Other: note }, blockNotes: {} });
+        assert.ok(d.undocumented.some(p => p.name === 'code_000010'));
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0, base: 0 });
     });
 
     test('blazer-F5: a code piece of 6 instructions or fewer that only its fully documented parent reaches counts through it', () => {
@@ -701,7 +781,7 @@ describe('Documented', () => {
         const e = evidence(asm, blocks);
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Thin_Far: 'Jumps to Main.' }, blockNotes: {} });
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Jump_U', 'Thin_Far', 'Three', 'Undoc']);
-        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0, parents: 0 });
+        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0, base: 0 });
         // with Undoc documented, Jump_U counts too
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Undoc: note }, blockNotes: {} }).count.through!.pieces, 4);
     });
@@ -720,7 +800,7 @@ describe('Documented', () => {
         // word_000050: nothing refers to it. word_000060: Table and code. word_000080: only word_000020, which counts through a parent itself.
         // word_000030 and word_000080 count all the same by brainlord-F15: only documented data reaches them
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'word_000040', 'word_000050', 'word_000060']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0, parents: 2 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0, parents: 2, fileTypes: 0, base: 0 });
         // Named does not change: none of them is a leaf of an explained table
         assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], []);
         // a record with a note of its own that fails the test stays undocumented, so that its note shows up to be repaired
@@ -745,7 +825,7 @@ describe('Documented', () => {
         });
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note, Main: note }, blockNotes: {} });
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Bare', 'Named', 'frame_def_000050', 'frame_def_000058', 'word_000068']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 1, texts: 0, parents: 2 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 1, texts: 0, parents: 2, fileTypes: 0, base: 0 });
         // a frame with a note of its own that fails the floor stays, so that its note is repaired
         const thin = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note, Main: note, frame_def_000040: 'A frame.' }, blockNotes: {} });
         assert.ok(thin.undocumented.some(p => p.name === 'frame_def_000040'));
@@ -765,7 +845,7 @@ describe('Documented', () => {
         // text_000070: Main shows it. text_000098: Both shows it, a table without a note refers to it as well. text_000078: its
         // routine has a thin note. text_000088: only a table without a note. word_0000A0: a routine reads it, but it is no text
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'Thin', 'Words', 'text_000078', 'text_000088', 'word_0000A0']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 2, parents: 0 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 2, parents: 0, fileTypes: 0, base: 0 });
         // without the delimiters of the string types no unit is a text
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: {} }).count.through!.texts, 0);
     });
@@ -786,7 +866,7 @@ describe('Documented', () => {
         // PieceText: a piece documented through Main shows it. PageText: a table documented on its own refers to it.
         // text_000078 and text_000098: the same, but generated names. ByThin: only a routine with a thin note. Noted: a thin note of its own
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['ByThin', 'Noted', 'Thin', 'text_000078', 'text_000098']);
-        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2, parents: 0 });
+        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2, parents: 0, fileTypes: 0, base: 0 });
     });
 
     test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ load }) => {
@@ -858,5 +938,163 @@ describe('raw blocks with references inside', () => {
         const again = buildMap(input({ blocks: { g: { sine_table: { start: 0x100, end: 0x200, type: 'Word' } } }, explainedArrays: new Set(['sine_table']) }));
         assert.equal(again.arrays, 0);
         assert.equal(again.rawBlocks.length, 0);
+    });
+});
+
+describe('Documented by part (D1)', () => {
+    test('code, data and files apart; the total and the old code and data numbers stay', () => {
+        const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
+        const asm = ['Main {\n    JSR $&Table ; {0}\n    RTS ; {3}\n}', 'Table [\n  &gfx   ;00\n]'].join('\n\n') + '\n';
+        const e = evidence(asm, { Main: [0, 16, 'Code'], Table: [16, 32, '&Word'] }, {}, {}, { files: { g: { '': { gfx: { start: 64, end: 128, type: 'Gfx' }, pic: { start: 128, end: 160, type: 'Gfx' } } } }, fileTypes: { Gfx: { type: 'Bitmap' } } });
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note }, blockNotes: { gfx: note } });
+        assert.deepEqual(d.count.parts, { code: { bytes: 16, of: 16 }, data: { bytes: 0, of: 16 }, files: { bytes: 64, of: 96 } });
+        assert.deepEqual([d.count.code, d.count.data, d.count.bytes, d.count.of], [{ bytes: 16, of: 16 }, { bytes: 64, of: 112 }, 80, 128]);
+    });
+});
+
+describe('files of a documented file type (D2)', () => {
+    test('a file counts through the note of its file type when a documented unit refers to it', () => {
+        const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
+        const typeNote = 'Tiles of one room, packed with the LZ codec; the room loader unpacks them into VRAM before the room fades in.';
+        const asm = ['Main {\n    JSR $&Table ; {0}\n    RTS ; {3}\n}', 'Table [\n  &gfx_000040   ;00\n  &thin   ;00\n  &raw   ;00\n  &other   ;00\n]', 'Lost [\n  &lone   ;00\n]'].join('\n\n') + '\n';
+        const files = { gfx_000040: { start: 64, end: 96, type: 'Gfx' }, lone: { start: 96, end: 128, type: 'Gfx' }, thin: { start: 128, end: 160, type: 'Gfx' }, raw: { start: 160, end: 192, type: 'Packed' }, other: { start: 192, end: 224, type: 'Map' } };
+        const fileTypes = { Gfx: { type: 'Bitmap', note: typeNote }, Packed: { type: 'Bitmap', note: typeNote }, Map: { type: 'Tilemap', note: 'Room tiles.' } };
+        const e = evidence(asm, { Main: [0, 16, 'Code'], Table: [16, 32, '&Word'], Lost: [32, 48, '&Word'] }, {}, {}, { files: { g: { '': files } }, fileTypes });
+        const run = (types: Record<string, any>, blockNotes: Record<string, string> = { thin: 'A few tiles.' }) => measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Table: note }, blockNotes, fileTypes: types, referredBy: e.referredBy });
+        const d = run(fileTypes);
+        // gfx_000040: a generated name, no note of its own, its type has a note and the documented Table refers to it. lone: only
+        // Lost, which is not documented, refers to it. thin: a thin note of its own, to repair. other: the note of Map is thin
+        const undocumented = d.undocumented.map(p => p.name).sort();
+        assert.ok(!undocumented.includes('gfx_000040'));
+        for (const name of ['lone', 'thin', 'other']) assert.ok(undocumented.includes(name), name);
+        assert.equal(d.count.through!.fileTypes, 2, 'gfx_000040 and raw');
+        assert.deepEqual(d.count.parts!.files, { bytes: 64, of: 160 });
+        // a file type that reads as Binary is opaque: its files are not mapped, so not counted at all
+        assert.equal(run({ ...fileTypes, Packed: { type: 'Binary', note: typeNote } }).count.through!.fileTypes, 1);
+        // without notes on the file types nothing changes
+        assert.equal(run({}).count.through!.fileTypes, 0);
+    });
+});
+
+describe('generated names (N4)', () => {
+    test('a kind core writes for a type: lower case, - as _, no marks or bank, a pointer sign adds _list; also in snake case', () => {
+        assert.deepEqual(kindsOfType('actor-header'), ['actor_header']);
+        assert.deepEqual(kindsOfType('~SpriteFrame!'), ['spriteframe', 'sprite_frame']);
+        assert.deepEqual(kindsOfType('SoundProgram'), ['soundprogram', 'sound_program']);
+        assert.deepEqual(kindsOfType('&Code$2'), ['code', 'code_list']);
+        assert.deepEqual(kindsOfType('&&anim-def'), ['anim_def', 'anim_def_list_list']);
+        assert.deepEqual(kindsOfType('Branch'), ['loc']);
+        assert.deepEqual(kindsOfType('frame-def[4]'), ['frame_def']);
+    });
+
+    test('core\'s own types are kinds, all of them, and only chunk and the placeholder words are listed by hand', () => {
+        const kinds = generatedKinds();
+        for (const k of ['byte', 'word', 'offset', 'address', 'binary', 'code', 'loc', 'location', 'bitmap', 'tilemap', 'tileset', 'palette', 'sound', 'music', 'soundprogram', 'sound_program', 'meta17', 'spritemap', 'input', 'filler', 'assembly', 'patch', 'transform', 'chunk'])
+            assert.ok(kinds.has(k), k);
+        assert.deepEqual(HAND_KINDS, ['chunk', 'func', 'sub', 'unk', 'data', 'label', 'lbl', 'loc']);
+        for (const t of CORE_TYPES) assert.ok(kindsOfType(t).every(k => kinds.has(k)), t);
+    });
+
+    test('placeholder words of tools and older maps are generated, unk also with a number; words around them are not', () => {
+        const gen = generatedName(generatedKinds());
+        for (const name of ['func_0A1234', 'sub_0A1234', 'unk_0A1234', 'unk18_0A1234', 'unk36_list_0FD000', 'data_0A1234', 'label_0A1234', 'lbl_0A1234', 'loc_0A1234'])
+            assert.equal(gen(name), true, name);
+        for (const name of ['dm_func_0A1234', 'func_table_0A1234', 'unknown_0A1234', 'data_table_0A1234', 'sub_menu_0A1234'])
+            assert.equal(gen(name), false, name);
+    });
+
+    test('a list form is generated whatever its word: a list carries unknown information', () => {
+        const gen = generatedName(generatedKinds()), noLists = generatedName(generatedKinds(), new Set(), { lists: false });
+        for (const name of ['addr_list_0A1234', 'choice_list_0A1234', 'door_script_list_list_01A3F0', 'code_list_008000'])
+            assert.equal(gen(name), true, name);
+        assert.equal(noLists('addr_list_0A1234'), false);
+        assert.equal(noLists('code_list_008000'), true, 'a list of a kind is a kind');
+        assert.equal(gen('list_0A1234'), false, 'list alone is a word');
+        assert.equal(gen('door_script_01A3F0'), false);
+    });
+
+    test('a name is generated only when it is a kind of the tools or of the game and an address', () => {
+        const kinds = generatedKinds({ types: ['Code', '&anim-def', 'map-meta-cmd'], structs: { 'sprite-frame': { types: ['Byte', '@actor-header'] } }, strings: { DialogString: {} }, fileTypes: { Packed: { struct: 'room-head' } }, copdef: { Spawn: { parts: ['&thinker-def', 'Byte'] } } });
+        const gen = generatedName(kinds, new Set(['spm_prison']));
+        for (const name of ['code_0A1234', 'loc_0A1240', 'binary_000000', 'word_0A1240', 'anim_def_list_01D4D0', 'map_meta_cmd_02F000', 'sprite_frame_05A1B2', 'actor_header_05A1C0', 'dialogstring_01D4D0',
+            'packed_1A0000', 'room_head_1A0000', 'thinker_def_0BF000', 'chunk_008000', 'spm_prison_code_1A0010', 'tilemap_1A0000', 'sound_program_1A0000'])
+            assert.equal(gen(name), true, name);
+        // words of its own that keep the address, the shape of guide 14; and names without an address
+        // words that are no type and no placeholder of the hand list count (User decisions 2026-12-29)
+        for (const name of ['addr_0A0000', 'anim_0A0000', 'gv_npc_lisa_text_01D4D0', 'door_script_01A3F0', 'choice_table_0A0000', 'spm_prison_other_1A0010', 'ReadPad', 'code_0A123', 'code_0a1234', 'sprite_frames'])
+            assert.equal(gen(name), false, name);
+        // without kinds, the shape alone, as before
+        assert.equal(generatedName()('gv_npc_lisa_text_01D4D0'), true);
+    });
+
+    test('Named and Documented take the kinds: a name of its own that keeps its address counts', () => {
+        const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
+        const asm = ['door_script_000000 [\n  #$0001   ;00\n]', 'word_000010 [\n  #$0001   ;00\n]', 'code_000020 {\n    NOP ; {32}\n}', 'loc_000030 {\n    NOP ; {48}\n}'].join('\n\n') + '\n';
+        const e = evidence(asm, { door_script_000000: [0, 32, 'Word'], code_000020: [32, 64, 'Code'] });
+        const gen = generatedName(generatedKinds({ types: ['Word', 'Code'] }));
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { door_script_000000: note, code_000020: note }, blockNotes: {}, generated: gen });
+        assert.equal(d.explained('door_script_000000'), true);
+        assert.ok(!d.undocumented.some(p => p.name === 'door_script_000000'));
+        assert.ok(d.undocumented.some(p => p.name === 'code_000020' && /no name of its own/.test(p.why)));
+        // the record of door_script_000000 counts as named through it (N2); with AUTO_LABEL the part counted as unnamed
+        assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, p => !gen(p), d.explained, gen)], ['chunk\nword_000010']);
+        assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, p => !/_[0-9A-F]{6}$/.test(p))], []);
+        // a code part with a generated name names nothing (terranigma-F9)
+        assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree, gen)], []);
+    });
+});
+
+describe('routines the same as the base (D3)', () => {
+    test('a routine of the same name and length with the same instructions, addresses set aside, wherever it lies', () => {
+        // REP #$20; LDA #$0005; STA $1234; JSL $018000; BNE +2; LDA $7E2000; INC $38; RTL
+        const body = (lda: number, sta: number, jsl: number, ram: number, dp = 0x38) => [0xC2, 0x20, 0xA9, lda, 0x00, 0x8D, sta & 0xFF, sta >> 8, 0x22, jsl & 0xFF, (jsl >> 8) & 0xFF, jsl >> 16, 0xD0, 0x02, 0xAF, ram & 0xFF, (ram >> 8) & 0xFF, ram >> 16, 0xE6, dp, 0x6B];
+        const A = new Uint8Array(0x400), B = new Uint8Array(0x2000);
+        A.set(body(5, 0x1234, 0x018000, 0x7E2000), 0x100);
+        B.set(body(5, 0x1240, 0x018040, 0x7E2010, 0x36), 0x1100);     // Same: other addresses (RAM and direct page too), elsewhere
+        A.set(body(5, 0x1234, 0x018000, 0x7E2000), 0x200);
+        B.set(body(6, 0x1234, 0x018000, 0x7E2000), 0x1200);           // Constant: LDA #$0006, a real difference (EnemyDeathAnim)
+        A.set(body(5, 0x1234, 0x018000, 0x7E2000), 0x300);
+        B.set([...body(5, 0x1234, 0x018000, 0x7E2000).slice(0, -1), 0xEA, 0x6B], 0x1300); // Longer: one NOP more (Cop1D_SetActorFlags)
+        const opcodes = opcodeTable(core.snes.addressingModes as any), n = 21;
+        const alike = (b: { start: number; end: number }, h: { start: number }) => sameInstructions(A, b.start, B, h.start, b.end - b.start, opcodes);
+        // another mode is another instruction: INC $38 (E6) is not INC $0038 (EE)
+        const C = new Uint8Array(0x2000); C.set([...body(5, 0x1234, 0x018000, 0x7E2000).slice(0, -3), 0xEE, 0x38, 0x00], 0x100);
+        assert.equal(sameInstructions(A, 0x100, C, 0x100, n, opcodes), false);
+        const code = (label: string, start: number, end: number) => ({ label, start, end, code: true });
+        const own = new Set(['Same', 'Constant', 'Longer', 'Missing']);
+        const base = [code('Same', 0x100, 0x100 + n), code('Constant', 0x200, 0x200 + n), code('Longer', 0x300, 0x300 + n), code('Missing', 0x380, 0x390), code('NotOwn', 0x100, 0x100 + n)];
+        const here = [code('Same', 0x1100, 0x1100 + n), code('Constant', 0x1200, 0x1200 + n), code('Longer', 0x1300, 0x1301 + n), code('NotOwn', 0x1100, 0x1100 + n), { label: 'data', start: 0, end: 1, code: false }];
+        const r = sameRoutines(own, base, here, alike);
+        assert.deepEqual([...r.sameAsBase], ['Same']);
+        assert.deepEqual(r.sameName.map(x => [x.name, x.same]), [['Same', true], ['Constant', false], ['Longer', false]]);
+    });
+
+    test('such a routine counts as documented through the base, never as a parent; a thin note of its own stays', () => {
+        const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
+        const nops = (from: number, n: number) => Array.from({ length: n }, (_, i) => `    LDA #$${(i * i).toString(16).toUpperCase()} ; {${from + i}}`).join('\n');
+        const asm = [`Long {\n${nops(0, 20)}\n}`, 'code_000020 {\n    NOP ; {32}\n}', `Thin {\n${nops(48, 20)}\n}`].join('\n\n') + '\n';
+        const e = evidence(asm, { Long: [0, 48, 'Code'], Thin: [48, 96, 'Code'] });
+        const input = { map: e.map, units: e.units, tree: e.tree, partNotes: { Long: note, Thin: 'Waits.' }, blockNotes: {} };
+        assert.deepEqual(measureDocumented(input).undocumented.map(p => p.name).sort(), ['Long', 'Thin', 'code_000020']);
+        const d = measureDocumented({ ...input, sameAsBase: new Set(['Long', 'Thin']) });
+        // Long has no comments here: the base's are one link away. code_000020 in its span does not count through it
+        assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Thin', 'code_000020']);
+        assert.equal(d.count.through!.base, 1);
+        assert.deepEqual([...d.own], []);
+    });
+});
+
+describe('"same 6 words" without files (D4)', () => {
+    test('notes of files of files.json that start alike stay; units and parts that start alike are still thin', () => {
+        const lead = 'Tiles of one room packed with';
+        const noteOf = (i: number) => `${lead} the LZ codec, number ${i}: the loader of room ${i} unpacks them into video memory before the fade.`;
+        const files: Record<string, { start: number; end: number; type: string }> = {}, blockNotes: Record<string, string> = {};
+        for (let i = 0; i < 12; i++) { files[`room${i}`] = { start: 64 + 4 * i, end: 68 + 4 * i, type: 'Gfx' }; blockNotes[`room${i}`] = noteOf(i); }
+        const asm = 'Table [\n' + Object.keys(files).map(f => `  &${f}   ;00`).join('\n') + '\n]\n';
+        const e = evidence(asm, { Table: [0, 24, '&Word'] }, {}, {}, { files: { g: { '': files } }, fileTypes: { Gfx: { type: 'Bitmap' } } });
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Table: 'The table of the rooms: one pointer per room to its packed tiles, read by the room loader on entry.' }, blockNotes });
+        assert.deepEqual(d.undocumented.map(p => p.name), [], 'twelve file notes that begin alike all count');
+        // the same notes as part notes of twelve units are a template
+        assert.equal(noteProblem(noteOf(0), 'room0', templateLeads(Array.from({ length: 12 }, (_, i) => noteOf(i)))), `the note is one of 12 that begin "${lead.toLowerCase()}": say what is particular to this one first`);
     });
 });

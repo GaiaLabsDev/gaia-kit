@@ -36,7 +36,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 
 | Property | Meaning |
 |---|---|
-| `extension` | Must be unique: the rebuild finds the type by it |
+| `extension` | Must be unique: the rebuild finds the type by it. Two types with one extension: every such file is read as the last of them, the files of the other lose their place, and the byte-exact test fails (`Unable to match ... rules: pinned layout`). `json` and `blocks` refuse it with `have the same extension` |
 | `type` | What the data is: one of the built-in [types](#types). Programs such as the ROM explorer sort and show files by it |
 | `compressed`, `compression` | Default for the type |
 | `header` | Bytes in front of the packed data that are kept as they are (`2` for the size of a Quintet tile map). `-2`: a 2-byte size word stands in front of the data, as in the Quintet sound list |
@@ -45,6 +45,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `pinnedOnly` | Files of this type are rebuilt only with `pinnedLayout` and left out otherwise. For filler that keeps unused space at its original place, so that the files after it stay where they are |
 | `view` | How a program can show files of this type, see [Views](#views) |
 | `isBlock`, `isPatch` | The types for blocks and patches |
+| `note` | What files of this type hold, who unpacks them and where they go, written once for all of them. Extraction and rebuild do not read it; Documented counts a file through it ([04](04-workflow-and-gates.md#documented), "Files of a documented file type"). Set it with `npm run json -- <spec.json> --game=<id> --region=<region>`: `{ "file": "fileTypes", "path": ["<type>", "note"], "set": "..." }` |
 
 Make a type per format, not per game area. A name such as `RoomMap` (`.rmap`) or `Metatiles` (`.mtl`) says more than `Binary`. The rebuild matches files by name and extension, so changing an extension needs a new extraction.
 
@@ -88,13 +89,13 @@ A view says how to read the bytes of a file as pixels, colours, map cells, sprit
 | `bgr555` | Colours of 2 bytes | |
 | `snes-tilemap` | Tile map entries of the PPU, 2 bytes: tile, palette, flips, priority | `width` in cells (32), `block` |
 | `snes-brr` | One sample of the sound chip | `loop`: bytes from the start of the sample to the block where it repeats; `rate`: values a second (32000) |
-| `sprite-frames` | Which tiles make up the figures of a sprite sheet, as the Quintet games store it. It only reads | `base`: added to all offsets (0); `step`: bytes in a step of an animation (4); `head`: bytes of a frame in front of the count (12); `count`: bytes of the count (1); `piece`: 7 or 5 bytes (7) |
+| `sprite-frames` | Which tiles make up the figures of a sprite sheet, as the Quintet games store it. It only reads | `base`: added to all offsets (0); `step`: bytes in a step of an animation (4); `head`: bytes of a frame in front of the count (12); `count`: bytes of the count (1); `piece`: 7 or 5 bytes (7); `frames`: words at the end of the table that lead to frames, not animations (0) |
 
 - `block`, such as `[2, 2]`: that many tiles or cells in a row of the file make a block, filled row by row, and the blocks fill the sheet. `{ "codec": "snes-tilemap", "width": 32, "block": [2, 2] }` is a table of 16 x 16 metatiles; `"block": [32, 32], "width": 64` are screens that follow each other.
 - `skip`, for every codec: bytes in front of the data, such as a size the file keeps (`header` of its type).
 - The codec gets the file as it is extracted: unpacked.
 - `snes-brr` needs `"skip": 2` when the file keeps a size word in front. A type with `"header": -2` does not keep it, and needs none. The codec refuses a file whose end mark is not in its last block: the `skip` is wrong, or the file is not one sample. `loop` is for a single file: the second word minus the first word of its entry in the sample directory, always a multiple of 9. Without it a program knows that the sample repeats, but not from where. The view then also holds the sound as the console plays it: on the chip the repeated part sounds different on its first passes, in 31 of 38 samples of Illusion of Gaia.
-- `sprite-frames`: the file starts with a table of words, one for each animation. The first word minus the size of the table is `base`. An animation is a list of steps up to `$FFFF`; the last word of a step leads to a frame. Illusion of Gaia: `"base": 16384`; Soul Blazer: `"base": 14336, "step": 8, "count": 2`; Robotrek: no parameters. With a wrong one it says at which offset it got lost.
+- `sprite-frames`: the file starts with a table of words, one for each animation. The first word minus the size of the table is `base`. An animation is a list of steps up to `$FFFF`; the last word of a step leads to a frame. Illusion of Gaia: `"base": 16384`; Soul Blazer: `"base": 14336, "step": 8, "count": 2`; Robotrek: no parameters; Terranigma (PackedActor): `"head": 16, "frames": 1`. With a wrong one it says at which offset it got lost. A table may end with a word that leads to a frame: when that frame is the first one the steps show, it needs nothing; when it stands in front of them, the codec reads it as an animation and stops with `the frame at <n> leads to <m>`, and `"frames": 1` reads it as a frame. Such frames come after those of the animations in the view.
 - 3 `bpp` is 16 bytes of planes 0 and 1, then 8 bytes of plane 2, as games store tiles that they widen to 4.
 - Find the number of bits with your eyes: with the wrong one, letters come out doubled or in stripes. Vertical stripes in every setting mean Mode 7 pixels.
 

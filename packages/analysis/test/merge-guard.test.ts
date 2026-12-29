@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { addOnlyRefusal, merge } from '../src/notes/merge.ts';
 import { runCheck } from '../src/notes/merge-check.ts';
 import { TransformGuard, literalOfKey, parseRule } from '../src/notes/transform-guard.ts';
-import { blockNameOfFile, detectBankDetailed, loadDbStartLookup } from '../src/lib/notes-common.ts';
+import { blockNameOfFile, detectBankDetailed, loadDbStartLookup, shellDamage } from '../src/lib/notes-common.ts';
 import { makeProject, projectAt, quiet, readNotes, snapshotNotes, writeJson, writeText } from './helpers.ts';
 
 const run = (root: string, spec: object, dryRun = false, addOnly = false) => {
@@ -322,5 +322,25 @@ describe('a name that names/ has and the extract does not yet (brainlord-F17)', 
             assert.match(r.errors.join('\n'), /label 'menu_cursor_move' not found: names\/ gives it to 03BD08, but the extract is older than the names\. Run .*extract.*, then this merge again/);
             assert.match(r.errors.join('\n'), /label 'no_such_label' not found\./);
         } finally { p.cleanup(); }
+    });
+});
+
+describe('text a shell changed (terranigma-F8, rs1-F7)', () => {
+    test('merge refuses a note with the path a shell puts in place of $0, and writes nothing', () => {
+        const p = makeProject();
+        try {
+            const before = snapshotNotes(p.root);
+            const r = run(p.root, { 'engine/alpha_block.asm': { blockNote: 'Clears /usr/bin/bash000 to $00FF before the loop.' } }).value;
+            assert.equal(r.ok, false);
+            assert.match(r.errors.join('\n'), /blockNote has '\/usr\/bin\/bash'.*the shell changed the text/);
+            assert.equal(snapshotNotes(p.root), before);
+        } finally { p.cleanup(); }
+    });
+
+    test('shellDamage finds the paths of bash, sh and Git for Windows, and nothing in ordinary notes', () => {
+        assert.equal(shellDamage('reads /usr/bin/bash4:E1F4'), '/usr/bin/bash');
+        assert.equal(shellDamage('C:/Program Files/Git/usr/bin/bash.exe0'), 'C:/Program Files/Git/usr/bin/bash.exe');
+        assert.equal(shellDamage('stores $7F0018 and A/X/Y; see bin/sprites.bin and $0000'), null);
+        assert.equal(shellDamage('the pointer table in bank $0E, one entry per room'), null);
     });
 });

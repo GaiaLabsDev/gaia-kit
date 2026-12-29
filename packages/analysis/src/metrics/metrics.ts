@@ -17,15 +17,17 @@ import { AUTO_LABEL, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import { opcodeTable } from '../lib/overruns.ts';
 import { collectEvidence, type TraceReadResult, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE, TWIN } from './evidence.ts';
-import { matchUnits, portSide } from '../port/port.ts';
+import { addressMask, matchUnits, portSide, sameInstructions, sameMasked } from '../port/port.ts';
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 import type { Finding, Unverified } from './evidence.ts';
-import { measureDocumented, namedThroughParent } from './documented.ts';
+import { measureDocumented, namedInCodePart, namedInDataPart } from './documented.ts';
 import type { DocumentedCount, DocumentedPlace } from './documented.ts';
 import { checkFiles } from './files.ts';
+import { generatedKinds, generatedName } from './generated.ts';
 import { buildMap, hasStarted, isFiller, RAW_ARRAY_MIN, readMapInput } from './map.ts';
-import type { MapInput, RawBlock, RomMap } from './map.ts';
+import type { ExtractType, MapInput, RawBlock, RomMap } from './map.ts';
+import { extractTypes } from './extract-types.ts';
 import { currentReviews, readReviews } from './review.ts';
 import { inlineTablesPath, readInlineTables } from './inline-tables.ts';
 import { readTraces, traceFiles, tracesDir } from './trace.ts';
@@ -48,7 +50,7 @@ const RAW_BLOCKS_MAX = 100;
 
 export interface GroupMetrics {
     bytes: number; mapped: number; verified: number;
-    /** Top-level labels with a name of their own, or a leaf of an explained data table (blazer-F4), of all */
+    /** Top-level labels with a name of their own, or that count as named through their part (documented.ts: namedInDataPart, namedInCodePart), of all */
     named: number; of: number;
     /** Routines (top-level code labels) with a part note, of all */
     noted: number; routines: number;
@@ -106,6 +108,8 @@ export interface MetricsReport {
         rawBlocks?: RawBlock[];
         /** Raw blocks with references inside, the most referenced first */
         rawInner?: InnerReferences[];
+        /** Every range the extract reads with another type than the map gives (extract-types.ts): `mappedOf` needs all of them. Reports before 2026-12-29 lack it */
+        extractTypes?: ExtractType[];
         /** Every bare array of RAW_ARRAY_MIN bytes or more that counts as mapped (explainedArrays): `mappedOf` needs all of them */
         explainedArrays?: string[];
         /** Filler with more than one byte value, which counts as Binary: those without a check that passes */
@@ -148,15 +152,15 @@ export function mixedFillers(map: RomMap, rom: Uint8Array): string[] {
  * The map of a region. With the ROM, filler that is no filler counts as Binary, unless its note names traces that show
  * nobody uses it (filler-check.ts); without the ROM (null) every filler is believed.
  */
-export function mapOf(project: Project, rom: Uint8Array | null, size = rom?.length, options: { traces?: string; explainedArrays?: ReadonlySet<string> } = {}): RomMap & { mixed: string[]; fillerChecks: FillerCheck[] } {
+export function mapOf(project: Project, rom: Uint8Array | null, size = rom?.length, options: { traces?: string; explainedArrays?: ReadonlySet<string>; extractTypes?: readonly ExtractType[] } = {}): RomMap & { mixed: string[]; fillerChecks: FillerCheck[] } {
     let input: MapInput;
     const length = size ?? romSizeOf(project);
-    if (project.game) input = readMapInput(project.game.folder, project.region, length, [], options.explainedArrays ?? []);
+    if (project.game) input = readMapInput(project.game.folder, project.region, length, [], options.explainedArrays ?? [], options.extractTypes ?? []);
     else {
         const read = (file: string) => readJson(join(project.dbDir, file)), names: number[] = [];
         if (existsSync(project.namesDir)) for (const f of readdirSync(project.namesDir)) if (f.endsWith('.json')) for (const at of Object.keys(readJson(join(project.namesDir, f)))) if (/^\d+$/.test(at)) names.push(Number(at));
         const config = read('config.json');
-        input = { memoryMode: project.memoryMode, size: length, blocks: read('blocks.json'), files: read('files.json'), types: read('types.json'), names, extendedHeader: config.developerId === 51, fileTypes: read('fileTypes.json'), explainedArrays: options.explainedArrays };
+        input = { memoryMode: project.memoryMode, size: length, blocks: read('blocks.json'), files: read('files.json'), types: read('types.json'), names, extendedHeader: config.developerId === 51, fileTypes: read('fileTypes.json'), explainedArrays: options.explainedArrays, extractTypes: options.extractTypes };
     }
     const map = buildMap(input), all = rom ? mixedFillers(map, rom) : [];
     let fillerChecks: FillerCheck[] = [];
@@ -186,8 +190,8 @@ function romSizeOf(project: Project): number {
 }
 
 /** `Mapped` of a region of a game folder, without a ROM: what CI compares a report with */
-export function mappedOf(gameFolder: string, region: string, report: { mapped: MetricsReport['mapped']; lists: Pick<MetricsReport['lists'], 'mixedFillers' | 'explainedArrays'> }): { bytes: number; binary: number; of: number; opaque: number; arrays: number } {
-    const { mapped, binary, opaque, arrays } = buildMap(readMapInput(gameFolder, region, report.mapped.of, report.lists.mixedFillers, report.lists.explainedArrays ?? []));
+export function mappedOf(gameFolder: string, region: string, report: { mapped: MetricsReport['mapped']; lists: Pick<MetricsReport['lists'], 'mixedFillers' | 'explainedArrays' | 'extractTypes'> }): { bytes: number; binary: number; of: number; opaque: number; arrays: number } {
+    const { mapped, binary, opaque, arrays } = buildMap(readMapInput(gameFolder, region, report.mapped.of, report.lists.mixedFillers, report.lists.explainedArrays ?? [], report.lists.extractTypes ?? []));
     return { bytes: mapped, binary, of: report.mapped.of, opaque, arrays };
 }
 
@@ -272,15 +276,19 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     // the evidence goes by address: without the tags every routine would count as not reached
     const lines = [...tree.files.values()].flatMap(f => f.units).filter(u => u.instructions > 0);
     if (lines.length && !lines.some(u => u.body.some(l => /;\s*\{\d+\}/.test(l)))) throw new Error(`${project.extracted}/ has no address tags: run ${project.commands.extractTagged}`);
-    const raw = span('build map', () => mapOf(project, rom, rom.length, options)), loRom = project.memoryMode === 'Lo';
+    const first = span('build map', () => mapOf(project, rom, rom.length, options)), loRom = project.memoryMode === 'Lo';
 
     const offsets = new Map<string, number>();
-    for (const e of raw.entries) if (e.source === 'part') offsets.set(e.name, e.start);
+    for (const e of first.entries) if (e.source === 'part') offsets.set(e.name, e.start);
     for (const [at, name] of Object.entries<string>((module.names ?? {}) as any)) if (/^\d+$/.test(at)) offsets.set(name, Number(at));
+    // what the extract reads with another type than the map gives counts by that type (extract-types.ts)
+    const targetTypes = Object.values((module.memberTypes ?? {}) as Record<string, { target?: string }>).flatMap(t => typeof t?.target === 'string' ? [t.target] : []);
+    const byExtract = span('extract types', () => extractTypes(tree, first, offsets, targetTypes));
+    const raw = byExtract.length ? span('build map', () => mapOf(project, rom, rom.length, { ...options, extractTypes: byExtract })) : first;
     // a bare array that is explained counts as mapped: it needs the extract, to see that nothing reads into it
     const inner = span('inner references', () => innerReferences(tree, raw, offsets)), read = new Set(inner.map(b => b.name));
     const explained = explainedArrays(raw, read, (module.names ?? {}) as Record<string, string>, loadNotes(project, 'partNotes'));
-    const map = explained.size ? span('build map', () => mapOf(project, rom, rom.length, { ...options, explainedArrays: explained })) : raw;
+    const map = explained.size ? span('build map', () => mapOf(project, rom, rom.length, { ...options, explainedArrays: explained, extractTypes: byExtract })) : raw;
     const opcodes = opcodeTable(core.snes.addressingModes as any), copdef = (module.copdef ?? {}) as Record<string, any>;
     const halting = new Set(Object.values(copdef).filter(d => d?.halt).map(d => Number(d.id)));
     const strings = Object.values((module.strings ?? {}) as Record<string, any>).filter(s => typeof s?.delimiter === 'string').map(s => ({ delimiter: s.delimiter as string, hexCommands: new Set(Object.keys(s.commands ?? {}).filter(c => /^[0-9A-F]{2}$/.test(c))) }));
@@ -309,26 +317,72 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     }));
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained };
+    // N4: a name is generated when it is a kind the tools write for this game and an address (generated.ts)
+    const generated = generatedName(generatedKinds({ types: map.entries.map(e => e.type), structs: (project.structs ?? module.structs ?? {}) as any, strings: module.strings, fileTypes: module.fileTypes as any, copdef: copdef as any, memberTypes: module.memberTypes }), new Set(map.entries.filter(e => e.source === 'file').map(e => e.name)));
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained, extractTypes: byExtract, generated, fileTypes: (module.fileTypes ?? {}) as Record<string, { type?: unknown; note?: unknown }> };
 }
+
+/** D3: a routine here with the name of a routine of the base that is documented on its own, and where `port` put that one */
+export interface SameName { name: string; base: { start: number; end: number }; here: { start: number; end: number }; same: boolean }
 
 /**
  * "By twin": a byte that nothing here supports counts as verified when `port` finds its part or file in the region this one
  * extends, with the same type there and here, and that byte is verified there. Needs that region's ROM and extract.
+ *
+ * D3 (User decision 2026-12-29, option a): given the units of this region, also the routines here that are the same as a
+ * routine of the base documented on its own (`sameAsBase`): the same name, a code unit on both sides, the same length, and
+ * the same instructions with the addresses set aside, routine by routine (`sameInstructions`: every operand that is no
+ * immediate constant is an address, direct page, absolute, long or a branch target, and may differ; opcodes, modes and
+ * constants may not; or, where decoding cannot follow, `port`'s address mask of the base extract). Whether `port` found the part around it does not matter. `sameName` lists every routine here with
+ * the name of such a base routine, the same or not. Without the base (no ROM, no extract) both stay empty.
  */
-export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array): Promise<MetricsReport['twin']> {
-    if (!project.game) return null;
+export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array, units: readonly { label: string; start: number; end: number; code: boolean }[] = []): Promise<{ twin: MetricsReport['twin']; sameAsBase: Set<string>; sameName: SameName[] }> {
+    const none = () => ({ sameAsBase: new Set<string>(), sameName: [] as SameName[] });
+    if (!project.game) return { twin: null, ...none() };
     const main = project.core.readGameManifest(project.game.folder).regions[project.region]?.extends;
-    if (!main) return null;
+    if (!main) return { twin: null, ...none() };
     let base: Project, from: ReturnType<typeof portSide>, baseEvidence: Awaited<ReturnType<typeof evidenceOf>>;
     try {
         base = await loadGameProject(project.game.folder, { region: main });
         baseEvidence = await evidenceOf(base);
         from = portSide(base, false);
-    } catch (error) { return { with: main, skipped: (error as Error).message.split('\n')[0] }; }
+    } catch (error) { return { twin: { with: main, skipped: (error as Error).message.split('\n')[0] }, ...none() }; }
     const rom = new Uint8Array(readFileSync(project.romPath()));
     const matches = matchUnits(from, { rom, map: { ...from.map }, overrides: {}, names: new Map() }, opcodeTable(project.core.snes.addressingModes as any));
-    return { with: main, bytes: markTwins(matches, baseEvidence.map, baseEvidence.evidence.state, map, state) };
+    const twin = { with: main, bytes: markTwins(matches, baseEvidence.map, baseEvidence.evidence.state, map, state) };
+    if (!units.length) return { twin, ...none() };
+    const opcodes = opcodeTable(project.core.snes.addressingModes as any);
+    // the instructions as the base extract prints them, every operand but an immediate constant set aside (it knows M and X
+    // and the operands of COP); without an extract, decoded from the start of the routine
+    const operands = units.length ? addressMask(base.extractedDir, from.rom, opcodes, { everyOperand: true }) : undefined;
+    const alike = (b: Span, h: Span) => operands?.some(Boolean) ? sameMasked(from.rom, b.start, rom, h.start, b.end - b.start, operands)
+        : sameInstructions(from.rom, b.start, rom, h.start, b.end - b.start, opcodes, ...flagsOf(from.overrides, b.start));
+    return { twin, ...sameAsBaseOf(base, baseEvidence, alike, units) };
+}
+
+/** D3: see `twinEvidence`. The routines of the base that pass the test of Documented on their own, with the notes as the base reads them */
+function sameAsBaseOf(base: Project, b: Awaited<ReturnType<typeof evidenceOf>>, alike: (base: Span, here: Span) => boolean, units: readonly Span[]): { sameAsBase: Set<string>; sameName: SameName[] } {
+    const own = measureDocumented({ map: b.map, units: b.evidence.units, tree: b.tree, partNotes: loadNotes(base, 'partNotes'), blockNotes: loadNotes(base, 'blockNotes'), textDelimiters: b.textDelimiters, generated: b.generated, fileTypes: b.fileTypes, referredBy: b.evidence.referredBy }).own;
+    return sameRoutines(own, b.evidence.units, units, alike);
+}
+
+/** M and X at a routine's start, from the base's overrides.json; 8 bits where it says nothing */
+const flagsOf = (overrides: Record<string, { M?: number; X?: number }>, at: number): [boolean, boolean] => { const o = overrides[String(at)] ?? {}; return [o.M === undefined || o.M === 1, o.X === undefined || o.X === 1]; };
+
+type Span = { label: string; start: number; end: number; code: boolean };
+
+/** D3: of the base routines in `own`, those with a routine of their name and length here that `alike` takes as the same code */
+export function sameRoutines(own: ReadonlySet<string>, baseUnits: readonly Span[], units: readonly Span[], alike: (base: Span, here: Span) => boolean): { sameAsBase: Set<string>; sameName: SameName[] } {
+    const here = new Map(units.filter(u => u.code && u.start >= 0).map(u => [u.label, u])), sameName: SameName[] = [], sameAsBase = new Set<string>();
+    for (const u of baseUnits) {
+        if (!u.code || u.start < 0 || !own.has(u.label)) continue;
+        const mine = here.get(u.label);
+        if (!mine) continue;
+        const same = mine.end - mine.start === u.end - u.start && alike(u, mine);
+        sameName.push({ name: u.label, base: { start: u.start, end: u.end }, here: { start: mine.start, end: mine.end }, same });
+        if (same) sameAsBase.add(u.label);
+    }
+    return { sameAsBase, sameName };
 }
 
 /** Marks TWIN where a match carries a verified byte of the base to a typed byte here of the same type that nothing supports */
@@ -347,8 +401,8 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained } = await span('evidence', () => evidenceOf(project, options));
-    const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained, extractTypes: typedByExtract, generated, fileTypes } = await span('evidence', () => evidenceOf(project, options));
+    const twins = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state, evidence.units)), twin = twins?.twin ?? null;
     const unverified = span('unverified units', () => evidence.unverified());
 
     // ---- bytes, by evidence and by group
@@ -356,7 +410,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0, documented: 0 };
     const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
     const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
-    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters });
+    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters, generated, fileTypes, referredBy: evidence.referredBy, sameAsBase: twins?.sameAsBase });
     const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
     // a types entry inside a part belongs to the review of the part
     const partOf = map.entries.map(e => e.source === 'types' ? map.entries.find(p => p.source === 'part' && p.start <= e.start && e.start < p.end)?.name ?? '' : e.name);
@@ -381,8 +435,11 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
 
     // ---- names and notes. Labels inside a file of files.json are the game's data format, not something to name
     const assets = new Set(map.entries.filter(e => e.source === 'file').map(e => e.name)), blockGroup = new Map(map.entries.filter(e => e.source === 'part').map(e => [e.owner, e.group]));
-    // blazer-F4: a leaf of an explained data table counts as named through the table
-    const through = namedThroughParent(map, evidence.units, tree, documented.explained);
+    // N2: a data label with a generated name inside a data part whose own label has a name of its own counts as named (no note asked);
+    // N3: a code label with a generated name inside an explained data part (a name of its own and a note above the floor) too
+    // terranigma-F9: a label with a generated name inside a code part whose own label has a name of its own counts as named
+    const through = namedInDataPart(map, evidence.units, tree, part => !generated(part), documented.explained, generated);
+    for (const key of namedInCodePart(map, evidence.units, tree, generated)) through.add(key);
     const named = { labels: 0, of: 0 }, described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
     for (const [block] of blockGroup) { described.ofBlocks++; if (blockNotes[block] !== undefined) described.blocks++; }
     for (const file of tree.files.values()) {
@@ -390,14 +447,14 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         const g = group(blockGroup.get(file.name) ?? file.group);
         for (const u of file.units) {
             named.of++; g.of++;
-            if (!AUTO_LABEL.test(u.label) || through.has(`${file.name}\n${u.label}`)) { named.labels++; g.named++; }
+            if (!generated(u.label) || through.has(`${file.name}\n${u.label}`)) { named.labels++; g.named++; }
             if (u.kind !== 'code') continue;
             described.ofRoutines++; g.routines++;
             if (partNotes[u.label] !== undefined) { described.routines++; g.noted++; }
         }
     }
     for (const e of map.entries) if (e.source === 'part' || e.source === 'file') { const g = group(e.group); g.parts++; if (reviews.has(e.name)) g.reviewed++; }
-    for (const r of tree.refs) if (AUTO_LABEL.test(r.to) && !assets.has(r.toFile) && labelTop(tree, r.to) !== r.fromLabel) group(blockGroup.get(r.toFile) ?? '').unnamedRefs++;
+    for (const r of tree.refs) if (generated(r.to) && !assets.has(r.toFile) && labelTop(tree, r.to) !== r.fromLabel) group(blockGroup.get(r.toFile) ?? '').unnamedRefs++;
 
     // ---- the region this one extends
     let agreement: MetricsReport['agreement'] = null, conflicts: { name: string; why: string }[] = [];
@@ -425,6 +482,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             unverified: unverified.slice(0, UNREFERENCED_MAX),
             rawBlocks: map.rawBlocks.slice(0, RAW_BLOCKS_MAX),
             rawInner: inner.slice(0, RAW_BLOCKS_MAX),
+            ...(typedByExtract.length ? { extractTypes: typedByExtract } : {}),
             ...(explained.size ? { explainedArrays: [...explained].sort() } : {}),
             mixedFillers: map.mixed,
             ...(map.fillerChecks.length ? { fillerChecks: map.fillerChecks } : {}),
@@ -535,8 +593,10 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
     ];
     if (d.of && d.missing && d.rule) {
         const m = d.missing;
-        out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`,
-            ...(d.through && Object.values(d.through).some(n => n) ? [`             through a parent: ${d.through.pieces} code pieces, ${d.through.leaves} table leaves, ${d.through.records} records of one table, ${d.through.texts} texts a documented unit shows${d.through.parents ? `, ${d.through.parents} records only documented data reaches` : ''}`] : []),
+        out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}${d.parts ? '' : `; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`}`,
+            // D1 (iog-F10): code, data and files apart, so that files without notes do not hide how far the code is
+            ...(d.parts ? [`             by part: ${(['code', 'data', 'files'] as const).map(k => `${k} ${percent(d.parts![k].bytes, d.parts![k].of)} (${d.parts![k].bytes} of ${d.parts![k].of} bytes)`).join(', ')}`] : []),
+            ...(d.through && Object.values(d.through).some(n => n) ? [`             through a parent: ${d.through.pieces} code pieces, ${d.through.leaves} table leaves, ${d.through.records} records of one table, ${d.through.texts} texts a documented unit shows${d.through.parents ? `, ${d.through.parents} records only documented data reaches` : ''}${d.through.fileTypes ? `, ${d.through.fileTypes} files of a documented file type` : ''}${d.through.base ? `, ${d.through.base} routines the same as a documented one of the base` : ''}`] : []),
             `             missing: ${m.name} a name${d.onlyName ? ` (${d.onlyName} of them nothing else)` : ''}, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
     }
     if (r.reads?.length) {

@@ -122,6 +122,31 @@ export function sameShape(A: Uint8Array, a: number, B: Uint8Array, b: number, le
     }
     return true;
 }
+/**
+ * Whether the code at `a` and `b` is the same routine with its addresses set aside (D3 of metrics): the same opcodes, so the
+ * same addressing modes, and the same immediate constants (`#` operands, REP, SEP, PEA); every other operand is an address,
+ * of the ROM or of RAM (direct page, absolute, long, a branch target), and may differ. M and X as in `sameShape`. A COP, BRK
+ * or an unknown size ends the comparison of instructions: the rest must be the same bytes.
+ */
+export function sameInstructions(A: Uint8Array, a: number, B: Uint8Array, b: number, length: number, opcodes: Opcodes, m = true, x = true): boolean {
+    if (b < 0 || b + length > B.length) return false;
+    let i = 0;
+    while (i < length) {
+        const op = A[a + i];
+        if (B[b + i] !== op) return false;
+        const kind = opcodes[op];
+        if (kind === 'c' || op === 0x00 || kind === undefined) return equalAt(A, a + i, B, b + i, length - i);
+        const operand = kind === 'm' ? (m ? 1 : 2) : kind === 'x' ? (x ? 1 : 2) : kind;
+        if (i + 1 + operand > length) return false;
+        const constant = kind === 'm' || kind === 'x' || op === 0xC2 || op === 0xE2 || IMMEDIATE_16.has(op);
+        if (constant) for (let k = 1; k <= operand; k++) if (A[a + i + k] !== B[b + i + k]) return false;
+        if (op === 0xC2) { m = m && !(A[a + i + 1] & 0x20); x = x && !(A[a + i + 1] & 0x10); }
+        if (op === 0xE2) { m = m || !!(A[a + i + 1] & 0x20); x = x || !!(A[a + i + 1] & 0x10); }
+        i += 1 + operand;
+    }
+    return true;
+}
+
 /** Whether the bytes at `a` and `b` are the same, but for the bytes `mask` marks at `a` */
 export function sameMasked(A: Uint8Array, a: number, B: Uint8Array, b: number, length: number, mask: Uint8Array): boolean {
     if (b < 0 || b + length > B.length) return false;
@@ -132,8 +157,9 @@ export function sameMasked(A: Uint8Array, a: number, B: Uint8Array, b: number, l
 /**
  * The operand bytes of addresses: what a tagged extract prints as a label (`JML $@code_00801D`, `LDA #&table`,
  * `COP [Cop1B] ( &text )`), and every absolute or long operand (`LDA $0B72`), as RAM may lie elsewhere in another region. One byte per byte of the ROM, 1 for such a byte.
+ * With `everyOperand` (D3 of metrics) also direct page and relative operands: every operand but an immediate constant.
  */
-export function addressMask(dir: string, rom: Uint8Array, opcodes: Opcodes): Uint8Array {
+export function addressMask(dir: string, rom: Uint8Array, opcodes: Opcodes, { everyOperand = false } = {}): Uint8Array {
     const mask = new Uint8Array(rom.length), TAGGED = /^\s+([A-Z]{3})\b([^;]*);\s*\{(\d+)\}/, LABEL = /[@&^]?\$?[@&^]?[A-Za-z_]\w*/;
     if (!existsSync(dir)) return mask;
     const isLabel = (text: string) => { const t = text.trim().replace(/^#/, ''); return /[A-Za-z_]/.test(t.replace(/\$[0-9A-Fa-f]+\b/g, '').replace(/,\s*[XYS]\b/g, '').replace(/\b[XYS]\b/g, '')) && LABEL.test(t); };
@@ -155,7 +181,7 @@ export function addressMask(dir: string, rom: Uint8Array, opcodes: Opcodes): Uin
             }
             const n = typeof kind === 'number' ? kind : /#[@&^]/.test(operand) ? (operand.includes('^') ? 1 : 2) : Math.ceil((/#\$([0-9A-F]+)/i.exec(operand)?.[1].length ?? 2) / 2);
             // absolute and long operands are addresses too, also of RAM, whose layout may differ between regions
-            const absolute = typeof kind === 'number' && kind >= 2 && !IMMEDIATE_16.has(rom[at]) && !RELATIVE_16.has(rom[at]);
+            const absolute = typeof kind === 'number' && (everyOperand ? kind >= 1 && !IMMEDIATE_8.has(rom[at]) && !IMMEDIATE_16.has(rom[at]) : kind >= 2 && !IMMEDIATE_16.has(rom[at]) && !RELATIVE_16.has(rom[at]));
             if (n > 0 && (absolute || isLabel(operand))) mask.fill(1, at + 1, at + 1 + n);
         }
     }
@@ -164,6 +190,8 @@ export function addressMask(dir: string, rom: Uint8Array, opcodes: Opcodes): Uin
 
 /** PEA #const and BRL/PER: 2-byte operands that are a constant or relative, not an address */
 const IMMEDIATE_16 = new Set([0xF4]), RELATIVE_16 = new Set([0x82, 0x62]);
+/** REP, SEP and WDM: 1-byte operands that are constants */
+const IMMEDIATE_8 = new Set([0xC2, 0xE2, 0x42]);
 
 /** M and X at an offset from overrides.json, true (8 bits) where it says nothing */
 const flagsAt = (overrides: PortSide['overrides'], at: number): [boolean, boolean] => {

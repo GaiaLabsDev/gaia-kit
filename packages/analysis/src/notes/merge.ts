@@ -43,6 +43,7 @@
  * Because the .asm is not edited, `extracted/` is stale until the next extract.
  */
 
+import { noteStrings, shellDamage, shellDamageHelp } from '../lib/notes-common.ts';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, resolve, relative, sep } from 'node:path';
 import {
@@ -296,6 +297,9 @@ export function merge(project: Project, specPath: string, options: MergeOptions 
             ...Object.entries(edit.partNotes ?? {}).map(([k, v]) => [`partNotes.${k}`, v] as const),
         ].flatMap(([k, v]) => { const p = noteValueProblem(v); return p ? [`${fileKey}: ${k}: ${p}`] : []; });
         if (valueProblems.length) { result.errors.push(...valueProblems); continue; }
+        // a shell that changed the text (terranigma-F8): refuse it, the dollar signs are gone
+        const damaged = Object.entries(edit).flatMap(([k, v]) => noteStrings(v).map(s => [k, shellDamage(s)] as const)).find(([, d]) => d);
+        if (damaged) { result.errors.push(`${fileKey}: ${damaged[0]} ${shellDamageHelp(damaged[1]!)}`); continue; }
 
         const label = relative(project.extractedDir, abs).split(sep).join('/');
         const lines = isAsm ? readFileSync(abs, 'utf-8').split(/\r?\n/) : [];

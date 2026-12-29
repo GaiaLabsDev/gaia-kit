@@ -11,6 +11,10 @@
  * types.json that is a bare `Byte` or `Word` array of `RAW_ARRAY_MIN` bytes or more: hex with a count, not a struct.
  * Such an array counts all the same when it is explained (`explainedArrays`, metrics.ts): a name of its own, a note above
  * the floor, and no reference into it after its start, which would show records.
+ *
+ * Where the extract reads a range with another type than blocks.json and types.json give (`extractTypes`, extract-types.ts),
+ * that range counts by the type the extract reads, as an entry of types.json would: a routine that starts inside a data entry
+ * of types.json (the extract ends the entry at the routine's label), and the target of a member type inside Binary.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -48,7 +52,12 @@ export interface MapInput {
     fileTypes?: Record<string, { type?: string }>;
     /** Bare arrays of RAW_ARRAY_MIN bytes or more that count as mapped, by entry name: only the extract shows them, so a report keeps the list */
     explainedArrays?: ReadonlySet<string>;
+    /** Ranges the extract reads with another type than the map gives (extract-types.ts): only the extract shows them, so a report keeps the list */
+    extractTypes?: readonly ExtractType[];
 }
+
+/** A range that the extract reads with `type`, from the label `name` to the next label: it counts as an entry of types.json */
+export interface ExtractType { name: string; at: number; end: number; type: string }
 
 export interface RomMap {
     entries: MapEntry[];
@@ -115,6 +124,13 @@ export function buildMap(input: MapInput): RomMap {
         const end = Math.min(p.end, stops[stop] ?? p.end);
         entries.push({ name: at === p.start ? p.name : at.toString(16).toUpperCase().padStart(6, '0'), owner: p.owner, group: p.group, type, source: 'types', start: at, end, ranges: [[at, end]] });
     }
+    // after the entries of types.json, so that each takes over only its own range: the rest of the entry it starts in stays that entry's
+    for (const x of [...input.extractTypes ?? []].sort((a, b) => a.at - b.at)) {
+        const p = parts.find(q => q.start <= x.at && x.at < q.end);
+        if (!p) continue;
+        const end = Math.min(p.end, x.end);
+        if (end > x.at) entries.push({ name: x.name, owner: p.owner, group: p.group, type: x.type, source: 'types', start: x.at, end, ranges: [[x.at, end]] });
+    }
 
     for (const [group, scenes] of Object.entries(input.files)) for (const files of Object.values(scenes)) for (const [name, f] of Object.entries<any>(files)) {
         entries.push({ name, owner: name, group, type: String(f.type), source: 'file', start: f.start, end: f.end, ranges: fileRanges(f.start, f.end, f.split === true) });
@@ -142,7 +158,7 @@ export function buildMap(input: MapInput): RomMap {
 export const hasStarted = (map: Pick<RomMap, 'mapped' | 'header'>): boolean => map.mapped > map.header;
 
 /** What `buildMap` needs, read from a game folder (`games/<id>`). No ROM, and no code of the game runs. */
-export function readMapInput(gameDir: string, region: string, size: number, mixedFillers: Iterable<string> = [], explainedArrays: Iterable<string> = []): MapInput {
+export function readMapInput(gameDir: string, region: string, size: number, mixedFillers: Iterable<string> = [], explainedArrays: Iterable<string> = [], extractTypes: readonly ExtractType[] = []): MapInput {
     const read = (file: string): any => existsSync(join(gameDir, file)) ? JSON.parse(readFileSync(join(gameDir, file), 'utf-8').replace(/^\uFEFF/, '')) : {};
     const regions = read('game.json').regions as Record<string, { extends?: string; own?: string[] }>;
     if (!Object.hasOwn(regions ?? {}, region)) throw new Error(`${gameDir} has no region '${region}'`);
@@ -162,6 +178,6 @@ export function readMapInput(gameDir: string, region: string, size: number, mixe
     }
     return {
         memoryMode, size, blocks: read(`${dir}/blocks.json`), files: read(`${dir}/files.json`), types: read(`${dir}/types.json`), names, fileTypes: fileTypes(region),
-        extendedHeader: developerId === 51, mixedFillers: new Set(mixedFillers), explainedArrays: new Set(explainedArrays),
+        extendedHeader: developerId === 51, mixedFillers: new Set(mixedFillers), explainedArrays: new Set(explainedArrays), extractTypes,
     };
 }

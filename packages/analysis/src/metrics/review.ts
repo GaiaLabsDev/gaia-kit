@@ -3,6 +3,7 @@
  * holds a hash of the range and type it is about, with the entries of types.json inside it: when one of them changes, the
  * record counts no more. A rename takes the record along.
  */
+import { shellDamage, shellDamageHelp } from '../lib/notes-common.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -76,6 +77,8 @@ export function runReview(project: Project, names: string[], options: ReviewOpti
         if (options.verified !== undefined) {
             if (options.verified.trim().length < 20) problems.push('--verified needs the reason, in a sentence: what shows that the type is right');
             if (!checked.includes('type')) problems.push('--verified is about the type: --checked must have it');
+            const damage = shellDamage(options.verified);
+            if (damage) problems.push(`--verified ${shellDamageHelp(damage)}`);
         }
     }
     if (problems.length) { for (const p of problems) console.error(`Error: ${p}`); return false; }

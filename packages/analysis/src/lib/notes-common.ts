@@ -334,3 +334,22 @@ export function resolveExtractedPath(project: Project, key: string): string | nu
     if (rel.startsWith('..') || isAbsolute(rel) || rel === '') return null;
     return p;
 }
+
+/**
+ * Text that a shell changed before a command saw it (terranigma-F8, rs1-F7): inside double quotes bash puts its own path
+ * for `$0` (`$0000` became `/usr/bin/bash000`) and drops other `$` names, so a note written with `node -e "..."` loses its
+ * dollar signs. Returns the first sign of it, or null. Only the path is a sure sign: a lost `$66` leaves a plain `66`.
+ */
+export function shellDamage(text: string): string | null {
+    const m = /(?:[A-Za-z]:)?(?:[\\/][\w .-]+)*[\\/](?:usr[\\/])?bin[\\/](?:ba|z|da)?sh(?:\.exe)?/i.exec(text);
+    return m ? m[0] : null;
+}
+
+/** The message for {@link shellDamage}, with what to do instead. */
+export const shellDamageHelp = (found: string) =>
+    `has '${found}', the path a shell puts in place of $0: the shell changed the text, and its other $ signs are lost too. ` +
+    `Write the text in a .json spec file or a .mjs script, or in single quotes, and run it again`;
+
+/** Every string inside a note value (text, lines, { edit }, { add }). */
+export const noteStrings = (v: unknown): string[] =>
+    typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(noteStrings) : v && typeof v === 'object' ? Object.values(v).flatMap(noteStrings) : [];

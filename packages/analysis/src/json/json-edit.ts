@@ -239,6 +239,24 @@ function duplicates(strings: Record<string, any>): Set<string> {
     return out;
 }
 
+// ---------------------------------------------------------------------------- fileTypes checks
+
+/** File types that share an extension. Core finds the type of a source file by its extension, and the last type wins: the
+ *  files of the others then lose their place in the rebuild (`placeSource` looks them up by name and type). */
+export function sharedExtensions(fileTypes: Record<string, any>): Set<string> {
+    const byExtension = new Map<string, string[]>();
+    for (const [name, type] of Object.entries(fileTypes ?? {})) {
+        const ext = type?.extension;
+        if (typeof ext === 'string' && ext) byExtension.set(ext, [...(byExtension.get(ext) ?? []), name]);
+    }
+    const out = new Set<string>();
+    for (const [ext, names] of byExtension) if (names.length > 1) {
+        const last = names[names.length - 1], others = names.slice(0, -1);
+        out.add(`fileTypes: ${names.join(' and ')} have the same extension '${ext}': a rebuild reads every .${ext} file as ${last}, so the files of ${others.join(' and ')} lose their place and the byte-exact test fails. Give each type an extension of its own`);
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------------------- the edits, shared with blocks' "json" op
 
 interface Pending { name: string; path: string; before: string; after: string }
@@ -309,12 +327,14 @@ export class JsonEdits {
         return t ? JSON.parse(t.after) : undefined;
     }
 
-    /** The checks over the whole new file: duplicate characters in stringTypes. */
+    /** The checks over the whole new file: duplicate characters in stringTypes, extensions that two file types share. */
     finish(errors: string[], warnings: string[]): void {
-        const t = this.files.get('stringTypes');
-        if (!t || t.after === t.before) return;
-        const before = duplicates(JSON.parse(t.before));
-        for (const d of duplicates(JSON.parse(t.after))) (before.has(d) ? warnings : errors).push(before.has(d) ? `already so before: ${d}` : d);
+        for (const [name, check] of [['stringTypes', duplicates], ['fileTypes', sharedExtensions]] as const) {
+            const t = this.files.get(name);
+            if (!t || t.after === t.before) continue;
+            const before = check(JSON.parse(t.before));
+            for (const d of check(JSON.parse(t.after))) (before.has(d) ? warnings : errors).push(before.has(d) ? `already so before: ${d}` : d);
+        }
     }
 
     /** The module fields as gaia-core would load them after the change (entries taken from an extended region kept). */

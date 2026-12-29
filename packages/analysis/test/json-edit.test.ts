@@ -181,6 +181,23 @@ describe('json: stringTypes', () => {
         try { assert.match(child.r.errors.join('\n'), /no structs.json of its own; it takes it from the region it extends/); } finally { child.cleanup(); }
     });
 
+    test('D2: a note on a file type is one more key, which the checks before the rebuild take', async () => {
+        const p = makeProject();
+        try {
+            writeFileSync(join(p.project.dbDir, 'fileTypes.json'), '{\n    "Packed": { "extension": "bin", "type": "Bitmap", "compressed": true }\n}\n');
+            const specPath = join(p.root, 'spec.json');
+            writeFileSync(specPath, JSON.stringify([{ file: 'fileTypes', path: ['Packed', 'note'], set: 'Tiles of one room, packed with the LZ codec; the room loader unpacks them into VRAM.' }]));
+            const project = { ...p.project, loadDb: async () => ({ fileTypes: {}, blocks: {}, transforms: {} }) as any };
+            const saved = [console.log, console.warn, console.error];
+            console.log = console.warn = console.error = () => {};
+            let r;
+            try { r = await applyJson(project, specPath); } finally { [console.log, console.warn, console.error] = saved; }
+            // no refusal of the key: the check goes on to the rebuild, which this project without a ROM cannot do
+            assert.doesNotMatch(r.errors.join('\n'), /note|shape|kind/);
+            assert.match(r.errors.join('\n'), /does not extract yet/);
+        } finally { p.cleanup(); }
+    });
+
     test('refuses a slot that does not exist or a bad character', async () => {
         const slot = (k: Key, value: unknown, table: Key[] = ['dictionaries', 'kanji1', 'entries']) => ({ file: 'stringTypes', path: ['DialogString', ...table, k], set: value });
         for (const [op, re] of [
@@ -235,6 +252,22 @@ describe('json: stringTypes', () => {
         assert.match(edits([{ file: 'stringTypes', path: map, remove: true }]).errors.join('\n'), /only set to a longer array/);
         assert.equal(edits([{ file: 'stringTypes', path: ['DialogString', 'dictionaries', 'kanji1', 'entries'], set: ['一', 'ー', 'x', '口'] }]).after,
             strings.replace('["一", "ー", "x"]', '["一", "ー", "x", "口"]'));
+    });
+
+    test('refuses a file type with the extension of another type: the rebuild would read its files as the new one (terranigma-R21)', () => {
+        const types = '{\n  "Packed": { "extension": "lzb", "type": "Binary" },\n  "PackedTilemap": { "extension": "lzs", "type": "Tilemap" }\n}\n';
+        const edits = (spec: Record<string, unknown>[], text = types) => {
+            const p = makeProject();
+            writeFileSync(join(p.project.dbDir, 'fileTypes.json'), text);
+            const e = new JsonEdits(p.project), errors: string[] = [], warnings: string[] = [];
+            try { for (const op of spec) e.apply(op, 'op', errors); e.finish(errors, warnings); return { errors, warnings }; } finally { p.cleanup(); }
+        };
+        const shared = edits([{ file: 'fileTypes', path: ['PackedScreenMap'], set: { extension: 'lzs', type: 'Tilemap' } }]);
+        assert.match(shared.errors.join('\n'), /PackedTilemap and PackedScreenMap have the same extension 'lzs': a rebuild reads every \.lzs file as PackedScreenMap/);
+        assert.deepEqual(edits([{ file: 'fileTypes', path: ['PackedScreenMap'], set: { extension: 'lzq', type: 'Tilemap' } }]), { errors: [], warnings: [] });
+        const before = edits([{ file: 'fileTypes', path: ['Other'], set: { extension: 'bin', type: 'Binary' } }], types.replace('"lzb"', '"lzs"'));
+        assert.deepEqual(before.errors, [], 'a pair that was there before is a warning');
+        assert.match(before.warnings.join('\n'), /already so before: fileTypes: Packed and PackedTilemap/);
     });
 
     test('refuses a change of the top-level shape', async () => {
