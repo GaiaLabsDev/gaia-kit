@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-29 · iog-F14 · metrics
+Documented (D2) follows a `chain` of files.json as Accuracy does: a file counts through the note of its file type when a documented unit refers to it, or to a file before it in the same chain. Before, only the file the loader names counted (iog us: sfx00 of the 60 sfx, the others stayed undocumented). Nothing in the map changes: no new field, no effect on extract or rebuild. Core guide 04 (Documented) and 10 (Chains); guide 10 no longer says that iog's sfx records are plain files.
+Run: `npm run metrics <game> <region>` in a region with a chain whose first file a documented routine names. Expect: `files of a documented file type` and the files share of `by part:` go up by the files behind it; iog us: Documented 83.5 % to 91.2 %, files 86.8 % to 96.9 % (59 more files through their file type).
+
 ## 2026-12-29 · brainlord-F18 · metrics
 `npm run metrics <game> <region> -- --unnamed` lists the labels Named counts as unnamed, grouped by the part of blocks.json that holds them (the asm file when no part does), the part with the most first: its offset, how many, the references to them and the three most referenced (`--top=N` for more parts). It uses the count of Named, so the groups add up to its unnamed labels; `audit --unnamed` still lists every generated name, also those that count through their part. The Named line says in how many parts they lie. The report keeps the first 100 in `lists.unnamed` and the number in `documented.named.parts` (needs the gaia-games schema of the same date). Core guide 04, Named.
 Run: `npm run metrics <game> <region> -- --unnamed`. Expect: "Unnamed, by part" with the parts to name first; brainlord us on 2026-12-29: 193 labels in 72 parts, instrument_zone_04955E with 71.
