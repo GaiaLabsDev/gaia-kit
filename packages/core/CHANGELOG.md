@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-29)
 
 - The view codec `sprite-frames` has a parameter `frames`: the number of words at the end of a sheet's table that lead to frames rather than animations
 - The mapping guide covers playthrough mapping with GaiaMesen 0.10.0, and says where to download the server and how to check its version
