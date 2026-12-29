@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · terranigma-R19 · view
+The view codec `sprite-frames` has a parameter `frames`: the number of words at the end of the sheet's table that lead to frames, not animations (0). Terranigma's PackedActor sheets end their table with such a word; in one of them (packed_0D51B1) the frame stands in front of the frames of the animations, and without the parameter the codec read it as an animation and stopped. Core guide 10, "Views".
+Run: the view `{ "codec": "sprite-frames", "head": 16, "frames": 1 }` on the PackedActor type, then `npm test terranigma eu`. Expect: all PackedActor files read, packed_0D51B1 too, with no "the frame at 216 leads to 2064".
+
 ## 2026-12-28 · gate, commit, start (gaia-games)
 The gate fails on a new warning. It lists the warnings of each region at its end, each with a kind and a key (`untyped-jump-table:008485`, `note-bank:FadeIn`), against `metrics/<game>/<region>.warnings.json` of the last commit: `known`, `fixed` (gone, it leaves the list), `NEW` (fails, with the command to accept it), or "new since the tools change" (does not fail; the next commit records it). Accept one that must stay with `npm run gate <game> <region> -- --accept-warning=<kind>:<key> "<why>"`, or the same option on `npm run commit`. `npm run commit` writes the lists, prints the count of each kind and its change, and adds `Warnings: ... (+/-)` to the message. `npm start <game>` says how many are not settled: those recorded at the switch on 2026-12-28 are, and each is an item of the plan. After a change of the tools, a `wrong` count of `audit --sanity` that grew no longer says "your step added contradictions". Core guide 04, "Warnings".
 Run: `npm run gate <game> <region>`. Expect: the list at the end of each region, "not settled" for each warning recorded at the switch; repair them, or accept each with its reason.
