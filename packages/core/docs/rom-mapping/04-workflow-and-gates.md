@@ -112,7 +112,7 @@ The gate prints these for each region, with the change since the last report, an
 
 ### Documented
 
-The fourth number of the line, `documented N %`: the share of the mapped bytes whose narrowest unit is explained. The unit is a routine for code, a labelled part or range for data and text, a file of files.json. A unit counts only when it has all of
+The fourth number of the line, `documented N %`: the share of the mapped bytes whose narrowest unit is explained. `npm run metrics` also shows it in three parts (D1, iog-F10), on the line `by part: code N % (a of b bytes), data N % (...), files N % (...)` under Documented, and the report as `documented.parts` (`code`, `data` without the files, `files` of files.json): a region whose files have no notes yet still shows how far its code is. The total stays the share of all three; the gate line shows only the total. The unit is a routine for code, a labelled part or range for data and text, a file of files.json. A unit counts only when it has all of
 
 - **a name of its own,** not a generated `code_0A1234` or `dialogstring_0A1234` (a kind and an address, Named above); `door_script_01A3F0` is a name of its own;
 - **a part note above the floor:** 15 words or more, at least 5 of them not words of the label, no placeholder (TODO, TBD, `??`, "purpose unknown"), and not one of more than 10 notes that begin with the same 6 words. A file may have its note as its block note, and so may the one part of a block of one part. Other block notes, and notes on sub-labels, count nothing;

@@ -686,6 +686,7 @@ describe('Documented', () => {
         assert.deepEqual([d.count.bytes, d.count.units, d.count.ofUnits], [32, 2, 6], 'Good and Words');
         assert.deepEqual(d.count.missing, { name: 1, note: 1, thinNote: 1, comments: 1 });
         assert.deepEqual([d.count.code, d.count.data], [{ bytes: 16, of: 64 }, { bytes: 16, of: 32 }]);
+        assert.deepEqual(d.count.parts, { code: { bytes: 16, of: 64 }, data: { bytes: 16, of: 32 }, files: { bytes: 0, of: 0 } });
         assert.deepEqual(d.undocumented.map(p => [p.name, p.why]), [
             ['Sparse', '1 of 12 instructions have a comment, the floor is 2'], ['code_000020', 'no name of its own'], ['Thin', 'the note has 3 word(s), the floor is 15'], ['Bare', 'no part note'],
         ]);
@@ -935,6 +936,17 @@ describe('raw blocks with references inside', () => {
         const again = buildMap(input({ blocks: { g: { sine_table: { start: 0x100, end: 0x200, type: 'Word' } } }, explainedArrays: new Set(['sine_table']) }));
         assert.equal(again.arrays, 0);
         assert.equal(again.rawBlocks.length, 0);
+    });
+});
+
+describe('Documented by part (D1)', () => {
+    test('code, data and files apart; the total and the old code and data numbers stay', () => {
+        const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
+        const asm = ['Main {\n    JSR $&Table ; {0}\n    RTS ; {3}\n}', 'Table [\n  &gfx   ;00\n]'].join('\n\n') + '\n';
+        const e = evidence(asm, { Main: [0, 16, 'Code'], Table: [16, 32, '&Word'] }, {}, {}, { files: { g: { '': { gfx: { start: 64, end: 128, type: 'Gfx' }, pic: { start: 128, end: 160, type: 'Gfx' } } } }, fileTypes: { Gfx: { type: 'Bitmap' } } });
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note }, blockNotes: { gfx: note } });
+        assert.deepEqual(d.count.parts, { code: { bytes: 16, of: 16 }, data: { bytes: 0, of: 16 }, files: { bytes: 64, of: 96 } });
+        assert.deepEqual([d.count.code, d.count.data, d.count.bytes, d.count.of], [{ bytes: 16, of: 16 }, { bytes: 64, of: 112 }, 80, 128]);
     });
 });
 

@@ -50,7 +50,10 @@ export interface DocumentedCount {
     bytes: number; of: number;
     units: number; ofUnits: number;
     code: { bytes: number; of: number };
+    /** Data and the files of files.json together, as before `parts` */
     data: { bytes: number; of: number };
+    /** D1 (iog-F10): the same bytes in three parts, code, data (without files) and the files of files.json. Reports before 2026-12-29 lack it */
+    parts?: { code: { bytes: number; of: number }; data: { bytes: number; of: number }; files: { bytes: number; of: number } };
     /** Units that miss each criterion; a unit can miss several */
     missing: { name: number; note: number; thinNote: number; comments: number };
     /** Units that miss nothing but the floor of their note: `thinNotes` lists the largest */
@@ -235,7 +238,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const noteCounts = (note: string | undefined, name: string) => typeof note === 'string' && !!note.trim() && noteProblem(note, name, templates) === null;
     const explained = (part: string) => !generated(part) && noteCounts(own(partNotes, part) ?? own(blockNotes, wholeBlock(part)), part);
     const count: DocumentedCount = {
-        bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 },
+        bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 }, parts: { code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 }, files: { bytes: 0, of: 0 } },
         missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, through: { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0 }, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
     };
     // first each unit on its own, then the pieces whose parent passes on its own
@@ -315,11 +318,11 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     }
     for (const [i, p] of list.entries()) {
         const { why, thin } = missed[i], unnamed = missed[i].name;
-        const side = p.code ? count.code : count.data;
-        side.of += p.bytes; count.of += p.bytes;
+        const side = p.code ? count.code : count.data, part = count.parts![p.code ? 'code' : p.file ? 'files' : 'data'];
+        side.of += p.bytes; part.of += p.bytes; count.of += p.bytes;
         const rule = rules[i];
         if (rule !== undefined) {
-            good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes;
+            good[i] = 1; count.units++; count.bytes += p.bytes; side.bytes += p.bytes; part.bytes += p.bytes;
             if (rule) count.through![rule] = (count.through![rule] ?? 0) + 1;
             continue;
         }
