@@ -45,7 +45,7 @@
     "test": "node --test \"test/*.test.ts\""
   },
   "peerDependencies": {
-    "@gaialabs/core": "^1.5.0",
+    "@gaialabs/core": "^1.4.0",
     "rolldown": "^1.0.0"
   },
   "peerDependenciesMeta": {
