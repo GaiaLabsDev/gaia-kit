@@ -57,6 +57,65 @@ Name what others refer to: entry points, handlers in tables, table starts, RAM. 
 
 Read the whole routine before you write. Quote counts only when you counted.
 
+**Write the spec of `merge` as a file** (a `.json` spec, or a `.mjs` script that writes one), never as text in double quotes on the command line: there the shell eats every `# 14 Naming, notes, docs
+
+The tools are the commands of `@gaialabs/analysis`. Formats and options: its `AGENTS.md`, or `npx gaia-analysis help <command>`; background in [notes-and-comments.md](../notes-and-comments.md). This page says what to use when.
+
+| Change | Tool |
+|---|---|
+| Labels | `npm run names -- <spec.json>` |
+| Block notes, part notes, line comments | `npm run merge -- <spec.json>` |
+| Blocks: merge, move, split, rename, set | `npm run blocks -- <spec.json>` |
+| Coverage and references, read-only | `npm run audit` |
+
+The three that write have `--dry-run`. For another region add `--region=<name>`, also to `--check`. Put the specs in `local/<game>/specs/`, named by phase, and keep them: they show where a name came from, and they can be replayed. A script may write a large spec, never the map.
+
+Copy the `address` and the old label from an `extract:lt` file. Never calculate them.
+
+## Names
+
+**Keep the numbered name until there is evidence.** `code_00BAD6` is honest. A wrong name misleads every later reader and spreads into notes and docs.
+
+**Where to start:** `npm run audit -- --unnamed` lists the labels that still have a numbered name, most referenced first, with the first lines of each. A name there helps every place that refers to it. The leaves of a data table whose part has a name and a note above the floor (its steps, frames, words) count as named and documented through the table ([04](04-workflow-and-gates.md#mapped-accuracy-named)): an index is no name, so leave them numbered. `--kind=code` (or `trigger_list`, `asciistring`, ...) keeps one kind, so that you name a group of the same kind with one names spec.
+
+Evidence, best first:
+
+1. The game's own text or data: a name table, dialogue, a debug menu.
+2. The code, read completely, for technical names: `WaitForVblank`.
+3. Runtime: what appears when it runs.
+4. A cited guide, for places and people.
+
+Rules:
+
+- **Say what the thing does or holds, not where it stands.** `SaveMenuStep12` says no more than `code_141095`. `SaveMenuLoadSlotAfterFade` tells the reader what to expect. If you know only the position, keep the generated name.
+- The number of generated names left is not a goal. Do not name a routine nobody calls only to lower it.
+- If you have explained a routine in the plan, name it in the map in the same step, and put the explanation into its note.
+- A name from another region needs the same behavior, not the same position, see [04](04-workflow-and-gates.md#second-region).
+- Prefer the game's spelling in its own region. Put other names in a note.
+- If you know the kind but not the meaning, say only the kind: `enemy_stats_table`, `flag_12`.
+- Keep the address when several things are alike: `door_script_01A3F0`.
+- Mark an inference in the part note, with the open question id.
+- Renaming changes vectors, `labels` targets and patches by name. The gate shows it.
+
+| Kind | Form | Example |
+|---|---|---|
+| Routine | PascalCase | `FadeThenStartMusic` |
+| COP command | PascalCase, verb first | `SetTilePos` |
+| Scene actor or script | scene prefix, snake_case | `sc01_fisherman` |
+| Table | snake_case | `sine_table_8bit` |
+| Asset | type prefix | `gfx_title`, see [10](10-files-graphics-audio.md#names) |
+| RAM | camelCase | `playerPositionX` |
+
+Name what others refer to: entry points, handlers in tables, table starts, RAM. Not every branch target.
+
+## Notes
+
+- **Block note:** required for every block. What it does in the game, when it runs, what it depends on.
+- **Part note:** answers when it runs, what the player sees, and why it exists. For data: record layout and reader.
+- **Line comment:** only what the instruction does not show: the meaning of a number, a trick, an assumption.
+
+ name, `$0000` becomes `/usr/bin/bash000` and `$7F0018` becomes `F0018` (terranigma-F8, rs1-F7). `merge` and `review --verified` refuse text with such a path, but a lost `$66` leaves a plain `66` that nothing can tell: read the stored note once after the merge.
+
 **Write each note and comment yourself, from the routine you read.** Never generate them with a script, not even from a template you fill in: comments made that way missed what differed between routines and stated one routine wrongly (brainlord-F14). A script may list what to read (the routines that lack comments, the places that reference a table), and may put the text you wrote into a spec; the words come from reading.
 
 **Write only what the reader cannot see.** The extract already shows who calls a routine and which step sets it, so do not repeat that. No fixed template: a line such as "Sees: nothing" helps nobody, leave it out.

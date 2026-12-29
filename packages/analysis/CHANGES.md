@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-29 · terranigma-F8, rs1-F7, terranigma-F10 · merge, review
+`merge` refuses a spec whose note or comment holds the path a shell puts in place of `$0` (`/usr/bin/bash000` for `$0000`), and so does `review --verified`: inside double quotes (`node -e "..."`) bash eats every `$` name, and the note loses its addresses without a word. Write notes in a `.json` spec file or a `.mjs` script. Core guide 14, "Notes". Guide 04 also says to read the filler list of `npm run metrics` before a commit with a `Checked filler:` note: a trace may have read a byte of it.
+Run: `git grep -n /usr/bin/ -- local/<game>/notes local/<game>/db-*` in gaia-games. Expect: nothing; repair each note it finds with `merge` (its $ signs are gone too).
+
 ## 2026-12-28 · terranigma-R21 · json, blocks
 A `json` operation that gives a file type the extension of another type is refused, before the byte-exact test: `fileTypes: PackedTilemap and PackedScreenMap have the same extension 'lzs': a rebuild reads every .lzs file as PackedScreenMap, so the files of PackedTilemap lose their place ...`. Before, the dry run only failed the byte-exact test with `Unable to match 1 files: ... rules: pinned layout`, as if the layout had moved. Core guide 10, "fileTypes.json".
 Run: the dry run of a `json` op that adds a file type with an extension that another type has (`lzs` in terranigma). Expect: that error; with an extension no type has, the dry run passes.
