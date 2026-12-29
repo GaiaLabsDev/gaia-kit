@@ -34,7 +34,7 @@ Rules:
 - A name from another region needs the same behavior, not the same position, see [04](04-workflow-and-gates.md#second-region).
 - Prefer the game's spelling in its own region. Put other names in a note.
 - If you know the kind but not the meaning, say only the kind: `enemy_stats_table`, `flag_12`.
-- Keep the address when several things are alike: `door_script_01A3F0`. Such a name counts as a name of its own for Named and Documented; only a kind the tools write and an address (`code_01A3F0`, `dialogstring_01A3F0`, `actor_header_01A3F0`) counts as generated ([04](04-workflow-and-gates.md#mapped-accuracy-named)).
+- Keep the address when several things are alike: `door_script_01A3F0`. Such a name counts as a name of its own for Named and Documented; only a type name and an address (`code_01A3F0`, `dialogstring_01A3F0`, `actor_header_01A3F0`, `tilemap_01A3F0`) or a list form (`door_list_01A3F0`) counts as generated, so name a list after what it lists, without `_list` ([04](04-workflow-and-gates.md#mapped-accuracy-named)).
 - Mark an inference in the part note, with the open question id.
 - Renaming changes vectors, `labels` targets and patches by name. The gate shows it.
 

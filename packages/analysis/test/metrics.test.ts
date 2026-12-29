@@ -12,7 +12,7 @@ import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
-import { generatedKinds, generatedName, kindsOfType } from '../src/metrics/generated.ts';
+import { CORE_TYPES, HAND_KINDS, generatedKinds, generatedName, kindsOfType } from '../src/metrics/generated.ts';
 import { commentProblem, measureDocumented, namedInCodePart, namedInDataPart, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
@@ -977,23 +977,43 @@ describe('files of a documented file type (D2)', () => {
 });
 
 describe('generated names (N4)', () => {
-    test('a kind core writes for a type: lower case, - as _, no marks or bank, a pointer sign adds _list', () => {
+    test('a kind core writes for a type: lower case, - as _, no marks or bank, a pointer sign adds _list; also in snake case', () => {
         assert.deepEqual(kindsOfType('actor-header'), ['actor_header']);
-        assert.deepEqual(kindsOfType('~SpriteFrame!'), ['spriteframe']);
+        assert.deepEqual(kindsOfType('~SpriteFrame!'), ['spriteframe', 'sprite_frame']);
+        assert.deepEqual(kindsOfType('SoundProgram'), ['soundprogram', 'sound_program']);
         assert.deepEqual(kindsOfType('&Code$2'), ['code', 'code_list']);
         assert.deepEqual(kindsOfType('&&anim-def'), ['anim_def', 'anim_def_list_list']);
         assert.deepEqual(kindsOfType('Branch'), ['loc']);
         assert.deepEqual(kindsOfType('frame-def[4]'), ['frame_def']);
     });
 
+    test('core\'s own types are kinds, all of them, and only chunk is listed by hand', () => {
+        const kinds = generatedKinds();
+        for (const k of ['byte', 'word', 'offset', 'address', 'binary', 'code', 'loc', 'location', 'bitmap', 'tilemap', 'tileset', 'palette', 'sound', 'music', 'soundprogram', 'sound_program', 'meta17', 'spritemap', 'input', 'filler', 'assembly', 'patch', 'transform', 'chunk'])
+            assert.ok(kinds.has(k), k);
+        assert.deepEqual(HAND_KINDS, ['chunk']);
+        for (const t of CORE_TYPES) assert.ok(kindsOfType(t).every(k => kinds.has(k)), t);
+    });
+
+    test('a list form is generated whatever its word: a list carries unknown information', () => {
+        const gen = generatedName(generatedKinds()), noLists = generatedName(generatedKinds(), new Set(), { lists: false });
+        for (const name of ['addr_list_0A1234', 'choice_list_0A1234', 'door_script_list_list_01A3F0', 'code_list_008000'])
+            assert.equal(gen(name), true, name);
+        assert.equal(noLists('addr_list_0A1234'), false);
+        assert.equal(noLists('code_list_008000'), true, 'a list of a kind is a kind');
+        assert.equal(gen('list_0A1234'), false, 'list alone is a word');
+        assert.equal(gen('door_script_01A3F0'), false);
+    });
+
     test('a name is generated only when it is a kind of the tools or of the game and an address', () => {
         const kinds = generatedKinds({ types: ['Code', '&anim-def', 'map-meta-cmd'], structs: { 'sprite-frame': { types: ['Byte', '@actor-header'] } }, strings: { DialogString: {} }, fileTypes: { Packed: { struct: 'room-head' } }, copdef: { Spawn: { parts: ['&thinker-def', 'Byte'] } } });
         const gen = generatedName(kinds, new Set(['spm_prison']));
         for (const name of ['code_0A1234', 'loc_0A1240', 'binary_000000', 'word_0A1240', 'anim_def_list_01D4D0', 'map_meta_cmd_02F000', 'sprite_frame_05A1B2', 'actor_header_05A1C0', 'dialogstring_01D4D0',
-            'packed_1A0000', 'room_head_1A0000', 'thinker_def_0BF000', 'func_09F69F', 'sub_0AFD26', 'chunk_008000', 'spm_prison_code_1A0010'])
+            'packed_1A0000', 'room_head_1A0000', 'thinker_def_0BF000', 'chunk_008000', 'spm_prison_code_1A0010', 'tilemap_1A0000', 'sound_program_1A0000'])
             assert.equal(gen(name), true, name);
         // words of its own that keep the address, the shape of guide 14; and names without an address
-        for (const name of ['gv_npc_lisa_text_01D4D0', 'door_script_01A3F0', 'choice_table_0A0000', 'spm_prison_other_1A0010', 'ReadPad', 'code_0A123', 'code_0a1234', 'sprite_frames'])
+        // words that only say "something is here" are no type: no hand list for them (User decision 2026-12-29)
+        for (const name of ['func_09F69F', 'sub_0AFD26', 'addr_0A0000', 'anim_0A0000', 'gv_npc_lisa_text_01D4D0', 'door_script_01A3F0', 'choice_table_0A0000', 'spm_prison_other_1A0010', 'ReadPad', 'code_0A123', 'code_0a1234', 'sprite_frames'])
             assert.equal(gen(name), false, name);
         // without kinds, the shape alone, as before
         assert.equal(generatedName()('gv_npc_lisa_text_01D4D0'), true);
