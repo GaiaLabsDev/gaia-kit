@@ -6,6 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
+import { opcodeTable } from '../src/census/census.ts';
+import { sameShape } from '../src/port/port.ts';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
@@ -1015,15 +1017,25 @@ describe('generated names (N4)', () => {
 });
 
 describe('routines the same as the base (D3)', () => {
-    test('a routine of the same name, where port matched the base routine, with the same length', () => {
-        const own = new Set(['Same', 'Moved', 'Longer', 'Unmatched']);
+    test('a routine of the same name and length with the same instructions, addresses set aside, wherever it lies', () => {
+        // REP #$20; LDA #$0005; STA $1234; JSL $018000; BNE +2; LDA $7E2000; RTL
+        const body = (lda: number, sta: number, jsl: number, ram: number) => [0xC2, 0x20, 0xA9, lda, 0x00, 0x8D, sta & 0xFF, sta >> 8, 0x22, jsl & 0xFF, (jsl >> 8) & 0xFF, jsl >> 16, 0xD0, 0x02, 0xAF, ram & 0xFF, (ram >> 8) & 0xFF, ram >> 16, 0x6B];
+        const A = new Uint8Array(0x400), B = new Uint8Array(0x2000);
+        A.set(body(5, 0x1234, 0x018000, 0x7E2000), 0x100);
+        B.set(body(5, 0x1240, 0x018040, 0x7E2010), 0x1100);           // Same: other addresses (RAM too), elsewhere
+        A.set(body(5, 0x1234, 0x018000, 0x7E2000), 0x200);
+        B.set(body(6, 0x1234, 0x018000, 0x7E2000), 0x1200);           // Constant: LDA #$0006, a real difference (EnemyDeathAnim)
+        A.set(body(5, 0x1234, 0x018000, 0x7E2000), 0x300);
+        B.set([...body(5, 0x1234, 0x018000, 0x7E2000).slice(0, -1), 0xEA, 0x6B], 0x1300); // Longer: one NOP more (Cop1D_SetActorFlags)
+        const opcodes = opcodeTable(core.snes.addressingModes as any), n = 19;
+        const alike = (b: { start: number; end: number }, h: { start: number }) => sameShape(A, b.start, B, h.start, b.end - b.start, opcodes);
         const code = (label: string, start: number, end: number) => ({ label, start, end, code: true });
-        const base = [code('Same', 0x100, 0x110), code('Moved', 0x110, 0x120), code('Longer', 0x200, 0x210), code('Unmatched', 0x300, 0x310), code('NotOwn', 0x120, 0x130)];
-        const matches = [{ entry: { start: 0x100, end: 0x130 }, at: 0x1100 }, { entry: { start: 0x200, end: 0x210 }, at: 0x1200 }];
-        const here = [code('Same', 0x1100, 0x1110), code('Moved', 0x1118, 0x1128), code('Longer', 0x1200, 0x1214), code('Unmatched', 0x1300, 0x1310), code('NotOwn', 0x1120, 0x1130), { label: 'data', start: 0, end: 1, code: false }];
-        const r = sameRoutines(own, base, matches, here);
+        const own = new Set(['Same', 'Constant', 'Longer', 'Missing']);
+        const base = [code('Same', 0x100, 0x100 + n), code('Constant', 0x200, 0x200 + n), code('Longer', 0x300, 0x300 + n), code('Missing', 0x380, 0x390), code('NotOwn', 0x100, 0x100 + n)];
+        const here = [code('Same', 0x1100, 0x1100 + n), code('Constant', 0x1200, 0x1200 + n), code('Longer', 0x1300, 0x1301 + n), code('NotOwn', 0x1100, 0x1100 + n), { label: 'data', start: 0, end: 1, code: false }];
+        const r = sameRoutines(own, base, here, alike);
         assert.deepEqual([...r.sameAsBase], ['Same']);
-        assert.deepEqual(r.sameName.map(s => [s.name, s.at, s.same]), [['Same', 0x1100, true], ['Moved', 0x1110, false], ['Longer', 0x1200, false], ['Unmatched', null, false]]);
+        assert.deepEqual(r.sameName.map(x => [x.name, x.same]), [['Same', true], ['Constant', false], ['Longer', false]]);
     });
 
     test('such a routine counts as documented through the base, never as a parent; a thin note of its own stays', () => {

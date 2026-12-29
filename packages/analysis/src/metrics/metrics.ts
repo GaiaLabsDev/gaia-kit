@@ -17,7 +17,7 @@ import { AUTO_LABEL, loadAsmTree } from '../lib/asm-index.ts';
 import type { AsmTree } from '../lib/asm-index.ts';
 import { opcodeTable } from '../lib/overruns.ts';
 import { collectEvidence, type TraceReadResult, CHECK, DISPUTED, NOTHING, REFERENCE, REVIEW, TRACE, TWIN } from './evidence.ts';
-import { matchUnits, portSide } from '../port/port.ts';
+import { matchUnits, portSide, sameMasked, sameShape } from '../port/port.ts';
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 import type { Finding, Unverified } from './evidence.ts';
@@ -323,17 +323,18 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
 }
 
 /** D3: a routine here with the name of a routine of the base that is documented on its own, and where `port` put that one */
-export interface SameName { name: string; base: { start: number; end: number }; here: { start: number; end: number }; at: number | null; same: boolean }
+export interface SameName { name: string; base: { start: number; end: number }; here: { start: number; end: number }; same: boolean }
 
 /**
  * "By twin": a byte that nothing here supports counts as verified when `port` finds its part or file in the region this one
  * extends, with the same type there and here, and that byte is verified there. Needs that region's ROM and extract.
  *
- * D3 (User decision 2026-12-29): given the units of this region, also the routines here that are the same as a routine of
- * the base documented on its own (`sameAsBase`): the same name, a code unit on both sides, and `port` matched the part or
- * file around the base routine (by its bytes, or code by its shape: the same instructions, address operands aside), so that
- * the routine here starts where the match puts it and has the same length. `sameName` lists every routine here with the
- * name of such a base routine, the same or not. Without the base (no ROM, no extract) both stay empty.
+ * D3 (User decision 2026-12-29, option a): given the units of this region, also the routines here that are the same as a
+ * routine of the base documented on its own (`sameAsBase`): the same name, a code unit on both sides, the same length, and
+ * the same instructions with the addresses set aside, routine by routine (`port`'s address mask of the base extract: the
+ * operands it prints as labels, branch targets among them, and every absolute or long operand may differ; opcodes, modes
+ * and constants may not). Whether `port` found the part around it does not matter. `sameName` lists every routine here with
+ * the name of such a base routine, the same or not. Without the base (no ROM, no extract) both stay empty.
  */
 export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array, units: readonly { label: string; start: number; end: number; code: boolean }[] = []): Promise<{ twin: MetricsReport['twin']; sameAsBase: Set<string>; sameName: SameName[] }> {
     const none = () => ({ sameAsBase: new Set<string>(), sameName: [] as SameName[] });
@@ -350,33 +351,32 @@ export async function twinEvidence(project: Project, map: RomMap, state: Uint8Ar
     const matches = matchUnits(from, { rom, map: { ...from.map }, overrides: {}, names: new Map() }, opcodeTable(project.core.snes.addressingModes as any));
     const twin = { with: main, bytes: markTwins(matches, baseEvidence.map, baseEvidence.evidence.state, map, state) };
     if (!units.length) return { twin, ...none() };
-    return { twin, ...sameAsBaseOf(base, baseEvidence, matches, units) };
+    const opcodes = opcodeTable(project.core.snes.addressingModes as any);
+    const alike = (b: Span, h: Span) => from.addresses ? sameMasked(from.rom, b.start, rom, h.start, b.end - b.start, from.addresses)
+        : sameShape(from.rom, b.start, rom, h.start, b.end - b.start, opcodes, ...flagsOf(from.overrides, b.start));
+    return { twin, ...sameAsBaseOf(base, baseEvidence, alike, units) };
 }
 
 /** D3: see `twinEvidence`. The routines of the base that pass the test of Documented on their own, with the notes as the base reads them */
-function sameAsBaseOf(base: Project, b: Awaited<ReturnType<typeof evidenceOf>>, matches: readonly { entry: { start: number; end: number }; at: number }[], units: readonly { label: string; start: number; end: number; code: boolean }[]): { sameAsBase: Set<string>; sameName: SameName[] } {
+function sameAsBaseOf(base: Project, b: Awaited<ReturnType<typeof evidenceOf>>, alike: (base: Span, here: Span) => boolean, units: readonly Span[]): { sameAsBase: Set<string>; sameName: SameName[] } {
     const own = measureDocumented({ map: b.map, units: b.evidence.units, tree: b.tree, partNotes: loadNotes(base, 'partNotes'), blockNotes: loadNotes(base, 'blockNotes'), textDelimiters: b.textDelimiters, generated: b.generated, fileTypes: b.fileTypes, referredBy: b.evidence.referredBy }).own;
-    return sameRoutines(own, b.evidence.units, matches, units);
+    return sameRoutines(own, b.evidence.units, units, alike);
 }
+
+/** M and X at a routine's start, from the base's overrides.json; 8 bits where it says nothing */
+const flagsOf = (overrides: Record<string, { M?: number; X?: number }>, at: number): [boolean, boolean] => { const o = overrides[String(at)] ?? {}; return [o.M === undefined || o.M === 1, o.X === undefined || o.X === 1]; };
 
 type Span = { label: string; start: number; end: number; code: boolean };
 
-/** D3: of the base routines in `own`, those whose match by `port` puts them where a routine of this region with their name and length starts */
-export function sameRoutines(own: ReadonlySet<string>, baseUnits: readonly Span[], matches: readonly { entry: { start: number; end: number }; at: number }[], units: readonly Span[]): { sameAsBase: Set<string>; sameName: SameName[] } {
-    const here = new Map(units.filter(u => u.code && u.start >= 0).map(u => [u.label, u]));
-    const found = [...matches].sort((x, y) => x.entry.start - y.entry.start), sameName: SameName[] = [], sameAsBase = new Set<string>();
-    const matchAt = (at: number) => {
-        let lo = 0, hi = found.length - 1;
-        while (lo <= hi) { const mid = (lo + hi) >> 1, m = found[mid]; if (at < m.entry.start) hi = mid - 1; else if (at >= m.entry.end) lo = mid + 1; else return m; }
-        return undefined;
-    };
+/** D3: of the base routines in `own`, those with a routine of their name and length here that `alike` takes as the same code */
+export function sameRoutines(own: ReadonlySet<string>, baseUnits: readonly Span[], units: readonly Span[], alike: (base: Span, here: Span) => boolean): { sameAsBase: Set<string>; sameName: SameName[] } {
+    const here = new Map(units.filter(u => u.code && u.start >= 0).map(u => [u.label, u])), sameName: SameName[] = [], sameAsBase = new Set<string>();
     for (const u of baseUnits) {
         if (!u.code || u.start < 0 || !own.has(u.label)) continue;
         const mine = here.get(u.label);
         if (!mine) continue;
-        const m = matchAt(u.start), at = m && u.end <= m.entry.end ? m.at + (u.start - m.entry.start) : null;
-        const same = at !== null && mine.start === at && mine.end - mine.start === u.end - u.start;
-        sameName.push({ name: u.label, base: { start: u.start, end: u.end }, here: { start: mine.start, end: mine.end }, at, same });
+        const same = mine.end - mine.start === u.end - u.start && alike(u, mine);
+        sameName.push({ name: u.label, base: { start: u.start, end: u.end }, here: { start: mine.start, end: mine.end }, same });
         if (same) sameAsBase.add(u.label);
     }
     return { sameAsBase, sameName };
