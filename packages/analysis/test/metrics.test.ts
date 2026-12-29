@@ -1040,3 +1040,18 @@ describe('routines the same as the base (D3)', () => {
         assert.deepEqual([...d.own], []);
     });
 });
+
+describe('"same 6 words" without files (D4)', () => {
+    test('notes of files of files.json that start alike stay; units and parts that start alike are still thin', () => {
+        const lead = 'Tiles of one room packed with';
+        const noteOf = (i: number) => `${lead} the LZ codec, number ${i}: the loader of room ${i} unpacks them into video memory before the fade.`;
+        const files: Record<string, { start: number; end: number; type: string }> = {}, blockNotes: Record<string, string> = {};
+        for (let i = 0; i < 12; i++) { files[`room${i}`] = { start: 64 + 4 * i, end: 68 + 4 * i, type: 'Gfx' }; blockNotes[`room${i}`] = noteOf(i); }
+        const asm = 'Table [\n' + Object.keys(files).map(f => `  &${f}   ;00`).join('\n') + '\n]\n';
+        const e = evidence(asm, { Table: [0, 24, '&Word'] }, {}, {}, { files: { g: { '': files } }, fileTypes: { Gfx: { type: 'Bitmap' } } });
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Table: 'The table of the rooms: one pointer per room to its packed tiles, read by the room loader on entry.' }, blockNotes });
+        assert.deepEqual(d.undocumented.map(p => p.name), [], 'twelve file notes that begin alike all count');
+        // the same notes as part notes of twelve units are a template
+        assert.equal(noteProblem(noteOf(0), 'room0', templateLeads(Array.from({ length: 12 }, (_, i) => noteOf(i)))), `the note is one of 12 that begin "${lead.toLowerCase()}": say what is particular to this one first`);
+    });
+});

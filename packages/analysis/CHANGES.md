@@ -5,6 +5,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
 ## 2026-12-29 · metrics
+The "same 6 words" rule of Documented no longer compares the notes of files of files.json (D4, User decision 2026-12-29): files of one format may have notes that begin alike. Their notes still need 15 words, 5 of their own and no placeholder. Notes of units and parts are compared among themselves as before (core guide 04, "Documented").
+Run: `npm run metrics <game> <region>`. Expect: files whose block notes were listed as "one of N that begin ..." count as documented; a part note listed so stays.
+
+## 2026-12-29 · metrics
 In a region that extends another, a routine counts as documented when it is the same as a routine of the base that is documented on its own (D3, User decision 2026-12-29): the same name, and `port` matched the base routine to it with the same bytes or instructions, start and length. Notes are shared by name; this covers the comments, which stay in the base. A routine that differs from its base still needs its own comments. Needs the base's ROM and extract, as "by twin" (core guide 04, "Documented").
 Run: `npm run metrics <game> <second region>`. Expect: "through a parent: ... routines the same as a documented one of the base"; what is left of the code is what differs from the base.
 

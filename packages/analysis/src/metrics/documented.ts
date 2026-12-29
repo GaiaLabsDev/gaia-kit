@@ -247,7 +247,9 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const wholeBlock = (name: string) => { const block = blockOf.get(name); return block !== undefined && partsOf.get(block) === 1 ? block : undefined; };
     const own = (notes: Readonly<Record<string, string>>, key: string | undefined) => key !== undefined && Object.hasOwn(notes, key) && typeof notes[key] === 'string' ? notes[key] : undefined;
     const noteOf = (p: Place) => own(partNotes, p.name) ?? own(blockNotes, p.file ? p.name : wholeBlock(p.name));
-    const templates = templateLeads(list.map(noteOf).filter((n): n is string => typeof n === 'string'));
+    // D4 (User decision 2026-12-29): the "same 6 words" rule compares the notes of units and parts, not those of files of
+    // files.json: a hundred files of one format may start alike. A file note still needs the rest of the floor
+    const templates = templateLeads(list.filter(p => !p.file).map(noteOf).filter((n): n is string => typeof n === 'string')), none = new Map<string, number>();
     const noteCounts = (note: string | undefined, name: string) => typeof note === 'string' && !!note.trim() && noteProblem(note, name, templates) === null;
     const explained = (part: string) => !generated(part) && noteCounts(own(partNotes, part) ?? own(blockNotes, wholeBlock(part)), part);
     const count: DocumentedCount = {
@@ -260,7 +262,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         const why: string[] = [], note = noteOf(p), flags = { name: false, note: false, thin: null as string | null, comments: false };
         if (generated(p.name)) { why.push('no name of its own'); flags.name = true; }
         if (typeof note !== 'string' || !note.trim()) { why.push('no part note'); flags.note = true; }
-        else if ((flags.thin = noteProblem(note, p.name, templates))) why.push(flags.thin);
+        else if ((flags.thin = noteProblem(note, p.name, p.file ? none : templates))) why.push(flags.thin);
         if (p.code) {
             const a = p.asmKey ? asm.get(p.asmKey) : undefined, instructions = a?.instructions ?? 0, commented = a?.commented ?? 0;
             // brainlord-F13: only a routine short of its floor is searched for unrolled runs
