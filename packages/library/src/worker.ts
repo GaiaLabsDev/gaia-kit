@@ -2,7 +2,7 @@
 // The bytes stay on the device: the worker only fetches the public map and the game's code.
 // A tool makes its own worker script from this: `serve({ scan, jobs })`. What a scan reads, and any job beyond `decode`, is the tool's.
 import * as core from '@gaialabs/core';
-import type { DbFile, DbFileType, DbRoot, ViewCodec, ViewSpec } from '@gaialabs/core';
+import type { DbFile, DbFileType, DbRoot, GameScenes, ViewCodec, ViewSpec } from '@gaialabs/core';
 import type { Decoded, Source, Start } from './types.ts';
 
 /** A game as its map and its code describe it, for one region */
@@ -11,6 +11,8 @@ export interface Game {
     codecs?: Record<string, ViewCodec>; compression?: any;
     /** What `maps/<game>/code.js` exports; empty for a game without code */
     code: Record<string, any>;
+    /** What the game's code says about its scenes in this region, for `readScenes` of core. Nothing for a game without it, or with an export that is wrong; compare its `format` with `SCENES_FORMAT` before you use it */
+    scenes?: GameScenes;
 }
 /** What a job of a tool can reach */
 export interface Desk {
@@ -20,6 +22,8 @@ export interface Desk {
     readonly game: Promise<Game | undefined>;
     /** The bytes of a file as the game sees them, unpacked, or any bytes of the ROM */
     bytesOf(game: Game | undefined, source: Source): { bytes: Uint8Array; file?: DbFile; type?: DbFileType };
+    /** What the built-in job `decode` gives: the view of a file with the codecs of the game, or of any bytes with a view of yours */
+    decode(source: Source, spec?: ViewSpec): Promise<Decoded>;
 }
 /** What `analyzeAndResolve` of core's BlockReader found in a ROM. Nothing for a ROM without a map */
 export type Found = { chunks: any[]; game: Game; rom: Uint8Array } | undefined;
@@ -57,7 +61,10 @@ export function desk({ scan, view, jobs = {}, base = () => self.location.href, l
         if (code.compression) module.compression = await made(code.compression);
         if (code.codecs) module.codecs = await made(code.codecs);
         const root = core.DbRootUtils.fromGameModule(module);
-        return { id: game, region, root, files: new Map(root.files.map(f => [f.name, f])), codecs: module.codecs, compression: module.compression, code };
+        let scenes = core.scenesOf(code, region);
+        // A wrong export must not keep a tool from opening the ROM: it only has no scenes then
+        try { if (scenes) core.checkScenes(scenes, `maps/${game}/code.js`); } catch (error) { console.warn(String((error as Error).message ?? error)); scenes = undefined; }
+        return { id: game, region, root, files: new Map(root.files.map(f => [f.name, f])), codecs: module.codecs, compression: module.compression, code, scenes };
     }
 
     const own: Desk = {
@@ -73,15 +80,16 @@ export function desk({ scan, view, jobs = {}, base = () => self.location.href, l
             if (!file || !type) throw new Error(`The map has no file called ${source.file}`);
             return { bytes: core.readRomFile(rom, file, type, { compression: game!.root.compression, codecs: game!.compression }).slice(), file, type };
         },
-    };
-
-    const built: Record<string, (data: any) => unknown> = {
-        async start(start: Start) { rom = start.rom; ready = load(start); await ready; },
-        async decode({ source, spec }: { source: Source; spec?: ViewSpec }): Promise<Decoded> {
+        async decode(source, spec) {
             const game = await ready, { bytes, file, type } = own.bytesOf(game, source), use = spec ?? (file && type && (core.viewOf(file, type) ?? view?.(game!, file, type)));
             if (!use) throw new Error('This region has no view');
             return { view: core.decodeView(bytes, use, game?.codecs), spec: use, bytes, packed: !!file && !!(file.compressed ?? type!.compressed) };
         },
+    };
+
+    const built: Record<string, (data: any) => unknown> = {
+        async start(start: Start) { rom = start.rom; ready = load(start); await ready; },
+        decode: ({ source, spec }: { source: Source; spec?: ViewSpec }) => own.decode(source, spec),
         async scan() {
             if (!scan) throw new Error('This tool reads no scan');
             const game = await ready;

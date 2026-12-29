@@ -33,8 +33,12 @@ The workers are started by name, next to the script of the page: `look-worker.js
 import { serve } from '@gaialabs/library/worker';
 
 serve({
-    scan: found => found ? { scenes: scenesIn(found.chunks, found.game) } : { scenes: [] },   // undefined: a ROM without a map
-    jobs: { first: ({ file }, desk) => desk.game.then(game => desk.bytesOf(game, { file }).bytes[0]) },
+    // undefined: a ROM without a map. game.scenes: what the game's code says about its scenes, for readScenes of core
+    scan: found => found?.game.scenes ? { scenes: readScenes(found.chunks, found.game.scenes, nameOf(found.game), found.rom) } : { scenes: [] },
+    jobs: {
+        first: ({ file }, desk) => desk.game.then(game => desk.bytesOf(game, { file }).bytes[0]),
+        both: ({ files }, desk) => Promise.all(files.map(file => desk.decode({ file }))),   // as the built-in decode, several at once
+    },
 });
 ```
 

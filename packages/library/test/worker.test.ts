@@ -65,8 +65,27 @@ test('worker: the scan and the jobs are the tool\'s own', async () => {
     assert.ok(result.chunks > 0 && result.game === 'demo' && seen[0]!.rom === rom);
     assert.deepEqual([await answer('first', { file: 'inn_bytes' }), await answer('size')], [1, 0x10000]);
     await assert.rejects(answer('music'), /no job called music/);
-    await start({ mapped: false });
-    assert.equal(await answer('scan'), 'no map');
+});
+
+test('worker: a job decodes as the built-in decode does, and gets the scenes that the game\'s code exports', async () => {
+    const scenes = { format: 1, step: () => undefined };
+    const { answer, start, desk: own } = setUp({ jobs: { both: (names: string[], desk) => Promise.all(names.map(file => desk.decode({ file }))).then(all => all.map(d => d.view.format)), words: (_: unknown, desk) => desk.decode({ ranges: [[0x100, 0x102]] }, { codec: 'bgr555' }).then(d => [...d.bytes]) }, view: (_, file) => file.name === 'inn_bytes' ? { codec: 'bgr555' } : undefined }, { scenes: (region: string) => region === 'us' ? scenes : undefined });
+    await start({ code: true });
+    assert.deepEqual(await answer('both', ['inn_colors', 'inn_bytes']), ['palette', 'palette']);
+    assert.deepEqual(await answer('words'), [0x1F, 0]);
+    assert.equal((await own.game)!.scenes, scenes);
+    // A wrong export leaves the game without scenes, and says why; the ROM still opens
+    const { warn } = console, said: string[] = []; console.warn = (text: string) => said.push(text);
+    try {
+        const bad = setUp({}, { scenes: { format: 1 } });
+        await bad.start({ code: true });
+        assert.equal((await bad.desk.game)!.scenes, undefined);
+        assert.match(said[0], /maps\/demo\/code\.js: scenes needs step/);
+    } finally { console.warn = warn; }
+    const { start: again, answer: ask } = setUp({ scan: found => found?.game.id ?? 'no map' });
+    await again();
+    await again({ mapped: false });
+    assert.equal(await ask('scan'), 'no map');
     await assert.rejects(setUp().answer('scan'), /reads no scan/);
 });
 
