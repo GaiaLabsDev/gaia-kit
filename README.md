@@ -6,6 +6,7 @@ The GaiaLabs tools for SNES ROMs. They turn a ROM into readable assembly and fil
 |---|---|
 | [`@gaialabs/core`](packages/core) | Extracts and rebuilds ROMs, loads game folders. Runs in Node.js and, except for file access, in the browser |
 | [`@gaialabs/view`](packages/view) | Shows what core decodes: pictures, scenes, text and sound, for the ROM explorer and editors. Its README says which code belongs in core, here, or in a game |
+| [`@gaialabs/library`](packages/library) | The browser base of the tools: the visitor's library of ROMs, ROM checks, the worker that decodes a game, and the build step for its maps. For the ROM explorer and editors |
 | [`@gaialabs/analysis`](packages/analysis) | Commands with which people and AI agents map a ROM: `audit`, `names`, `merge`, `blocks`, `census`, `json`, `metrics` |
 
 The maps are in [gaia-games](https://github.com/GaiaLabsDev/gaia-games). Neither repository contains a ROM: you need your own copy of each game.
@@ -59,7 +60,7 @@ npm run build
 npm test
 ```
 
-`packages/analysis` and `packages/view` use the `packages/core` next to them, as built: build after each change to core. To try the kit on games, clone [gaia-games](https://github.com/GaiaLabsDev/gaia-games) next to this repository and link the packages there:
+`packages/analysis`, `packages/view` and `packages/library` use the `packages/core` next to them, as built: build after each change to core. To try the kit on games, clone [gaia-games](https://github.com/GaiaLabsDev/gaia-games) next to this repository and link the packages there:
 
 ```powershell
 npm install --no-save --no-package-lock ../gaia-kit/packages/core ../gaia-kit/packages/analysis
@@ -76,7 +77,7 @@ For maintainers. Each package has its own version. `npm start` lists what is due
 
    Without a note and without `## Unreleased` it stops at once and lists the commits. When nothing changes for users, such as after a change to tests only, add `-- --internal`.
 
-   A kit package that depends on the released one (analysis on view and core, view on core) and changed since its own last release gets `^<new version>` as its range, in the same commit: its new code may use what the release adds. Release it next, in the order core, view, analysis. A dependent that did not change keeps its range and its version.
+   A kit package that depends on the released one (analysis on view and core, view and library on core) and changed since its own last release gets `^<new version>` as its range, in the same commit: its new code may use what the release adds. Release it next, in the order core, view, analysis. A dependent that did not change keeps its range and its version.
 3. Push `dev` and open a pull request to `main`. The "Release check" lists what will be published.
 4. Merge. The workflow Publish builds and tests the packages and lists what is ready; with nothing ready it ends there. Otherwise its job `publish` waits in the GitHub environment `npm`: GitHub sends a mail, and the run shows **Review deployments**. Tick `npm` and click **Approve and deploy** (GitHub keeps it waiting for up to 30 days). The job then publishes each ready package on npm with provenance, in the order core, view, analysis, and the Git tag and GitHub release follow in the same run. Nothing is approved on npmjs.com.
 
@@ -85,7 +86,7 @@ For maintainers. Each package has its own version. `npm start` lists what is due
 
 The report holds Git's ID of the package folder, so any later change to the package makes it invalid: run step 2 again, without `patch`. GitHub cannot run the byte-exact tests, because it has no ROMs.
 
-**Once per package:** `npm trust github @gaialabs/core --file publish.yml --repo GaiaLabsDev/gaia-kit --env npm --allow-publish --allow-stage-publish`, and the same for `@gaialabs/view` and `@gaialabs/analysis`. A package has one trusted publisher: if it has one already, `npm trust list <name>` shows its id, and `npm trust revoke <name> --id=<id>` removes it first. npm drops a connection that has published nothing within two days, so do it right before a release of that package.
+**Once per package:** `npm trust github @gaialabs/core --file publish.yml --repo GaiaLabsDev/gaia-kit --env npm --allow-publish --allow-stage-publish`, and the same for `@gaialabs/view`, `@gaialabs/library` and `@gaialabs/analysis`. A package has one trusted publisher: if it has one already, `npm trust list <name>` shows its id, and `npm trust revoke <name> --id=<id>` removes it first. npm drops a connection that has published nothing within two days, so do it right before a release of that package.
 
 **Once per repository:** Settings, Environments, New environment `npm`: required reviewers User, deployment branches "Selected branches" with `main` only.
 

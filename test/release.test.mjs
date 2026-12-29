@@ -12,11 +12,11 @@ test('a report counts only for the folder and version it was made with, and core
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const write = (path, data) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), typeof data === 'string' ? data : JSON.stringify(data)); };
     execFileSync('git', ['init', '-q'], { cwd: root });
-    for (const id of ['core', 'view', 'analysis']) write(`packages/${id}/package.json`, { name: `@x/${id}`, version: '1.1.0' });
+    for (const id of ['core', 'view', 'library', 'analysis']) write(`packages/${id}/package.json`, { name: `@x/${id}`, version: '1.1.0' });
     const states = (versions = ['1.0.0']) => Object.fromEntries(releaseStates(root, { versionsOf: () => versions }).map(s => [s.id, s]));
     const report = (id, more) => write(`releases/${id}.json`, { format: 1, package: id, version: '1.1.0', folder: folderId(root, id), ...more });
-    assert.deepEqual(Object.values(states()).map(s => s.state), ['waiting', 'waiting', 'waiting']);
-    assert.deepEqual(Object.values(states(['1.1.0'])).map(s => s.state), ['published', 'published', 'published']);
+    assert.deepEqual(Object.values(states()).map(s => s.state), ['waiting', 'waiting', 'waiting', 'waiting']);
+    assert.deepEqual(Object.values(states(['1.1.0'])).map(s => s.state), ['published', 'published', 'published', 'published']);
     report('analysis');
     report('core');
     assert.equal(states().analysis.state, 'ready');
@@ -169,9 +169,10 @@ test('a release raises the range of the kit packages that depend on it and chang
     execFileSync('git', ['init', '-q'], { cwd: root });
     write('packages/core/package.json', { name: '@x/core', version: '1.0.5' });
     write('packages/view/package.json', { name: '@x/view', version: '0.1.0', peerDependencies: { '@x/core': '^1.0.1' } });
+    write('packages/library/package.json', { name: '@x/library', version: '0.1.0', peerDependencies: { '@x/core': '^1.0.1' } });
     write('packages/analysis/package.json', { name: '@x/analysis', version: '0.2.0', peerDependencies: { '@x/core': '^1.0.1' }, dependencies: { '@x/view': '^0.1.0' } });
     const report = id => write(`releases/${id}.json`, { format: 1, package: id, version: '0', folder: folderId(root, id) });
-    report('view'); report('analysis');
+    report('view'); report('library'); report('analysis');
     assert.deepEqual(raiseDependents(root, 'core', '1.0.6'), [], 'nothing changed since their releases');
     write('packages/analysis/src.ts', 'new');
     assert.deepEqual(raiseDependents(root, 'core', '1.0.6'), [{ id: 'analysis', field: 'peerDependencies', from: '^1.0.1', to: '^1.0.6' }]);
