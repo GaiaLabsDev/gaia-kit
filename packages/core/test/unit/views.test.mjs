@@ -175,6 +175,19 @@ test('sprite-frames: longer steps, a count of 2 bytes and pieces without a size'
   assert.deepEqual([drawings.length, animations.length, drawings[0].pieces[0].tile], [2, 2, 0x12A]);
   assert.deepEqual(decodeView(spriteFile(0, { piece: 5 }), { codec: 'sprite-frames', piece: 5 }).drawings[1].pieces, [{ size: 8, x: 3, mirroredX: 0, y: 2, tile: 0, palette: 0, priority: 0, flags: TILE_FLIP_Y }]);
 });
+test('sprite-frames: the last words of the table may lead to frames that no step shows', () => {
+  // As in Terranigma: the table ends with a word that leads to frame C, which stands in front of the frames the steps show
+  const words = (...v) => v.flatMap(w => [w & 255, w >> 8]), head = Array(12).fill(0xEE), piece = (x, word) => [0, x, 0, 0, 0, ...words(word)];
+  const frame = (...pieces) => [...head, pieces.length, ...pieces.flat()];
+  const data = Uint8Array.from([...words(6, 16, 22), ...words(7, 42, 8, 69), 255, 255, ...words(9, 69), 255, 255,
+    ...frame(piece(1, 0x0107)), ...frame(piece(2, 0x0001), piece(3, 0x0002)), ...frame(piece(4, 0x0003))]);
+  assert.throws(() => decodeView(data, { codec: 'sprite-frames' }), /Are "base" and "step" right/, 'read as an animation, the frame gets it lost');
+  const view = decodeView(data, { codec: 'sprite-frames', frames: 1 });
+  assert.deepEqual(view.animations, [[{ time: 7, drawing: 0 }, { time: 8, drawing: 1 }], [{ time: 9, drawing: 1 }]]);
+  assert.deepEqual(view.drawings.map(d => [d.at, d.pieces[0].x]), [[42, 2], [69, 4], [22, 1]], 'frame C comes after the frames of the animations');
+  assert.deepEqual(decodeView(spriteFile(0x4000), { codec: 'sprite-frames', base: 0x4000, frames: 1 }), decodeView(spriteFile(0x4000), { codec: 'sprite-frames', base: 0x4000 }), 'a last word that is the first frame: as before');
+  assert.throws(() => decodeView(data, { codec: 'sprite-frames', frames: 3 }), /cannot lead to frames/);
+});
 test('sprite-frames: wrong parameters and broken files are refused, and it only reads', () => {
   const spec = { codec: 'sprite-frames', base: 0x4000 }, data = spriteFile(0x4000);
   assert.throws(() => decodeView(data, { codec: 'sprite-frames' }), /Are "base" and "step" right/);
