@@ -96,13 +96,15 @@ test('change notes come from the commits since the last release of the package',
     // One note waits 14 days, five do not
     const day = 86_400_000;
     assert.deepEqual(dueLines(root, ['core', 'view']), []);
-    assert.match(dueLines(root, ['core', 'view'], Date.now() + 15 * day).join(), /^core .*release due \(a change note from \d{4}-\d\d-\d\d\)$/);
+    writeFileSync(join(root, 'packages/core/package.json'), '{ "name": "@x/core", "version": "1.0.0" }');
+    assert.match(dueLines(root, ['core', 'view'], Date.now() + 15 * day).join(), /^core 1\.0\.0 → 1\.1\.0: release due \(a change note from \d{4}-\d\d-\d\d\); minor: 1 note without fix:$/);
     for (const x of ['1', '2', '3', '4']) commit('core', 'more\n\nChange-core: ' + x, 'packages/core/b.ts');
-    assert.match(dueLines(root, ['core', 'view']).join(), /release due \(5 change notes\)$/);
+    assert.match(dueLines(root, ['core', 'view']).join(), /release due \(5 change notes\); minor: 5 notes without fix:$/);
     git('reset', '-q', '--hard', 'HEAD~4');
+    writeFileSync(join(root, 'packages/core/package.json'), '{ "name": "@x/core", "version": "1.0.0" }');
     const said = [];
     showNotes(root, ['core'], text => said.push(text));
-    assert.match(said.join('\n'), /core\n- From a branch\n\n {2}Commits without a note:\n {4}\w{7} quiet repair$/);
+    assert.match(said.join('\n'), /core\n- From a branch\n\n {2}Version: 1\.0\.0 → 1\.1\.0 \(minor: 1 note without fix:\)\n\n {2}Commits without a note:\n {4}\w{7} quiet repair$/);
 });
 
 test('a release needs to say what changes', () => {

@@ -1,6 +1,8 @@
 // Prepares a release of a package on a computer with ROMs, and checks and publishes it on GitHub, which has none.
 //
 //   npm run release <core|view|analysis> [patch|minor|major|x.y.z]   test, write the report, commit (-- --dry-run: change nothing)
+//                                                               without a step: the version that the change notes give (versions.mjs)
+//   npm run release:versions [core|view|analysis]               which version each package would get now, and why (changes nothing)
 //   npm run release:notes [core|view|analysis]                  what the changelog of the next release would say, and which commits have no note
 //   npm run release:check                                       what would be published, and what keeps it from it
 //
@@ -23,6 +25,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { bump, kitVersion, overruled, publicNote } from './versions.mjs';
 
 export const PACKAGES = ['core', 'view', 'analysis'];
 const REPO = 'GaiaLabsDev/gaia-kit';
@@ -228,18 +231,45 @@ export function releaseDue(root, id, now = Date.now()) {
     return reasons.length ? reasons : null;
 }
 
-/** "core 1.1.1: release due (5 change notes)" for each that is due */
+/** "core 1.2.0 → 1.2.1: release due (5 change notes); patch: 5 fix notes" for each that is due */
 export const dueLines = (root, ids, now) => ids.flatMap(id => {
     const reasons = releaseDue(root, id, now);
-    return reasons ? [`${id} ${readJson(join(root, reportPath(id))).version}: release due (${reasons.join('; ')})`] : [];
+    if (!reasons) return [];
+    const v = versionFor(root, id);
+    return [`${id} ${v.current} → ${v.version}: release due (${reasons.join('; ')})${v.step ? `; ${v.step}: ${v.why}` : ''}`];
+});
+
+/** The version the next release of a package gets by the rule, from its notes since the last release: { current, version, step, why } */
+export function versionFor(root, id) {
+    const path = join(root, 'packages', id, 'CHANGELOG.md'), { version: current } = readJson(join(root, 'packages', id, 'package.json'));
+    return { current, ...kitVersion(current, notesSince(root, id).notes, unreleased(existsSync(path) ? readFileSync(path, 'utf-8') : '')) };
+}
+
+/** The version a release takes: the rule without a step, else the step, with a warning when it differs from the rule */
+export function chooseVersion(root, id, step, { internal = false, warn = console.log } = {}) {
+    const computed = versionFor(root, id);
+    if (step === undefined) {
+        if (computed.step) warn(`Version ${computed.version}: ${computed.step}, ${computed.why}`);
+        return computed.step ? computed.version : internal ? bump(computed.current, 'patch') : computed.current;
+    }
+    const version = nextVersion(computed.current, step), warning = overruled(computed.current, computed, version);
+    if (warning) warn(`Warning: ${warning}`);
+    return version;
+}
+
+/** `npm run release:versions`: what each package would get now. Reads only */
+export const versionLines = (root, ids) => ids.map(id => {
+    const v = versionFor(root, id);
+    return v.step ? `${id} ${v.current} → ${v.version}: ${v.step}, ${v.why}` : `${id} ${v.current}: ${v.why}, no release`;
 });
 
 /** `npm run release:notes`: the section of the next release of each package as it stands, to read before a release */
 export function showNotes(root, ids, say = console.log) {
     for (const id of ids) {
         const path = join(root, 'packages', id, 'CHANGELOG.md'), hand = unreleased(existsSync(path) ? readFileSync(path, 'utf-8') : ''), { first, notes, silent } = notesSince(root, id);
-        const list = notes.map(n => `- ${n}`).join('\n');
+        const list = notes.map(n => `- ${publicNote(n)}`).join('\n'), v = versionFor(root, id);
         say(`\n${id}${hand ? ', from ## Unreleased' : ''}\n${hand || list || (first ? '- First release from gaia-kit' : silent.length ? '(no notes)' : '(nothing new)')}`);
+        if (v.step) say(`\n  Version: ${v.current} → ${v.version} (${v.step}: ${v.why})`);
         if (hand && list) say(`\n  Not used, because ## Unreleased is there. Notes of the commits:\n${list.replace(/^/gm, '    ')}`);
         if (silent.length) say(`\n  Commits without a note:\n    ${silent.join('\n    ')}`);
     }
@@ -262,7 +292,7 @@ function testGames(root, temp) {
 function release(root, id, step, dryRun, internal) {
     if (!PACKAGES.includes(id)) throw new Error(`there is no package '${id ?? ''}' (there is ${PACKAGES.join(', ')})`);
     if (git(root, ['status', '--porcelain'])) throw new Error('there are uncommitted changes: commit them first');
-    const folder = join(root, 'packages', id), { name, version: current } = readJson(join(folder, 'package.json')), version = nextVersion(current, step);
+    const folder = join(root, 'packages', id), { name, version: current } = readJson(join(folder, 'package.json')), version = chooseVersion(root, id, step, { internal });
     const parts = v => v.split('.').map(Number), older = parts(version).map((n, i) => n - parts(current)[i]).find(Boolean) < 0;
     if (older) throw new Error(`${version} is older than ${current}`);
     if (npmVersions(name).includes(version)) throw new Error(`${name} ${version} is on npm already: npm run release ${id} patch (or minor, major)`);
@@ -277,7 +307,7 @@ function release(root, id, step, dryRun, internal) {
     try {
         const date = new Date().toISOString().slice(0, 10);
         writeFileSync(join(folder, 'package.json'), readFileSync(join(folder, 'package.json'), 'utf-8').replace(/^(\s*"version":\s*")[^"]+"/m, (_, start) => `${start}${version}"`));
-        writeFileSync(log, changelogWith(changelog, version, date, notes));
+        writeFileSync(log, changelogWith(changelog, version, date, notes.map(publicNote)));
         const raised = raiseDependents(root, id, version);
         for (const r of raised) console.log(`${r.id} changed since its last release: its ${r.field} on ${name} goes from ${r.from} to ${r.to}`);
         run('run', 'build');   // also writes src/version.ts
@@ -363,7 +393,7 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
     const root = resolve(import.meta.dirname, '..'), [command, id, step] = process.argv.slice(2).filter(a => !a.startsWith('--'));
     const option = key => process.argv.find(a => a.startsWith(`--${key}=`))?.slice(key.length + 3);
     try {
-        const run = { prepare: () => release(root, id, step, process.argv.includes('--dry-run'), process.argv.includes('--internal')), notes: () => { if (id && !PACKAGES.includes(id)) throw new Error(`there is no package '${id}' (there is ${PACKAGES.join(', ')})`); showNotes(root, id ? [id] : PACKAGES); return true; }, check: () => check(root, 'check'), publish: () => check(root, 'publish'), stage: () => check(root, 'stage'), tag: () => tag(root, { wait: Number(option('wait') ?? 0), published: (option('published') ?? '').split(',').filter(Boolean) }) }[command];
+        const run = { prepare: () => release(root, id, step, process.argv.includes('--dry-run'), process.argv.includes('--internal')), versions: () => { if (id && !PACKAGES.includes(id)) throw new Error(`there is no package '${id}' (there is ${PACKAGES.join(', ')})`); for (const line of versionLines(root, id ? [id] : PACKAGES)) console.log(line); return true; }, notes: () => { if (id && !PACKAGES.includes(id)) throw new Error(`there is no package '${id}' (there is ${PACKAGES.join(', ')})`); showNotes(root, id ? [id] : PACKAGES); return true; }, check: () => check(root, 'check'), publish: () => check(root, 'publish'), stage: () => check(root, 'stage'), tag: () => tag(root, { wait: Number(option('wait') ?? 0), published: (option('published') ?? '').split(',').filter(Boolean) }) }[command];
         if (!run) throw new Error('usage: npm run release <core|view|analysis> [patch|minor|major|x.y.z], npm run release:notes, npm run release:check');
         if (!await run()) process.exitCode = 1;
     } catch (error) {
