@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-28 · terranigma-R21 · json, blocks
+A `json` operation that gives a file type the extension of another type is refused, before the byte-exact test: `fileTypes: PackedTilemap and PackedScreenMap have the same extension 'lzs': a rebuild reads every .lzs file as PackedScreenMap, so the files of PackedTilemap lose their place ...`. Before, the dry run only failed the byte-exact test with `Unable to match 1 files: ... rules: pinned layout`, as if the layout had moved. Core guide 10, "fileTypes.json".
+Run: the dry run of a `json` op that adds a file type with an extension that another type has (`lzs` in terranigma). Expect: that error; with an extension no type has, the dry run passes.
+
 ## 2026-12-28 · terranigma-R19 · view
 The view codec `sprite-frames` has a parameter `frames`: the number of words at the end of the sheet's table that lead to frames, not animations (0). Terranigma's PackedActor sheets end their table with such a word; in one of them (packed_0D51B1) the frame stands in front of the frames of the animations, and without the parameter the codec read it as an animation and stopped. Core guide 10, "Views".
 Run: the view `{ "codec": "sprite-frames", "head": 16, "frames": 1 }` on the PackedActor type, then `npm test terranigma eu`. Expect: all PackedActor files read, packed_0D51B1 too, with no "the frame at 216 leads to 2064".
