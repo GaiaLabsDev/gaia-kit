@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `metrics --unnamed` lists the labels that Named counts as unnamed, grouped by the part that holds them, the largest first
+- A routine of a second region that `port` finds similar to the base routine of its name, with at least half of its bytes the same, counts as the same routine; the report lists them in `lists.similarToBase`
+- fix: Documented follows a chain of files.json, as Accuracy does: a file behind one that a documented routine refers to counts through the note of its file type
+- fix: `merge` moves a part note stored in another bank file into the bank of its label's file, also when the text stays the same
+
 ## 0.6.0 (2026-12-29)
 
 - `metrics` has new rules for Named: labels inside a named routine or table count through it, and a name counts as generated only when it is a type name of core or of the game, a placeholder word (`func`, `sub`, `unk`, `data`) or a list form, followed by an address
