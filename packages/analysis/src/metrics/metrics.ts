@@ -24,6 +24,7 @@ import type { Finding, Unverified } from './evidence.ts';
 import { measureDocumented, namedInCodePart, namedInDataPart } from './documented.ts';
 import type { DocumentedCount, DocumentedPlace } from './documented.ts';
 import { checkFiles } from './files.ts';
+import { generatedKinds, generatedName } from './generated.ts';
 import { buildMap, hasStarted, isFiller, RAW_ARRAY_MIN, readMapInput } from './map.ts';
 import type { ExtractType, MapInput, RawBlock, RomMap } from './map.ts';
 import { extractTypes } from './extract-types.ts';
@@ -316,7 +317,9 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     }));
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained, extractTypes: byExtract };
+    // N4: a name is generated when it is a kind the tools write for this game and an address (generated.ts)
+    const generated = generatedName(generatedKinds({ types: map.entries.map(e => e.type), structs: (project.structs ?? module.structs ?? {}) as any, strings: module.strings, fileTypes: module.fileTypes as any, copdef: copdef as any, memberTypes: module.memberTypes }), new Set(map.entries.filter(e => e.source === 'file').map(e => e.name)));
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained, extractTypes: byExtract, generated };
 }
 
 /**
@@ -354,7 +357,7 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained, extractTypes: typedByExtract } = await span('evidence', () => evidenceOf(project, options));
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained, extractTypes: typedByExtract, generated } = await span('evidence', () => evidenceOf(project, options));
     const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
     const unverified = span('unverified units', () => evidence.unverified());
 
@@ -363,7 +366,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0, documented: 0 };
     const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
     const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
-    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters });
+    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters, generated });
     const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
     // a types entry inside a part belongs to the review of the part
     const partOf = map.entries.map(e => e.source === 'types' ? map.entries.find(p => p.source === 'part' && p.start <= e.start && e.start < p.end)?.name ?? '' : e.name);
@@ -391,8 +394,8 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     // N2: a data label with a generated name inside a data part whose own label has a name of its own counts as named (no note asked);
     // N3: a code label with a generated name inside an explained data part (a name of its own and a note above the floor) too
     // terranigma-F9: a label with a generated name inside a code part whose own label has a name of its own counts as named
-    const through = namedInDataPart(map, evidence.units, tree, part => !AUTO_LABEL.test(part), documented.explained);
-    for (const key of namedInCodePart(map, evidence.units, tree)) through.add(key);
+    const through = namedInDataPart(map, evidence.units, tree, part => !generated(part), documented.explained, generated);
+    for (const key of namedInCodePart(map, evidence.units, tree, generated)) through.add(key);
     const named = { labels: 0, of: 0 }, described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
     for (const [block] of blockGroup) { described.ofBlocks++; if (blockNotes[block] !== undefined) described.blocks++; }
     for (const file of tree.files.values()) {
@@ -400,14 +403,14 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         const g = group(blockGroup.get(file.name) ?? file.group);
         for (const u of file.units) {
             named.of++; g.of++;
-            if (!AUTO_LABEL.test(u.label) || through.has(`${file.name}\n${u.label}`)) { named.labels++; g.named++; }
+            if (!generated(u.label) || through.has(`${file.name}\n${u.label}`)) { named.labels++; g.named++; }
             if (u.kind !== 'code') continue;
             described.ofRoutines++; g.routines++;
             if (partNotes[u.label] !== undefined) { described.routines++; g.noted++; }
         }
     }
     for (const e of map.entries) if (e.source === 'part' || e.source === 'file') { const g = group(e.group); g.parts++; if (reviews.has(e.name)) g.reviewed++; }
-    for (const r of tree.refs) if (AUTO_LABEL.test(r.to) && !assets.has(r.toFile) && labelTop(tree, r.to) !== r.fromLabel) group(blockGroup.get(r.toFile) ?? '').unnamedRefs++;
+    for (const r of tree.refs) if (generated(r.to) && !assets.has(r.toFile) && labelTop(tree, r.to) !== r.fromLabel) group(blockGroup.get(r.toFile) ?? '').unnamedRefs++;
 
     // ---- the region this one extends
     let agreement: MetricsReport['agreement'] = null, conflicts: { name: string; why: string }[] = [];

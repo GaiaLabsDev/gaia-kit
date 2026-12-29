@@ -21,6 +21,10 @@
  */
 import type { AsmTree } from '../lib/asm-index.ts';
 import { AUTO_LABEL } from '../lib/asm-index.ts';
+
+/** Whether a name is generated: by default any `kind_XXXXXX` (AUTO_LABEL); metrics passes the kinds of the game (generated.ts, N4) */
+export type IsGenerated = (name: string) => boolean;
+const AUTO: IsGenerated = name => AUTO_LABEL.test(name);
 import { NOTE_WORDS, noteProblem, templateLeads } from '../audit/note-floor.ts';
 import type { EvidenceUnit } from './evidence.ts';
 import type { RomMap } from './map.ts';
@@ -86,6 +90,8 @@ export interface DocumentedInput {
     comments?: { every: number; from: number };
     /** Unit or file name -> references to it (`Evidence.references`): orders the lists of undocumented units. Without it they are the largest first */
     references?: ReadonlyMap<string, number>;
+    /** Which names are generated (generated.ts, N4); without it any `kind_XXXXXX` */
+    generated?: IsGenerated;
     /** The delimiters of the string types (` ~ | ...): a data unit whose label line opens a string with one is a text (blazer-F10) */
     textDelimiters?: readonly string[];
 }
@@ -184,7 +190,7 @@ export function unrolledInstructions(body: readonly string[]): number {
  * Strict: a parent passes on its own. A unit that counts through a parent is never the parent of another. Named does not
  * change with these rules: it has its own (`namedInDataPart`, `namedInCodePart`).
  */
-export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [] }: DocumentedInput): DocumentedResult {
+export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [], generated = AUTO }: DocumentedInput): DocumentedResult {
     const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
     for (const [i, u] of units.entries()) if (u.start >= 0) unitAt.fill(i, u.start, Math.min(u.end, size));
     const asm = new Map<string, { instructions: number; commented: number; body: string[] }>();
@@ -227,7 +233,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const noteOf = (p: Place) => own(partNotes, p.name) ?? own(blockNotes, p.file ? p.name : wholeBlock(p.name));
     const templates = templateLeads(list.map(noteOf).filter((n): n is string => typeof n === 'string'));
     const noteCounts = (note: string | undefined, name: string) => typeof note === 'string' && !!note.trim() && noteProblem(note, name, templates) === null;
-    const explained = (part: string) => !AUTO_LABEL.test(part) && noteCounts(own(partNotes, part) ?? own(blockNotes, wholeBlock(part)), part);
+    const explained = (part: string) => !generated(part) && noteCounts(own(partNotes, part) ?? own(blockNotes, wholeBlock(part)), part);
     const count: DocumentedCount = {
         bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 },
         missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, through: { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0 }, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
@@ -236,7 +242,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [], onlyName: DocumentedPlace[] = [];
     const missed = list.map(p => {
         const why: string[] = [], note = noteOf(p), flags = { name: false, note: false, thin: null as string | null, comments: false };
-        if (AUTO_LABEL.test(p.name)) { why.push('no name of its own'); flags.name = true; }
+        if (generated(p.name)) { why.push('no name of its own'); flags.name = true; }
         if (typeof note !== 'string' || !note.trim()) { why.push('no part note'); flags.note = true; }
         else if ((flags.thin = noteProblem(note, p.name, templates))) why.push(flags.thin);
         if (p.code) {
@@ -272,7 +278,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     // a stub counts with the pieces (`through.pieces`): a code piece that rests on the documentation of another routine
     const throughParent = (i: number) => inSpan(i) || throughStub(i);
     // blazer-F4: a leaf of an explained data table, by the same rule as Named
-    const leaves = namedThroughParent(map, units, tree, explained);
+    const leaves = namedThroughParent(map, units, tree, explained, generated);
     // terranigma-F6: every reference from data units of one explained data part
     const fromOf = (i: number) => [...callers.get(list[i].asmKey!) ?? []].map(from => placeOf.get(from));
     const throughTable = (i: number) => {
@@ -346,14 +352,14 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
  * The leaves of such a table (its steps, frames, words) have no honest name but an index; the table's note explains them.
  * Labels inside a file of files.json are not counted by Named at all. Code parts: `namedInCodePart`.
  */
-export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, explained: (part: string) => boolean): Set<string> {
+export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, explained: (part: string) => boolean, generated: IsGenerated = AUTO): Set<string> {
     const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
     for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type !== 'Code') partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
     const startOf = new Map<string, number>();
     for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
     const named = new Set<string>(), seen = new Map<string, boolean>();
     for (const file of tree.files.values()) for (const u of file.units) {
-        if (u.kind === 'code' || !AUTO_LABEL.test(u.label)) continue;
+        if (u.kind === 'code' || !generated(u.label)) continue;
         const key = `${file.name}\n${u.label}`, at = startOf.get(key);
         if (at === undefined || at >= size || partAt[at] < 0) continue;
         const part = map.entries[partAt[at]].name;
@@ -374,14 +380,14 @@ export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], 
  *   - N3: is a code label (script code inside script data, iog), and the part is explained (`explained`: a name of its
  *     own and a note above the floor). Named only: Documented does not change.
  */
-export function namedInDataPart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, named: (part: string) => boolean, explained: (part: string) => boolean = () => false): Set<string> {
+export function namedInDataPart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, named: (part: string) => boolean, explained: (part: string) => boolean = () => false, generated: IsGenerated = AUTO): Set<string> {
     const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
     for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type !== 'Code') partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
     const startOf = new Map<string, number>();
     for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
     const out = new Set<string>(), seen = new Map<string, boolean>(), seenCode = new Map<string, boolean>();
     for (const file of tree.files.values()) for (const u of file.units) {
-        if (!AUTO_LABEL.test(u.label)) continue;
+        if (!generated(u.label)) continue;
         const key = `${file.name}\n${u.label}`, at = startOf.get(key);
         if (at === undefined || at >= size || partAt[at] < 0) continue;
         const part = map.entries[partAt[at]].name;
@@ -402,14 +408,14 @@ export function namedInDataPart(map: RomMap, units: readonly EvidenceUnit[], tre
  * calls counts. Named only: Documented does not change, a code piece still needs its own test or a parent's span.
  * Data parts keep blazer-F4 (`namedThroughParent`): a name and a note above the floor.
  */
-export function namedInCodePart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree): Set<string> {
+export function namedInCodePart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, generated: IsGenerated = AUTO): Set<string> {
     const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
-    for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type === 'Code' && !AUTO_LABEL.test(e.name)) partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
+    for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type === 'Code' && !generated(e.name)) partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
     const startOf = new Map<string, number>();
     for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
     const named = new Set<string>();
     for (const file of tree.files.values()) for (const u of file.units) {
-        if (!AUTO_LABEL.test(u.label)) continue;
+        if (!generated(u.label)) continue;
         const key = `${file.name}\n${u.label}`, at = startOf.get(key);
         if (at === undefined || at >= size || partAt[at] < 0 || map.entries[partAt[at]].name === u.label) continue;
         named.add(key);

@@ -5,6 +5,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
 ## 2026-12-29 · metrics
+A name is generated only when it is a kind and an address (N4, User decision 2026-12-29), for Named and Documented: `code_`, `loc_`, `binary_`, `word_` and the other built-in kinds, the types of the game as core writes them for a label (`actor_header_`, `sprite_frame_`, `code_list_`, `dialogstring_`), and `func_`, `sub_`, `unk_`, `data_`, `label_`, `table_`, `words_`, `bytes_`, `chunk_`. A name with words of its own that keeps its address (`gv_npc_lisa_text_01D4D0`, `door_script_01A3F0`) is a name of its own: it counts as named and passes the name test of Documented. `audit --unnamed` still lists such names (core guide 04, "Mapped, accuracy, named"; guide 14, "Names").
+Run: `npm run metrics <game> <region>`. Expect: Named up by your names that keep their address; a code part with such a name now names its labels.
+
+## 2026-12-29 · metrics
 Named counts code labels inside an explained data part (N3, User decision 2026-12-29): a code label with a generated name that starts inside a part whose type is not `Code` counts as named when the part's own label has a name of its own and a note above the floor, as script code embedded in script data (iog). Named only: Documented still asks that code for its own name, note and comments.
 Run: `npm run metrics <game> <region>`. Expect: Named up by the code labels inside your explained script data.
 

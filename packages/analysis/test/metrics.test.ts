@@ -10,6 +10,7 @@ import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
+import { generatedKinds, generatedName, kindsOfType } from '../src/metrics/generated.ts';
 import { commentProblem, measureDocumented, namedInCodePart, namedInDataPart, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
@@ -934,5 +935,45 @@ describe('raw blocks with references inside', () => {
         const again = buildMap(input({ blocks: { g: { sine_table: { start: 0x100, end: 0x200, type: 'Word' } } }, explainedArrays: new Set(['sine_table']) }));
         assert.equal(again.arrays, 0);
         assert.equal(again.rawBlocks.length, 0);
+    });
+});
+
+describe('generated names (N4)', () => {
+    test('a kind core writes for a type: lower case, - as _, no marks or bank, a pointer sign adds _list', () => {
+        assert.deepEqual(kindsOfType('actor-header'), ['actor_header']);
+        assert.deepEqual(kindsOfType('~SpriteFrame!'), ['spriteframe']);
+        assert.deepEqual(kindsOfType('&Code$2'), ['code', 'code_list']);
+        assert.deepEqual(kindsOfType('&&anim-def'), ['anim_def', 'anim_def_list_list']);
+        assert.deepEqual(kindsOfType('Branch'), ['loc']);
+        assert.deepEqual(kindsOfType('frame-def[4]'), ['frame_def']);
+    });
+
+    test('a name is generated only when it is a kind of the tools or of the game and an address', () => {
+        const kinds = generatedKinds({ types: ['Code', '&anim-def', 'map-meta-cmd'], structs: { 'sprite-frame': { types: ['Byte', '@actor-header'] } }, strings: { DialogString: {} }, fileTypes: { Packed: { struct: 'room-head' } }, copdef: { Spawn: { parts: ['&thinker-def', 'Byte'] } } });
+        const gen = generatedName(kinds, new Set(['spm_prison']));
+        for (const name of ['code_0A1234', 'loc_0A1240', 'binary_000000', 'word_0A1240', 'anim_def_list_01D4D0', 'map_meta_cmd_02F000', 'sprite_frame_05A1B2', 'actor_header_05A1C0', 'dialogstring_01D4D0',
+            'packed_1A0000', 'room_head_1A0000', 'thinker_def_0BF000', 'func_09F69F', 'sub_0AFD26', 'chunk_008000', 'spm_prison_code_1A0010'])
+            assert.equal(gen(name), true, name);
+        // words of its own that keep the address, the shape of guide 14; and names without an address
+        for (const name of ['gv_npc_lisa_text_01D4D0', 'door_script_01A3F0', 'choice_table_0A0000', 'spm_prison_other_1A0010', 'ReadPad', 'code_0A123', 'code_0a1234', 'sprite_frames'])
+            assert.equal(gen(name), false, name);
+        // without kinds, the shape alone, as before
+        assert.equal(generatedName()('gv_npc_lisa_text_01D4D0'), true);
+    });
+
+    test('Named and Documented take the kinds: a name of its own that keeps its address counts', () => {
+        const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
+        const asm = ['door_script_000000 [\n  #$0001   ;00\n]', 'word_000010 [\n  #$0001   ;00\n]', 'code_000020 {\n    NOP ; {32}\n}', 'loc_000030 {\n    NOP ; {48}\n}'].join('\n\n') + '\n';
+        const e = evidence(asm, { door_script_000000: [0, 32, 'Word'], code_000020: [32, 64, 'Code'] });
+        const gen = generatedName(generatedKinds({ types: ['Word', 'Code'] }));
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { door_script_000000: note, code_000020: note }, blockNotes: {}, generated: gen });
+        assert.equal(d.explained('door_script_000000'), true);
+        assert.ok(!d.undocumented.some(p => p.name === 'door_script_000000'));
+        assert.ok(d.undocumented.some(p => p.name === 'code_000020' && /no name of its own/.test(p.why)));
+        // the record of door_script_000000 counts as named through it (N2); with AUTO_LABEL the part counted as unnamed
+        assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, p => !gen(p), d.explained, gen)], ['chunk\nword_000010']);
+        assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, p => !/_[0-9A-F]{6}$/.test(p))], []);
+        // a code part with a generated name names nothing (terranigma-F9)
+        assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree, gen)], []);
     });
 });
