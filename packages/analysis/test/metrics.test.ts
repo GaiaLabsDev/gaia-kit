@@ -987,12 +987,20 @@ describe('generated names (N4)', () => {
         assert.deepEqual(kindsOfType('frame-def[4]'), ['frame_def']);
     });
 
-    test('core\'s own types are kinds, all of them, and only chunk is listed by hand', () => {
+    test('core\'s own types are kinds, all of them, and only chunk and the placeholder words are listed by hand', () => {
         const kinds = generatedKinds();
         for (const k of ['byte', 'word', 'offset', 'address', 'binary', 'code', 'loc', 'location', 'bitmap', 'tilemap', 'tileset', 'palette', 'sound', 'music', 'soundprogram', 'sound_program', 'meta17', 'spritemap', 'input', 'filler', 'assembly', 'patch', 'transform', 'chunk'])
             assert.ok(kinds.has(k), k);
-        assert.deepEqual(HAND_KINDS, ['chunk']);
+        assert.deepEqual(HAND_KINDS, ['chunk', 'func', 'sub', 'unk', 'data', 'label', 'lbl', 'loc']);
         for (const t of CORE_TYPES) assert.ok(kindsOfType(t).every(k => kinds.has(k)), t);
+    });
+
+    test('placeholder words of tools and older maps are generated, unk also with a number; words around them are not', () => {
+        const gen = generatedName(generatedKinds());
+        for (const name of ['func_0A1234', 'sub_0A1234', 'unk_0A1234', 'unk18_0A1234', 'unk36_list_0FD000', 'data_0A1234', 'label_0A1234', 'lbl_0A1234', 'loc_0A1234'])
+            assert.equal(gen(name), true, name);
+        for (const name of ['dm_func_0A1234', 'func_table_0A1234', 'unknown_0A1234', 'data_table_0A1234', 'sub_menu_0A1234'])
+            assert.equal(gen(name), false, name);
     });
 
     test('a list form is generated whatever its word: a list carries unknown information', () => {
@@ -1012,8 +1020,8 @@ describe('generated names (N4)', () => {
             'packed_1A0000', 'room_head_1A0000', 'thinker_def_0BF000', 'chunk_008000', 'spm_prison_code_1A0010', 'tilemap_1A0000', 'sound_program_1A0000'])
             assert.equal(gen(name), true, name);
         // words of its own that keep the address, the shape of guide 14; and names without an address
-        // words that only say "something is here" are no type: no hand list for them (User decision 2026-12-29)
-        for (const name of ['func_09F69F', 'sub_0AFD26', 'addr_0A0000', 'anim_0A0000', 'gv_npc_lisa_text_01D4D0', 'door_script_01A3F0', 'choice_table_0A0000', 'spm_prison_other_1A0010', 'ReadPad', 'code_0A123', 'code_0a1234', 'sprite_frames'])
+        // words that are no type and no placeholder of the hand list count (User decisions 2026-12-29)
+        for (const name of ['addr_0A0000', 'anim_0A0000', 'gv_npc_lisa_text_01D4D0', 'door_script_01A3F0', 'choice_table_0A0000', 'spm_prison_other_1A0010', 'ReadPad', 'code_0A123', 'code_0a1234', 'sprite_frames'])
             assert.equal(gen(name), false, name);
         // without kinds, the shape alone, as before
         assert.equal(generatedName()('gv_npc_lisa_text_01D4D0'), true);
