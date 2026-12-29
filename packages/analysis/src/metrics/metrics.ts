@@ -21,7 +21,7 @@ import { matchUnits, portSide } from '../port/port.ts';
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 import type { Finding, Unverified } from './evidence.ts';
-import { measureDocumented, namedInCodePart, namedThroughParent } from './documented.ts';
+import { measureDocumented, namedInCodePart, namedInDataPart } from './documented.ts';
 import type { DocumentedCount, DocumentedPlace } from './documented.ts';
 import { checkFiles } from './files.ts';
 import { buildMap, hasStarted, isFiller, RAW_ARRAY_MIN, readMapInput } from './map.ts';
@@ -49,7 +49,7 @@ const RAW_BLOCKS_MAX = 100;
 
 export interface GroupMetrics {
     bytes: number; mapped: number; verified: number;
-    /** Top-level labels with a name of their own, or a leaf of an explained data table (blazer-F4), of all */
+    /** Top-level labels with a name of their own, or that count as named through their part (documented.ts: namedInDataPart, namedInCodePart), of all */
     named: number; of: number;
     /** Routines (top-level code labels) with a part note, of all */
     noted: number; routines: number;
@@ -388,9 +388,9 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
 
     // ---- names and notes. Labels inside a file of files.json are the game's data format, not something to name
     const assets = new Set(map.entries.filter(e => e.source === 'file').map(e => e.name)), blockGroup = new Map(map.entries.filter(e => e.source === 'part').map(e => [e.owner, e.group]));
-    // blazer-F4: a leaf of an explained data table counts as named through the table
+    // N2: a data label with a generated name inside a data part whose own label has a name of its own counts as named (no note asked)
     // terranigma-F9: a label with a generated name inside a code part whose own label has a name of its own counts as named
-    const through = namedThroughParent(map, evidence.units, tree, documented.explained);
+    const through = namedInDataPart(map, evidence.units, tree, part => !AUTO_LABEL.test(part));
     for (const key of namedInCodePart(map, evidence.units, tree)) through.add(key);
     const named = { labels: 0, of: 0 }, described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
     for (const [block] of blockGroup) { described.ofBlocks++; if (blockNotes[block] !== undefined) described.blocks++; }

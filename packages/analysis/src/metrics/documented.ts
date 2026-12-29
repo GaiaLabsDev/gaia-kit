@@ -16,8 +16,8 @@
  * Block notes of blocks.json and notes on sub-labels count nothing. The metric measures that the explaining was done,
  * never that it is right: that is what Accuracy and reviews are for.
  *
- * `namedThroughParent` gives Named (metrics.ts) the leaves of explained tables, which count as named (blazer-F4) and documented.
- * `namedInCodePart` gives it the labels inside a code part with a name of its own (terranigma-F9), for Named only.
+ * `namedThroughParent` gives Documented the leaves of explained tables (blazer-F4). For Named (metrics.ts) `namedInDataPart` gives the
+ * records inside a data part with a name of its own (N2), `namedInCodePart` the labels inside a code part with a name of its own (terranigma-F9).
  */
 import type { AsmTree } from '../lib/asm-index.ts';
 import { AUTO_LABEL } from '../lib/asm-index.ts';
@@ -182,8 +182,7 @@ export function unrolledInstructions(body: readonly string[]): number {
  * this rule itself, and it needs its own name and note. Applied once, after the other rules.
  *
  * Strict: a parent passes on its own. A unit that counts through a parent is never the parent of another. Named does not
- * change with these two rules: only leaves of explained tables (blazer-F4) and labels inside a named code part
- * (terranigma-F9, `namedInCodePart`) count as named through a parent.
+ * change with these rules: it has its own (`namedInDataPart`, `namedInCodePart`).
  */
 export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [] }: DocumentedInput): DocumentedResult {
     const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
@@ -363,6 +362,31 @@ export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], 
         if (seen.get(part)) named.add(key);
     }
     return named;
+}
+
+/**
+ * Named (User decision N2, 2026-12-29): the top-level labels with a generated name that count as named through the
+ * data part they lie in, as `<asm file>\n<label>`. Such a label starts inside a part of blocks.json whose type is not
+ * `Code` (its offset lies in [start, end) of the part), is not the part's own label, is no code label, and the part's own
+ * label has a name of its own (`named`). No note is asked (N2): the part's name says what its records are. Documented keeps
+ * blazer-F4 (`namedThroughParent`: a name and a note above the floor).
+ */
+export function namedInDataPart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, named: (part: string) => boolean): Set<string> {
+    const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
+    for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type !== 'Code') partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
+    const startOf = new Map<string, number>();
+    for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
+    const out = new Set<string>(), seen = new Map<string, boolean>();
+    for (const file of tree.files.values()) for (const u of file.units) {
+        if (u.kind === 'code' || !AUTO_LABEL.test(u.label)) continue;
+        const key = `${file.name}\n${u.label}`, at = startOf.get(key);
+        if (at === undefined || at >= size || partAt[at] < 0) continue;
+        const part = map.entries[partAt[at]].name;
+        if (part === u.label) continue;
+        if (!seen.has(part)) seen.set(part, named(part));
+        if (seen.get(part)) out.add(key);
+    }
+    return out;
 }
 
 /**

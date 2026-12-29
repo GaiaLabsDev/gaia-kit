@@ -10,7 +10,7 @@ import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeText, TRACE } from '../src/metrics/evidence.ts';
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
-import { commentProblem, measureDocumented, namedInCodePart, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
+import { commentProblem, measureDocumented, namedInCodePart, namedInDataPart, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import { extractTypes } from '../src/metrics/extract-types.ts';
@@ -716,6 +716,20 @@ describe('Documented', () => {
         // and documented through it: Steps, word_000010 and Main pass, and code_000070 in Main's span (blazer-F5); the leaves of Plain and Thin and the data label in Main do not
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'Thin', 'word_000030', 'word_000050', 'word_000068']);
         assert.deepEqual(d.count.missing.name, 3, 'word_000010 is not missing a name');
+    });
+
+    test('N2: a data label with a generated name inside a data part with a name of its own counts as named, with no note asked', () => {
+        const asm = ['Steps [\n  &word_000010   ;00\n]', 'word_000010 [\n  #$0001   ;00\n]', 'Plain [\n  &word_000030   ;00\n]', 'word_000030 [\n  #$0001   ;00\n]',
+            'word_000040 [\n  &word_000050   ;00\n]', 'word_000050 [\n  #$0001   ;00\n]', 'Main {\n    NOP ; {96}\n}', 'word_000068 [\n  #$0001   ;00\n]', 'code_000038 {\n    NOP ; {56}\n}'].join('\n\n') + '\n';
+        const e = evidence(asm, { Steps: [0, 32, '&Word'], Plain: [32, 64, '&Word'], word_000040: [64, 96, '&Word'], Main: [96, 128, 'Code'] });
+        const named = (part: string) => !/_[0-9A-F]{6}$/.test(part);
+        // Steps has a note, Plain none: both name their leaves. word_000040 is a part with a generated name, Main a code part
+        // (terranigma-F9), and code_000038 a code label in Plain, which a name alone does not name
+        assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, named)].sort(), ['chunk\nword_000010', 'chunk\nword_000030']);
+        // Documented keeps blazer-F4: only the leaf of the noted table counts through it
+        const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Steps: note, Main: note }, blockNotes: {} });
+        assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], ['chunk\nword_000010']);
+        assert.ok(d.undocumented.some(p => p.name === 'word_000030'));
     });
 
     test('terranigma-F9: a label with a generated name inside a code part with a name of its own counts as named through it', () => {

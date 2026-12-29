@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-29 · metrics
+Named counts the records inside a named data part by the part's name alone (N2, User decision 2026-12-29): a label with a generated name, no code label, that starts inside a part of blocks.json whose type is not `Code` counts as named when the part's own label has a name of its own. The note above the floor is no longer asked for Named; Documented still asks it for such a leaf (blazer-F4). So for tables the lever for Named is the name of the part (core guide 04, "Mapped, accuracy, named").
+Run: `npm run metrics <game> <region>`. Expect: Named up by the records of your named data parts that have no note yet; Documented unchanged.
+
 ## 2026-12-29 · terranigma-F8, rs1-F7, terranigma-F10 · merge, review
 `merge` refuses a spec whose note or comment holds the path a shell puts in place of `$0` (`/usr/bin/bash000` for `$0000`), and so does `review --verified`: inside double quotes (`node -e "..."`) bash eats every `$` name, and the note loses its addresses without a word. Write notes in a `.json` spec file or a `.mjs` script. Core guide 14, "Notes". Guide 04 also says to read the filler list of `npm run metrics` before a commit with a `Checked filler:` note: a trace may have read a byte of it.
 Run: `git grep -n /usr/bin/ -- local/<game>/notes local/<game>/db-*` in gaia-games. Expect: nothing; repair each note it finds with `merge` (its $ signs are gone too).
