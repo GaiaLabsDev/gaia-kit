@@ -18,7 +18,7 @@ import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import { extractTypes } from '../src/metrics/extract-types.ts';
 import type { MapInput } from '../src/metrics/map.ts';
-import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, sameRoutines, typeSizer } from '../src/metrics/metrics.ts';
+import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, sameRoutines, typeSizer, unnamedByPart } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
 import { applyNames } from '../src/notes/names.ts';
 import { enteredOffsets, executedRanges, readRanges, runTrace } from '../src/metrics/trace.ts';
@@ -495,6 +495,20 @@ describe('a whole region', () => {
         assert.deepEqual(lines({ ...r, unreferenced: { ...r.unreferenced, places: 150 } }, 1).at(-1), '    ... 149 more (the report keeps the first 2; --top=N shows up to those)');
     }));
 
+    test('brainlord-F18: --unnamed lists exactly the labels Named counts as unnamed, by part', () => withGame({ g: { a: { parts: { code_008000: { start: 0, end: 0x20, type: 'Code' }, lost: { start: 0x20, end: 0x28, type: 'Byte' }, rest: { start: 0x28, end: 0x7FC0, type: 'Pad' } } } } }, async ({ load }) => {
+        const r = await measureRegion(await load()), n = r.documented.named, parts = r.lists.unnamed ?? [];
+        assert.ok(n.of > n.labels, 'the made-up game has unnamed labels');
+        assert.equal(parts.reduce((sum, p) => sum + p.labels, 0), n.of - n.labels, 'the groups add up to what Named counts as unnamed');
+        assert.equal(n.parts, parts.length);
+        assert.equal(parts[0].name, 'code_008000');
+        const plain = printMetrics(r), listed = printMetrics(r, 1, { unnamed: true });
+        assert.ok(plain.some(l => l.startsWith('  Named ') && l.endsWith(`the ${n.of - n.labels} unnamed lie in ${n.parts} part(s), --unnamed lists them`)));
+        assert.ok(!plain.some(l => l.startsWith('  Unnamed, by part')), 'only with --unnamed');
+        const at = listed.findIndex(l => l.startsWith('  Unnamed, by part'));
+        assert.match(listed[at + 1], /^    code_008000 \(000000\): \d+ unnamed, \d+ refs?; code_/);
+        if (parts.length > 1) assert.equal(listed[at + 2], `    ... ${parts.length - 1} more (--top=N, --json=<path>)`);
+    }));
+
     test('one Code part: all mapped, next to nothing verified', () => withGame({ g: { all: { start: 0, end: 0x7FC0, type: 'Code' } } }, async ({ folder, load, extract }) => {
         const r = await measureRegion(await load(), { test: 'pass', folder: 'abc' });
         assert.equal(r.mapped.bytes, 0x8000);
@@ -754,6 +768,22 @@ describe('Documented', () => {
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Other: note }, blockNotes: {} });
         assert.ok(d.undocumented.some(p => p.name === 'code_000010'));
         assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0, base: 0 });
+    });
+
+    test('brainlord-F18: the unnamed labels, grouped by the part that holds them, the most first, with the most referenced as examples', () => {
+        const asm = ['code_000000 {\n    JSR $&code_000010 ; {0}\n    JSR $&code_000018 ; {3}\n    JSR $&code_000018 ; {6}\n    RTS ; {9}\n}', 'code_000010 {\n    NOP ; {16}\n}', 'code_000018 {\n    NOP ; {24}\n}',
+            'Main {\n    NOP ; {32}\n}', 'code_000030 {\n    NOP ; {48}\n}', 'word_000040 [\n  #$0001   ;00\n]', 'Table [\n  &word_000058   ;00\n]', 'word_000058 [\n  #$0001   ;00\n]'].join('\n\n') + '\n';
+        const e = evidence(asm, { code_000000: [0, 32, 'Code'], Main: [32, 64, 'Code'], word_000040: [64, 80, 'Word'], Table: [80, 96, '&Word'] });
+        const gen = (l: string) => /_[0-9A-F]{6}$/.test(l), through = new Set([...namedInCodePart(e.map, e.units, e.tree), ...namedInDataPart(e.map, e.units, e.tree, p => !gen(p))]);
+        const unnamed = [...e.tree.files.values()].flatMap(f => f.units.filter(u => gen(u.label) && !through.has(`${f.name}\n${u.label}`)).map(u => ({ file: f.name, label: u.label })));
+        // code_000030 lies in Main and word_000058 in Table, both named: they count as named. The part code_000000 holds
+        // itself and the two it calls; word_000040 is a part of its own
+        assert.deepEqual(unnamedByPart(e.map, e.units, e.tree, unnamed), [
+            { name: 'code_000000', at: 0, labels: 3, refs: 3, examples: ['code_000018', 'code_000010', 'code_000000'] },
+            { name: 'word_000040', at: 64, labels: 1, refs: 0, examples: ['word_000040'] },
+        ]);
+        // a label in no part is listed under its asm file
+        assert.deepEqual(unnamedByPart(e.map, e.units.filter(u => u.label !== 'word_000040'), e.tree, [{ file: 'chunk', label: 'word_000040' }]), [{ name: 'chunk', labels: 1, refs: 0, examples: ['word_000040'] }]);
     });
 
     test('blazer-F5: a code piece of 6 instructions or fewer that only its fully documented parent reaches counts through it', () => {

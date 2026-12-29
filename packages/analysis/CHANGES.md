@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-29 · brainlord-F18 · metrics
+`npm run metrics <game> <region> -- --unnamed` lists the labels Named counts as unnamed, grouped by the part of blocks.json that holds them (the asm file when no part does), the part with the most first: its offset, how many, the references to them and the three most referenced (`--top=N` for more parts). It uses the count of Named, so the groups add up to its unnamed labels; `audit --unnamed` still lists every generated name, also those that count through their part. The Named line says in how many parts they lie. The report keeps the first 100 in `lists.unnamed` and the number in `documented.named.parts` (needs the gaia-games schema of the same date). Core guide 04, Named.
+Run: `npm run metrics <game> <region> -- --unnamed`. Expect: "Unnamed, by part" with the parts to name first; brainlord us on 2026-12-29: 193 labels in 72 parts, instrument_zone_04955E with 71.
+
 ## 2026-12-29 · iog-F12 · merge
 A part note stored in another bank file than the bank its file resolves to (`merge --check`: `stored in bank09 but <file> resolves to bank00`, gate warning `note-bank`) moves to the bank of its file when a `merge` spec gives it, also with the same text. Before, merge kept the old bank and wrote nothing, and `--prune` refused the key, because it is no orphan. merge prints `<file>: part note 'X' moves from bank09 to bank00, the bank of its file`, counts it as `~1`, and the dry run lists both bank files.
 Run: `npm run merge -- <spec.json> --dry-run` with `{ "<file>": { "partNotes": { "X": "<its text>" } } }` for each `note-bank` warning, then without `--dry-run`, then `merge --check`. Expect: the move line and `parts +0 ~1`; after it the error is gone.

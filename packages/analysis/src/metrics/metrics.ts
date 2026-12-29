@@ -45,6 +45,22 @@ export const METRICS_FORMAT = 2;
 /** Bytes of one cell of the map picture (`cells`), and the longest list of data without a reference in a report */
 export const CELL = 512;
 const UNREFERENCED_MAX = 100;
+/** Labels of each part that `lists.unnamed` names */
+const UNNAMED_EXAMPLES = 3;
+
+/** brainlord-F18: the top-level labels that Named counts as unnamed in one part, or in one asm file where no part holds them */
+export interface UnnamedPart {
+    /** The label of the part of blocks.json that holds them; the asm file when they lie in no part */
+    name: string;
+    /** ROM offset of the part; absent for an asm file */
+    at?: number;
+    /** How many labels of it Named counts as unnamed */
+    labels: number;
+    /** References from other units to those labels */
+    refs: number;
+    /** The most referenced of them, at most UNNAMED_EXAMPLES */
+    examples: string[];
+}
 /** The longest list of raw blocks in a report; `rawBlocks` has the totals */
 const RAW_BLOCKS_MAX = 100;
 
@@ -88,7 +104,8 @@ export interface MetricsReport {
     twin?: { with: string; bytes: number } | { with: string; skipped: string } | null;
     /** Format 2 adds the fields of DocumentedCount: `bytes` of `of` (mapped bytes without the header) are in documented units */
     documented: Partial<DocumentedCount> & {
-        named: { labels: number; of: number };
+        /** `parts`: the parts (or asm files) that hold the unnamed labels, `lists.unnamed` (brainlord-F18; absent before 2026-12-29) */
+        named: { labels: number; of: number; parts?: number };
         described: { blocks: number; ofBlocks: number; routines: number; ofRoutines: number };
         /** Bytes of typed parts and files with a current review record; `people` and `agents` add up to `bytes` */
         reviewed: { bytes: number; people: number; agents: number };
@@ -121,6 +138,8 @@ export interface MetricsReport {
         thinNotes?: DocumentedPlace[];
         /** Units that miss nothing but a name of their own */
         onlyName?: DocumentedPlace[];
+        /** brainlord-F18: the labels Named counts as unnamed, grouped by the part that holds them, the most first; `documented.named.parts` has the total. Reports before 2026-12-29 lack it */
+        unnamed?: UnnamedPart[];
     };
     unreferenced: { places: number; bytes: number };
     /** All units and files of `lists.unverified`, and their bytes. Reports before 2026-12-27 lack it */
@@ -440,7 +459,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     // terranigma-F9: a label with a generated name inside a code part whose own label has a name of its own counts as named
     const through = namedInDataPart(map, evidence.units, tree, part => !generated(part), documented.explained, generated);
     for (const key of namedInCodePart(map, evidence.units, tree, generated)) through.add(key);
-    const named = { labels: 0, of: 0 }, described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
+    const named: { labels: number; of: number; parts?: number } = { labels: 0, of: 0 }, unnamed: { file: string; label: string }[] = [], described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
     for (const [block] of blockGroup) { described.ofBlocks++; if (blockNotes[block] !== undefined) described.blocks++; }
     for (const file of tree.files.values()) {
         if (assets.has(file.name)) continue;
@@ -448,6 +467,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         for (const u of file.units) {
             named.of++; g.of++;
             if (!generated(u.label) || through.has(`${file.name}\n${u.label}`)) { named.labels++; g.named++; }
+            else unnamed.push({ file: file.name, label: u.label });
             if (u.kind !== 'code') continue;
             described.ofRoutines++; g.routines++;
             if (partNotes[u.label] !== undefined) { described.routines++; g.noted++; }
@@ -455,6 +475,8 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     }
     for (const e of map.entries) if (e.source === 'part' || e.source === 'file') { const g = group(e.group); g.parts++; if (reviews.has(e.name)) g.reviewed++; }
     for (const r of tree.refs) if (generated(r.to) && !assets.has(r.toFile) && labelTop(tree, r.to) !== r.fromLabel) group(blockGroup.get(r.toFile) ?? '').unnamedRefs++;
+    const unnamedParts = span('unnamed by part', () => unnamedByPart(map, evidence.units, tree, unnamed));
+    named.parts = unnamedParts.length;
 
     // ---- the region this one extends
     let agreement: MetricsReport['agreement'] = null, conflicts: { name: string; why: string }[] = [];
@@ -487,6 +509,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             mixedFillers: map.mixed,
             ...(map.fillerChecks.length ? { fillerChecks: map.fillerChecks } : {}),
             undocumented: documented.undocumented, thinNotes: documented.thinNotes, onlyName: documented.onlyName,
+            unnamed: unnamedParts.slice(0, UNREFERENCED_MAX),
         },
         unreferenced: { places: evidence.unreferenced.length, bytes: evidence.unreferenced.reduce((n, f) => n + f.bytes, 0) },
         unverified: { places: unverified.length, bytes: unverified.reduce((n, f) => n + f.bytes, 0) },
@@ -559,6 +582,35 @@ export function milestoneOfRegion(project: Project, report: MetricsReport, more:
 
 const labelTop = (tree: AsmTree, label: string) => tree.labels.get(label)?.top;
 
+/**
+ * brainlord-F18: the labels Named counts as unnamed (`unnamed`, as `<asm file>` and label), grouped by the part of blocks.json
+ * whose range holds the start of each (any type, also its own label), else by their asm file. The most labels first, then
+ * the most references from other units. The labels of all groups add up to the unnamed labels of Named.
+ */
+export function unnamedByPart(map: RomMap, units: readonly { file: string; label: string; start: number }[], tree: AsmTree, unnamed: readonly { file: string; label: string }[]): UnnamedPart[] {
+    const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
+    for (const [i, e] of map.entries.entries()) if (e.source === 'part') partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
+    const startOf = new Map<string, number>();
+    for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
+    const wanted = new Set(unnamed.map(u => `${u.file}\n${u.label}`)), refs = new Map<string, number>();
+    for (const r of tree.refs) {
+        const top = labelTop(tree, r.to) ?? r.to, key = `${r.toFile}\n${top}`;
+        if (top !== r.fromLabel && wanted.has(key)) refs.set(key, (refs.get(key) ?? 0) + 1);
+    }
+    const groups = new Map<string, { part: UnnamedPart; labels: { label: string; refs: number }[] }>();
+    for (const u of unnamed) {
+        const key = `${u.file}\n${u.label}`, at = startOf.get(key), index = at === undefined || at >= size ? -1 : partAt[at];
+        const name = index < 0 ? u.file : map.entries[index].name, id = index < 0 ? `file\n${name}` : `part\n${name}`;
+        const g = groups.get(id) ?? groups.set(id, { part: { name, ...(index < 0 ? {} : { at: map.entries[index].start }), labels: 0, refs: 0, examples: [] }, labels: [] }).get(id)!;
+        const n = refs.get(key) ?? 0;
+        g.part.labels++; g.part.refs += n; g.labels.push({ label: u.label, refs: n });
+    }
+    return [...groups.values()].map(({ part, labels }) => {
+        part.examples = labels.sort((a, b) => b.refs - a.refs).slice(0, UNNAMED_EXAMPLES).map(l => l.label);
+        return part;
+    }).sort((a, b) => b.labels - a.labels || b.refs - a.refs || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
 /** A share as people read it. Never "100.0 %" or "0.0 %" for what is only close to it */
 export function percent(part: number, of: number): string {
     if (of === 0) return '-';
@@ -580,14 +632,14 @@ export function milestoneLine(m: Milestone): string {
     return `  Milestone  ${milestoneTitle(m.reached)}${m.since ? ` since ${m.since}` : ''}${next ? `; next ${milestoneTitle(next.id)}: ${next.now}` : '; the ladder is done'}${m.unknown?.length ? ` (not known in this report: ${m.unknown.join(', ')})` : ''}`;
 }
 
-export function printMetrics(r: MetricsReport, top = 10): string[] {
+export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: boolean } = {}): string[] {
     const v = r.verified, d = r.documented, out = [
         `${r.game} ${r.region}: ${metricsLine(r)}`,
         ...(r.milestone ? [milestoneLine(r.milestone)] : []),
         `  Mapped     ${percent(r.mapped.bytes, r.mapped.of).padStart(7)}  ${r.mapped.bytes} of ${r.mapped.of} bytes have a type that says what they are; ${r.mapped.binary} are Binary${r.mapped.opaque ? `, ${r.mapped.opaque} in files whose type reads as Binary` : ''}${r.mapped.arrays ? `, ${r.mapped.arrays} in bare Byte or Word arrays of ${r.rawBlocks?.min ?? RAW_ARRAY_MIN} bytes or more` : ''}`,
         ...(r.rawBlocks?.count ? [`  Raw blocks ${String(r.rawBlocks.count).padStart(7)}  entries of ${r.rawBlocks.min} bytes or more that print as hex or as bare numbers, ${r.rawBlocks.bytes} bytes${r.rawBlocks.inner?.count ? `; ${r.rawBlocks.inner.count} of them have ${r.rawBlocks.inner.refs} references inside` : ''}. A finished region has none`] : []),
         `  Accuracy   ${percent(v.bytes, accuracyBase(r)).padStart(7)}  of those${r.mapped.opaque || r.mapped.arrays ? ' and the opaque files and bare arrays, which count as not verified' : ''}: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review${v.byTwin ? `, ${v.byTwin} by the twin in ${(r.twin as { with: string }).with}` : ''}; ${v.disputed} disputed`,
-        `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels`,
+        `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels${d.named.parts ? `; the ${d.named.of - d.named.labels} unnamed lie in ${d.named.parts} part(s), --unnamed lists them` : ''}`,
         `  Described  ${percent(d.described.routines, d.described.ofRoutines).padStart(7)}  ${d.described.routines} of ${d.described.ofRoutines} routines have a note, and ${d.described.blocks} of ${d.described.ofBlocks} blocks`,
         `  Reviewed   ${percent(d.reviewed.bytes, r.mapped.bytes).padStart(7)}  ${d.reviewed.people} bytes by people, ${d.reviewed.agents} by agents`,
     ];
@@ -631,12 +683,19 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
         list('Thin notes: only the note is below the floor', r.lists.thinNotes ?? [], d.thin);
         list('Only the name is missing, the most referenced first: a note above the floor and the comments are there, a rename documents them', r.lists.onlyName ?? [], d.onlyName ?? 0);
     }
+    // brainlord-F18: only with --unnamed, the line of Named says how many there are
+    if (options.unnamed && d.named.parts) {
+        const parts = r.lists.unnamed ?? [], shown = parts.slice(0, top);
+        out.push(`  Unnamed, by part, the most first: ${d.named.of - d.named.labels} labels in ${d.named.parts} part(s). A name of its own for a part names every label in it when it is a Code part (terranigma-F9), and the data labels in a data part (N2); code labels in a data part also need its note above the floor (N3)`);
+        for (const p of shown) out.push(`    ${p.name}${p.at === undefined ? ' (asm file, in no part)' : ` (${p.at.toString(16).toUpperCase().padStart(6, '0')})`}: ${p.labels} unnamed, ${p.refs} ref${p.refs === 1 ? '' : 's'}; ${p.examples.join(', ')}${p.labels > p.examples.length ? ', ...' : ''}`);
+        if (d.named.parts > shown.length) out.push(`    ... ${d.named.parts - shown.length} more (${parts.length < d.named.parts ? `the report keeps the first ${parts.length}; --top=N shows up to those` : '--top=N, --json=<path>'})`);
+    }
     return out;
 }
 
-export async function runMetrics(project: Project, options: MeasureOptions & { json?: string; top?: number }): Promise<boolean> {
+export async function runMetrics(project: Project, options: MeasureOptions & { json?: string; top?: number; unnamed?: boolean }): Promise<boolean> {
     const report = await measureRegion(project, options);
-    console.log(printMetrics(report, options.top).join('\n'));
+    console.log(printMetrics(report, options.top, { unnamed: options.unnamed }).join('\n'));
     if (options.json) {
         const path = resolve(options.json);
         mkdirSync(dirname(path), { recursive: true });
