@@ -45,6 +45,7 @@ Levels: group, scene (`""` for the whole group), name. The result is `extracted/
 | `pinnedOnly` | Files of this type are rebuilt only with `pinnedLayout` and left out otherwise. For filler that keeps unused space at its original place, so that the files after it stay where they are |
 | `view` | How a program can show files of this type, see [Views](#views) |
 | `isBlock`, `isPatch` | The types for blocks and patches |
+| `note` | What files of this type hold, who unpacks them and where they go, written once for all of them. Extraction and rebuild do not read it; Documented counts a file through it ([04](04-workflow-and-gates.md#documented), "Files of a documented file type"). Set it with `npm run json -- <spec.json> --game=<id> --region=<region>`: `{ "file": "fileTypes", "path": ["<type>", "note"], "set": "..." }` |
 
 Make a type per format, not per game area. A name such as `RoomMap` (`.rmap`) or `Metatiles` (`.mtl`) says more than `Binary`. The rebuild matches files by name and extension, so changing an extension needs a new extraction.
 

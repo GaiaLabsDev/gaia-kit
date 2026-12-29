@@ -181,6 +181,23 @@ describe('json: stringTypes', () => {
         try { assert.match(child.r.errors.join('\n'), /no structs.json of its own; it takes it from the region it extends/); } finally { child.cleanup(); }
     });
 
+    test('D2: a note on a file type is one more key, which the checks before the rebuild take', async () => {
+        const p = makeProject();
+        try {
+            writeFileSync(join(p.project.dbDir, 'fileTypes.json'), '{\n    "Packed": { "extension": "bin", "type": "Bitmap", "compressed": true }\n}\n');
+            const specPath = join(p.root, 'spec.json');
+            writeFileSync(specPath, JSON.stringify([{ file: 'fileTypes', path: ['Packed', 'note'], set: 'Tiles of one room, packed with the LZ codec; the room loader unpacks them into VRAM.' }]));
+            const project = { ...p.project, loadDb: async () => ({ fileTypes: {}, blocks: {}, transforms: {} }) as any };
+            const saved = [console.log, console.warn, console.error];
+            console.log = console.warn = console.error = () => {};
+            let r;
+            try { r = await applyJson(project, specPath); } finally { [console.log, console.warn, console.error] = saved; }
+            // no refusal of the key: the check goes on to the rebuild, which this project without a ROM cannot do
+            assert.doesNotMatch(r.errors.join('\n'), /note|shape|kind/);
+            assert.match(r.errors.join('\n'), /does not extract yet/);
+        } finally { p.cleanup(); }
+    });
+
     test('refuses a slot that does not exist or a bad character', async () => {
         const slot = (k: Key, value: unknown, table: Key[] = ['dictionaries', 'kanji1', 'entries']) => ({ file: 'stringTypes', path: ['DialogString', ...table, k], set: value });
         for (const [op, re] of [

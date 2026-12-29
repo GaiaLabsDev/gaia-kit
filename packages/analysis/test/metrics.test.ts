@@ -751,7 +751,7 @@ describe('Documented', () => {
         // Named only: Documented does not change, code_000010 still needs its own test or a parent's span
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Other: note }, blockNotes: {} });
         assert.ok(d.undocumented.some(p => p.name === 'code_000010'));
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0 });
     });
 
     test('blazer-F5: a code piece of 6 instructions or fewer that only its fully documented parent reaches counts through it', () => {
@@ -779,7 +779,7 @@ describe('Documented', () => {
         const e = evidence(asm, blocks);
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Thin_Far: 'Jumps to Main.' }, blockNotes: {} });
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Jump_U', 'Thin_Far', 'Three', 'Undoc']);
-        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0, parents: 0 });
+        assert.deepEqual(d.count.through, { pieces: 2, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0 });
         // with Undoc documented, Jump_U counts too
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Undoc: note }, blockNotes: {} }).count.through!.pieces, 4);
     });
@@ -798,7 +798,7 @@ describe('Documented', () => {
         // word_000050: nothing refers to it. word_000060: Table and code. word_000080: only word_000020, which counts through a parent itself.
         // word_000030 and word_000080 count all the same by brainlord-F15: only documented data reaches them
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'word_000040', 'word_000050', 'word_000060']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0, parents: 2 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 2, texts: 0, parents: 2, fileTypes: 0 });
         // Named does not change: none of them is a leaf of an explained table
         assert.deepEqual([...namedThroughParent(e.map, e.units, e.tree, d.explained)], []);
         // a record with a note of its own that fails the test stays undocumented, so that its note shows up to be repaired
@@ -823,7 +823,7 @@ describe('Documented', () => {
         });
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note, Main: note }, blockNotes: {} });
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Bare', 'Named', 'frame_def_000050', 'frame_def_000058', 'word_000068']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 1, texts: 0, parents: 2 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 1, texts: 0, parents: 2, fileTypes: 0 });
         // a frame with a note of its own that fails the floor stays, so that its note is repaired
         const thin = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note, Main: note, frame_def_000040: 'A frame.' }, blockNotes: {} });
         assert.ok(thin.undocumented.some(p => p.name === 'frame_def_000040'));
@@ -843,7 +843,7 @@ describe('Documented', () => {
         // text_000070: Main shows it. text_000098: Both shows it, a table without a note refers to it as well. text_000078: its
         // routine has a thin note. text_000088: only a table without a note. word_0000A0: a routine reads it, but it is no text
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['Plain', 'Thin', 'Words', 'text_000078', 'text_000088', 'word_0000A0']);
-        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 2, parents: 0 });
+        assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 2, parents: 0, fileTypes: 0 });
         // without the delimiters of the string types no unit is a text
         assert.equal(measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes, blockNotes: {} }).count.through!.texts, 0);
     });
@@ -864,7 +864,7 @@ describe('Documented', () => {
         // PieceText: a piece documented through Main shows it. PageText: a table documented on its own refers to it.
         // text_000078 and text_000098: the same, but generated names. ByThin: only a routine with a thin note. Noted: a thin note of its own
         assert.deepEqual(d.undocumented.map(p => p.name).sort(), ['ByThin', 'Noted', 'Thin', 'text_000078', 'text_000098']);
-        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2, parents: 0 });
+        assert.deepEqual(d.count.through, { pieces: 1, leaves: 0, records: 0, texts: 2, parents: 0, fileTypes: 0 });
     });
 
     test('a whole region: the report has Documented, its lists, and the line says it', () => withGame({ g: { a: { parts: { Main: { start: 0, end: 0x20, type: 'Code' }, rest: { start: 0x20, end: 0x7FC0, type: 'Pad' } } } } }, async ({ load }) => {
@@ -947,6 +947,30 @@ describe('Documented by part (D1)', () => {
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note }, blockNotes: { gfx: note } });
         assert.deepEqual(d.count.parts, { code: { bytes: 16, of: 16 }, data: { bytes: 0, of: 16 }, files: { bytes: 64, of: 96 } });
         assert.deepEqual([d.count.code, d.count.data, d.count.bytes, d.count.of], [{ bytes: 16, of: 16 }, { bytes: 64, of: 112 }, 80, 128]);
+    });
+});
+
+describe('files of a documented file type (D2)', () => {
+    test('a file counts through the note of its file type when a documented unit refers to it', () => {
+        const note = 'Reads the joypad twice per frame and keeps the buttons that were newly pressed since the last frame in a mask.';
+        const typeNote = 'Tiles of one room, packed with the LZ codec; the room loader unpacks them into VRAM before the room fades in.';
+        const asm = ['Main {\n    JSR $&Table ; {0}\n    RTS ; {3}\n}', 'Table [\n  &gfx_000040   ;00\n  &thin   ;00\n  &raw   ;00\n  &other   ;00\n]', 'Lost [\n  &lone   ;00\n]'].join('\n\n') + '\n';
+        const files = { gfx_000040: { start: 64, end: 96, type: 'Gfx' }, lone: { start: 96, end: 128, type: 'Gfx' }, thin: { start: 128, end: 160, type: 'Gfx' }, raw: { start: 160, end: 192, type: 'Packed' }, other: { start: 192, end: 224, type: 'Map' } };
+        const fileTypes = { Gfx: { type: 'Bitmap', note: typeNote }, Packed: { type: 'Bitmap', note: typeNote }, Map: { type: 'Tilemap', note: 'Room tiles.' } };
+        const e = evidence(asm, { Main: [0, 16, 'Code'], Table: [16, 32, '&Word'], Lost: [32, 48, '&Word'] }, {}, {}, { files: { g: { '': files } }, fileTypes });
+        const run = (types: Record<string, any>, blockNotes: Record<string, string> = { thin: 'A few tiles.' }) => measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Table: note }, blockNotes, fileTypes: types, referredBy: e.referredBy });
+        const d = run(fileTypes);
+        // gfx_000040: a generated name, no note of its own, its type has a note and the documented Table refers to it. lone: only
+        // Lost, which is not documented, refers to it. thin: a thin note of its own, to repair. other: the note of Map is thin
+        const undocumented = d.undocumented.map(p => p.name).sort();
+        assert.ok(!undocumented.includes('gfx_000040'));
+        for (const name of ['lone', 'thin', 'other']) assert.ok(undocumented.includes(name), name);
+        assert.equal(d.count.through!.fileTypes, 2, 'gfx_000040 and raw');
+        assert.deepEqual(d.count.parts!.files, { bytes: 64, of: 160 });
+        // a file type that reads as Binary is opaque: its files are not mapped, so not counted at all
+        assert.equal(run({ ...fileTypes, Packed: { type: 'Binary', note: typeNote } }).count.through!.fileTypes, 1);
+        // without notes on the file types nothing changes
+        assert.equal(run({}).count.through!.fileTypes, 0);
     });
 });
 

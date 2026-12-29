@@ -27,6 +27,7 @@ export type IsGenerated = (name: string) => boolean;
 const AUTO: IsGenerated = name => AUTO_LABEL.test(name);
 import { NOTE_WORDS, noteProblem, templateLeads } from '../audit/note-floor.ts';
 import type { EvidenceUnit } from './evidence.ts';
+import { isRawType } from './map.ts';
 import type { RomMap } from './map.ts';
 
 /** A routine of more than COMMENT_FROM instructions needs one commented instruction for each COMMENT_EVERY */
@@ -64,7 +65,9 @@ export interface DocumentedCount {
      *  table (blazer-F4), a record that only one explained table refers to (terranigma-F6), a text a documented routine shows (blazer-F10)
      *  or, with a name of its own, any documented unit refers to (blazer-R9), a record with a generated name that only documented data units reach
      *  (`parents`, brainlord-F15; absent in reports from before) */
-    through?: { pieces: number; leaves: number; records: number; texts: number; parents?: number };
+    through?: { pieces: number; leaves: number; records: number; texts: number; parents?: number;
+        /** D2: files of files.json that count through the note of their file type (absent before 2026-12-29) */
+        fileTypes?: number };
     /** The rule this report was measured with */
     rule: { noteWords: number; commentEvery: number; commentFrom: number };
 }
@@ -93,6 +96,10 @@ export interface DocumentedInput {
     comments?: { every: number; from: number };
     /** Unit or file name -> references to it (`Evidence.references`): orders the lists of undocumented units. Without it they are the largest first */
     references?: ReadonlyMap<string, number>;
+    /** fileTypes.json: the type each file type reads as, and its note (D2) */
+    fileTypes?: Readonly<Record<string, { type?: unknown; note?: unknown } | undefined>>;
+    /** Unit or file -> the units and files that refer to it (`Evidence.referredBy`): D2 needs it */
+    referredBy?: ReadonlyMap<string, ReadonlySet<string>>;
     /** Which names are generated (generated.ts, N4); without it any `kind_XXXXXX` */
     generated?: IsGenerated;
     /** The delimiters of the string types (` ~ | ...): a data unit whose label line opens a string with one is a text (blazer-F10) */
@@ -193,14 +200,14 @@ export function unrolledInstructions(body: readonly string[]): number {
  * Strict: a parent passes on its own. A unit that counts through a parent is never the parent of another. Named does not
  * change with these rules: it has its own (`namedInDataPart`, `namedInCodePart`).
  */
-export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [], generated = AUTO }: DocumentedInput): DocumentedResult {
+export function measureDocumented({ map, units, tree, partNotes, blockNotes, comments = { every: COMMENT_EVERY, from: COMMENT_FROM }, references, textDelimiters = [], generated = AUTO, fileTypes = {}, referredBy = new Map() }: DocumentedInput): DocumentedResult {
     const size = map.owner.length, unitAt = new Int32Array(size).fill(-1);
     for (const [i, u] of units.entries()) if (u.start >= 0) unitAt.fill(i, u.start, Math.min(u.end, size));
     const asm = new Map<string, { instructions: number; commented: number; body: string[] }>();
     for (const file of tree.files.values()) for (const u of file.units) asm.set(`${file.name}\n${u.label}`, u);
 
     // the narrowest unit of each mapped byte: a label of the asm, else its part, else its file
-    interface Place { index: number; name: string; at: number; bytes: number; code: boolean; file: boolean; asmKey: string | null }
+    interface Place { index: number; name: string; at: number; bytes: number; code: boolean; file: boolean; asmKey: string | null; type?: string }
     const places = new Map<string, Place>(), placeAt = new Int32Array(size).fill(-1), list: Place[] = [];
     for (let at = 0; at < size; at++) {
         const owner = map.owner[at];
@@ -208,7 +215,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         const entry = map.entries[owner - 1];
         if (entry.source === 'header') continue;
         let key: string, make: () => Place;
-        if (entry.source === 'file') { key = `file\n${entry.name}`; make = () => ({ index: list.length, name: entry.name, at, bytes: 0, code: false, file: true, asmKey: null }); }
+        if (entry.source === 'file') { key = `file\n${entry.name}`; make = () => ({ index: list.length, name: entry.name, at, bytes: 0, code: false, file: true, asmKey: null, type: entry.type }); }
         else if (unitAt[at] >= 0) { const u = units[unitAt[at]]; key = `unit\n${unitAt[at]}`; make = () => ({ index: list.length, name: u.label, at, bytes: 0, code: u.code, file: false, asmKey: `${u.file}\n${u.label}` }); }
         else { key = `entry\n${owner}`; make = () => ({ index: list.length, name: entry.name, at, bytes: 0, code: entry.type === 'Code', file: false, asmKey: null }); }
         let place = places.get(key);
@@ -239,7 +246,7 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     const explained = (part: string) => !generated(part) && noteCounts(own(partNotes, part) ?? own(blockNotes, wholeBlock(part)), part);
     const count: DocumentedCount = {
         bytes: 0, of: 0, units: 0, ofUnits: list.length, code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 }, parts: { code: { bytes: 0, of: 0 }, data: { bytes: 0, of: 0 }, files: { bytes: 0, of: 0 } },
-        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, through: { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0 }, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
+        missing: { name: 0, note: 0, thinNote: 0, comments: 0 }, thin: 0, onlyName: 0, through: { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0 }, rule: { noteWords: NOTE_WORDS, commentEvery: comments.every, commentFrom: comments.from },
     };
     // first each unit on its own, then the pieces whose parent passes on its own
     const good = new Uint8Array(list.length), undocumented: DocumentedPlace[] = [], thinNotes: DocumentedPlace[] = [], onlyName: DocumentedPlace[] = [];
@@ -315,6 +322,21 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         if (rules[i] !== undefined || p.asmKey === null || p.code || p.file || !missed[i].note || !missed[i].name || isText(i)) continue;
         const from = fromOf(i);
         if (from.length && from.every(at => at !== undefined && at !== i && !list[at].code && documentedBefore[at])) rules[i] = 'parents';
+    }
+    // D2: a file whose file type has a note above the floor, reads as no Binary, and that a documented unit refers to. A file
+    // with a thin note of its own stays: repair that note. Its own name does not matter
+    const typeCounts = new Map<string, boolean>(), unitNamed = new Map<string, number>();
+    const typeExplained = (type: string) => {
+        if (!typeCounts.has(type)) {
+            const t = Object.hasOwn(fileTypes, type) ? fileTypes[type] : undefined, note = t?.note;
+            typeCounts.set(type, !!t && !isRawType(String(t.type ?? '')) && typeof note === 'string' && !!note.trim() && noteProblem(note, type) === null);
+        }
+        return typeCounts.get(type)!;
+    };
+    for (const [i, p] of list.entries()) if (!p.file && !unitNamed.has(p.name)) unitNamed.set(p.name, i);
+    for (const [i, p] of list.entries()) {
+        if (rules[i] !== undefined || !p.file || missed[i].thin || p.type === undefined || !typeExplained(p.type)) continue;
+        if ([...referredBy.get(p.name) ?? []].some(from => { const at = unitNamed.get(from); return at !== undefined && rules[at] !== undefined; })) rules[i] = 'fileTypes';
     }
     for (const [i, p] of list.entries()) {
         const { why, thin } = missed[i], unnamed = missed[i].name;

@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-29 · metrics, json
+A file of files.json counts as documented through its file type (D2, User decision 2026-12-29): when the type in fileTypes.json has a `note` above the floor of a part note (15 words, 5 of their own, no placeholder; not compared by the "same 6 words" rule), reads as no `Binary`, and a documented unit (its table, its loader) refers to the file. The file needs no name or note of its own then; one with a thin note of its own stays undocumented. `json` sets the note: `{ "file": "fileTypes", "path": ["<type>", "note"], "set": "..." }`; core ignores it. `metrics` counts such files under "through a parent: ... files of a documented file type" (core guide 04, "Documented"; guide 10, "fileTypes.json").
+Run: `npm run json -- <spec.json> --game=<id> --region=<region>` with a note on your largest file type, then `npm run metrics <game> <region>`. Expect: the files of that type that a documented table or loader reaches leave the undocumented list; `by part:` files goes up.
+
 ## 2026-12-29 · metrics
 Documented is also shown in three parts (D1, User decision 2026-12-29; iog-F10): `npm run metrics` prints `by part: code N % (a of b bytes), data N % (...), files N % (...)` under the Documented line, and the report has `documented.parts` with `code`, `data` (without files) and `files`. The total and the gate line do not change.
 Run: `npm run metrics <game> <region>`. Expect: the `by part:` line; work on the part your plan is on.

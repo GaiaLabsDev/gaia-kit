@@ -319,7 +319,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
 
     // N4: a name is generated when it is a kind the tools write for this game and an address (generated.ts)
     const generated = generatedName(generatedKinds({ types: map.entries.map(e => e.type), structs: (project.structs ?? module.structs ?? {}) as any, strings: module.strings, fileTypes: module.fileTypes as any, copdef: copdef as any, memberTypes: module.memberTypes }), new Set(map.entries.filter(e => e.source === 'file').map(e => e.name)));
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained, extractTypes: byExtract, generated };
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained, extractTypes: byExtract, generated, fileTypes: (module.fileTypes ?? {}) as Record<string, { type?: unknown; note?: unknown }> };
 }
 
 /**
@@ -357,7 +357,7 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained, extractTypes: typedByExtract, generated } = await span('evidence', () => evidenceOf(project, options));
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained, extractTypes: typedByExtract, generated, fileTypes } = await span('evidence', () => evidenceOf(project, options));
     const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
     const unverified = span('unverified units', () => evidence.unverified());
 
@@ -366,7 +366,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     const group = (name: string) => groups[name] ??= { bytes: 0, mapped: 0, verified: 0, named: 0, of: 0, noted: 0, routines: 0, reviewed: 0, parts: 0, unnamedRefs: 0, documented: 0 };
     const reviewedBytes = { person: 0, agent: 0 }, cells: string[] = [];
     const blockNotes = loadNotes(project, 'blockNotes'), partNotes = loadNotes(project, 'partNotes');
-    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters, generated });
+    const documented = measureDocumented({ map, units: evidence.units, tree, partNotes, blockNotes, references: evidence.references, textDelimiters, generated, fileTypes, referredBy: evidence.referredBy });
     const recordOf = new Map([...reviews].map(([name, r]) => [name, r.kind]));
     // a types entry inside a part belongs to the review of the part
     const partOf = map.entries.map(e => e.source === 'types' ? map.entries.find(p => p.source === 'part' && p.start <= e.start && e.start < p.end)?.name ?? '' : e.name);
@@ -552,7 +552,7 @@ export function printMetrics(r: MetricsReport, top = 10): string[] {
         out.push(`  Documented ${percent(d.bytes ?? 0, d.of).padStart(7)}  ${d.units} of ${d.ofUnits} units: a name, a note of ${d.rule.noteWords} words or more, a comment for each ${d.rule.commentEvery} instructions in a routine of more than ${d.rule.commentFrom}${d.parts ? '' : `; code ${percent(d.code!.bytes, d.code!.of)}, data ${percent(d.data!.bytes, d.data!.of)}`}`,
             // D1 (iog-F10): code, data and files apart, so that files without notes do not hide how far the code is
             ...(d.parts ? [`             by part: ${(['code', 'data', 'files'] as const).map(k => `${k} ${percent(d.parts![k].bytes, d.parts![k].of)} (${d.parts![k].bytes} of ${d.parts![k].of} bytes)`).join(', ')}`] : []),
-            ...(d.through && Object.values(d.through).some(n => n) ? [`             through a parent: ${d.through.pieces} code pieces, ${d.through.leaves} table leaves, ${d.through.records} records of one table, ${d.through.texts} texts a documented unit shows${d.through.parents ? `, ${d.through.parents} records only documented data reaches` : ''}`] : []),
+            ...(d.through && Object.values(d.through).some(n => n) ? [`             through a parent: ${d.through.pieces} code pieces, ${d.through.leaves} table leaves, ${d.through.records} records of one table, ${d.through.texts} texts a documented unit shows${d.through.parents ? `, ${d.through.parents} records only documented data reaches` : ''}${d.through.fileTypes ? `, ${d.through.fileTypes} files of a documented file type` : ''}`] : []),
             `             missing: ${m.name} a name${d.onlyName ? ` (${d.onlyName} of them nothing else)` : ''}, ${m.note} a note, ${m.thinNote} a note above the floor, ${m.comments} comments. Says nothing about whether they are right`);
     }
     if (r.reads?.length) {

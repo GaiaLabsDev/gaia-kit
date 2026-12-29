@@ -83,6 +83,8 @@ export interface Evidence {
     inline: { calls: number; tables: number; unknown: string[] };
     /** Unit or file -> the references to it from other units: instructions and table entries, each one counted */
     references: Map<string, number>;
+    /** Unit or file -> the units and files whose instructions or entries refer to it (D2: a file that a documented unit reaches) */
+    referredBy: Map<string, Set<string>>;
     /** For each trace with read ranges, whether its reads count and the bytes that only they support */
     reads: TraceReadResult[];
     /**
@@ -436,8 +438,8 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     }
 
     // ---- typed data that nothing refers to, not even code that is not reached itself
-    const named = new Set<string>(), references = new Map<string, number>();
-    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) { named.add(to); references.set(to, (references.get(to) ?? 0) + 1); } } };
+    const named = new Set<string>(), references = new Map<string, number>(), referredBy = new Map<string, Set<string>>();
+    const note = (from: string, refs: Target[]) => { for (const r of refs) { const info = labels.get(r.label)!, to = assets.has(info.file) ? info.file : units[unitOf.get(info.top) ?? -1]?.label ?? info.top; if (to !== from) { named.add(to); references.set(to, (references.get(to) ?? 0) + 1); (referredBy.get(to) ?? referredBy.set(to, new Set()).get(to)!).add(from); } } };
     for (const u of units) note(u.asset ?? u.label, u.refs);
     for (const i of code.values()) note(units[i.unit].asset ?? units[i.unit].label, i.refs);
     for (const [at, table] of inlineTable) if (table >= 0 && units[table].label !== units[code.get(at)!.unit].label) { const to = units[table].label; named.add(to); references.set(to, (references.get(to) ?? 0) + 1); }
@@ -554,5 +556,5 @@ export function collectEvidence(input: EvidenceInput): Evidence {
     for (const list of [disputed, unfit]) list.sort((a, b) => a.at - b.at);
     unreferenced.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
     const inline = { calls: inlineTable.size, tables: new Set([...inlineTable.values()].filter(t => t >= 0)).size, unknown: unknownInline };
-    return { state, disputed, unfit, unreferenced, inline, reads, unverified, outsideCode: { bytes: outsideBytes, places: [...outside.values()].sort((a, b) => b.bytes - a.bytes) }, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references };
+    return { state, disputed, unfit, unreferenced, inline, reads, unverified, outsideCode: { bytes: outsideBytes, places: [...outside.values()].sort((a, b) => b.bytes - a.bytes) }, units: units.filter(u => !u.asset).map(({ label, file, start, end, code: isCodeUnit }) => ({ label, file, start, end, code: isCodeUnit })), references, referredBy };
 }
