@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-29)
 
 - `metrics --unnamed` lists the labels that Named counts as unnamed, grouped by the part that holds them, the largest first
 - A routine of a second region that `port` finds similar to the base routine of its name, with at least half of its bytes the same, counts as the same routine; the report lists them in `lists.similarToBase`
