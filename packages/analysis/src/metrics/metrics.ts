@@ -25,7 +25,8 @@ import { measureDocumented, namedThroughParent } from './documented.ts';
 import type { DocumentedCount, DocumentedPlace } from './documented.ts';
 import { checkFiles } from './files.ts';
 import { buildMap, hasStarted, isFiller, RAW_ARRAY_MIN, readMapInput } from './map.ts';
-import type { MapInput, RawBlock, RomMap } from './map.ts';
+import type { ExtractType, MapInput, RawBlock, RomMap } from './map.ts';
+import { extractTypes } from './extract-types.ts';
 import { currentReviews, readReviews } from './review.ts';
 import { inlineTablesPath, readInlineTables } from './inline-tables.ts';
 import { readTraces, traceFiles, tracesDir } from './trace.ts';
@@ -106,6 +107,8 @@ export interface MetricsReport {
         rawBlocks?: RawBlock[];
         /** Raw blocks with references inside, the most referenced first */
         rawInner?: InnerReferences[];
+        /** Every range the extract reads with another type than the map gives (extract-types.ts): `mappedOf` needs all of them. Reports before 2026-12-29 lack it */
+        extractTypes?: ExtractType[];
         /** Every bare array of RAW_ARRAY_MIN bytes or more that counts as mapped (explainedArrays): `mappedOf` needs all of them */
         explainedArrays?: string[];
         /** Filler with more than one byte value, which counts as Binary: those without a check that passes */
@@ -148,15 +151,15 @@ export function mixedFillers(map: RomMap, rom: Uint8Array): string[] {
  * The map of a region. With the ROM, filler that is no filler counts as Binary, unless its note names traces that show
  * nobody uses it (filler-check.ts); without the ROM (null) every filler is believed.
  */
-export function mapOf(project: Project, rom: Uint8Array | null, size = rom?.length, options: { traces?: string; explainedArrays?: ReadonlySet<string> } = {}): RomMap & { mixed: string[]; fillerChecks: FillerCheck[] } {
+export function mapOf(project: Project, rom: Uint8Array | null, size = rom?.length, options: { traces?: string; explainedArrays?: ReadonlySet<string>; extractTypes?: readonly ExtractType[] } = {}): RomMap & { mixed: string[]; fillerChecks: FillerCheck[] } {
     let input: MapInput;
     const length = size ?? romSizeOf(project);
-    if (project.game) input = readMapInput(project.game.folder, project.region, length, [], options.explainedArrays ?? []);
+    if (project.game) input = readMapInput(project.game.folder, project.region, length, [], options.explainedArrays ?? [], options.extractTypes ?? []);
     else {
         const read = (file: string) => readJson(join(project.dbDir, file)), names: number[] = [];
         if (existsSync(project.namesDir)) for (const f of readdirSync(project.namesDir)) if (f.endsWith('.json')) for (const at of Object.keys(readJson(join(project.namesDir, f)))) if (/^\d+$/.test(at)) names.push(Number(at));
         const config = read('config.json');
-        input = { memoryMode: project.memoryMode, size: length, blocks: read('blocks.json'), files: read('files.json'), types: read('types.json'), names, extendedHeader: config.developerId === 51, fileTypes: read('fileTypes.json'), explainedArrays: options.explainedArrays };
+        input = { memoryMode: project.memoryMode, size: length, blocks: read('blocks.json'), files: read('files.json'), types: read('types.json'), names, extendedHeader: config.developerId === 51, fileTypes: read('fileTypes.json'), explainedArrays: options.explainedArrays, extractTypes: options.extractTypes };
     }
     const map = buildMap(input), all = rom ? mixedFillers(map, rom) : [];
     let fillerChecks: FillerCheck[] = [];
@@ -186,8 +189,8 @@ function romSizeOf(project: Project): number {
 }
 
 /** `Mapped` of a region of a game folder, without a ROM: what CI compares a report with */
-export function mappedOf(gameFolder: string, region: string, report: { mapped: MetricsReport['mapped']; lists: Pick<MetricsReport['lists'], 'mixedFillers' | 'explainedArrays'> }): { bytes: number; binary: number; of: number; opaque: number; arrays: number } {
-    const { mapped, binary, opaque, arrays } = buildMap(readMapInput(gameFolder, region, report.mapped.of, report.lists.mixedFillers, report.lists.explainedArrays ?? []));
+export function mappedOf(gameFolder: string, region: string, report: { mapped: MetricsReport['mapped']; lists: Pick<MetricsReport['lists'], 'mixedFillers' | 'explainedArrays' | 'extractTypes'> }): { bytes: number; binary: number; of: number; opaque: number; arrays: number } {
+    const { mapped, binary, opaque, arrays } = buildMap(readMapInput(gameFolder, region, report.mapped.of, report.lists.mixedFillers, report.lists.explainedArrays ?? [], report.lists.extractTypes ?? []));
     return { bytes: mapped, binary, of: report.mapped.of, opaque, arrays };
 }
 
@@ -272,15 +275,19 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     // the evidence goes by address: without the tags every routine would count as not reached
     const lines = [...tree.files.values()].flatMap(f => f.units).filter(u => u.instructions > 0);
     if (lines.length && !lines.some(u => u.body.some(l => /;\s*\{\d+\}/.test(l)))) throw new Error(`${project.extracted}/ has no address tags: run ${project.commands.extractTagged}`);
-    const raw = span('build map', () => mapOf(project, rom, rom.length, options)), loRom = project.memoryMode === 'Lo';
+    const first = span('build map', () => mapOf(project, rom, rom.length, options)), loRom = project.memoryMode === 'Lo';
 
     const offsets = new Map<string, number>();
-    for (const e of raw.entries) if (e.source === 'part') offsets.set(e.name, e.start);
+    for (const e of first.entries) if (e.source === 'part') offsets.set(e.name, e.start);
     for (const [at, name] of Object.entries<string>((module.names ?? {}) as any)) if (/^\d+$/.test(at)) offsets.set(name, Number(at));
+    // what the extract reads with another type than the map gives counts by that type (extract-types.ts)
+    const targetTypes = Object.values((module.memberTypes ?? {}) as Record<string, { target?: string }>).flatMap(t => typeof t?.target === 'string' ? [t.target] : []);
+    const byExtract = span('extract types', () => extractTypes(tree, first, offsets, targetTypes));
+    const raw = byExtract.length ? span('build map', () => mapOf(project, rom, rom.length, { ...options, extractTypes: byExtract })) : first;
     // a bare array that is explained counts as mapped: it needs the extract, to see that nothing reads into it
     const inner = span('inner references', () => innerReferences(tree, raw, offsets)), read = new Set(inner.map(b => b.name));
     const explained = explainedArrays(raw, read, (module.names ?? {}) as Record<string, string>, loadNotes(project, 'partNotes'));
-    const map = explained.size ? span('build map', () => mapOf(project, rom, rom.length, { ...options, explainedArrays: explained })) : raw;
+    const map = explained.size ? span('build map', () => mapOf(project, rom, rom.length, { ...options, explainedArrays: explained, extractTypes: byExtract })) : raw;
     const opcodes = opcodeTable(core.snes.addressingModes as any), copdef = (module.copdef ?? {}) as Record<string, any>;
     const halting = new Set(Object.values(copdef).filter(d => d?.halt).map(d => Number(d.id)));
     const strings = Object.values((module.strings ?? {}) as Record<string, any>).filter(s => typeof s?.delimiter === 'string').map(s => ({ delimiter: s.delimiter as string, hexCommands: new Set(Object.keys(s.commands ?? {}).filter(c => /^[0-9A-F]{2}$/.test(c))) }));
@@ -309,7 +316,7 @@ export async function evidenceOf(project: Project, options: Pick<MeasureOptions,
     }));
     if (evidence.inline.unknown.length) console.warn(`Warning: ${relPath(project, inlineTablesPath(project))} names what is no routine in ${project.extracted}/: ${evidence.inline.unknown.join(', ')}. A call to it goes on into the next byte`);
 
-    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained };
+    return { rom, sha1, tree, map, evidence, reviews, traces: traces.files, executed: traces.executed, runs: traces.runs, textDelimiters: strings.map(s => s.delimiter), inner, explained, extractTypes: byExtract };
 }
 
 /**
@@ -347,7 +354,7 @@ export function markTwins(matches: readonly { entry: { start: number; end: numbe
 
 /** Measures one region: `evidenceOf`, counted */
 export async function measureRegion(project: Project, options: MeasureOptions = {}): Promise<MetricsReport> {
-    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained } = await span('evidence', () => evidenceOf(project, options));
+    const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, explained, extractTypes: typedByExtract } = await span('evidence', () => evidenceOf(project, options));
     const twin = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state));
     const unverified = span('unverified units', () => evidence.unverified());
 
@@ -425,6 +432,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
             unverified: unverified.slice(0, UNREFERENCED_MAX),
             rawBlocks: map.rawBlocks.slice(0, RAW_BLOCKS_MAX),
             rawInner: inner.slice(0, RAW_BLOCKS_MAX),
+            ...(typedByExtract.length ? { extractTypes: typedByExtract } : {}),
             ...(explained.size ? { explainedArrays: [...explained].sort() } : {}),
             mixedFillers: map.mixed,
             ...(map.fillerChecks.length ? { fillerChecks: map.fillerChecks } : {}),
