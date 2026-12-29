@@ -152,19 +152,29 @@ The changelog of a release is made from lines in the commit messages, and the we
 
 ```
 Change-core: `loadGameFolder` says which file of the folder it could not read
-Change-analysis: `port` no longer lists a part as missing when the other map has its name
+Change-analysis: fix: `port` no longer lists a part as missing when the other map has its name
+Change-core: **Changed:** `extract` writes the files of a region into `<region>/` instead of the root
 ```
 
 - The packages are `core`, `view` and `analysis`. A longer text goes on in the next line, indented.
-- Write for someone who uses the package and does not know this repository: what they can do now, or what no longer goes wrong. One sentence, without request ids, branch names or "User". Say `**Changed:**` first when they have to change something.
+- Write for someone who uses the package and does not know this repository: what they can do now, or what no longer goes wrong. One sentence, without request ids, branch names or "User".
+- **The start of the note sets the version** of the next release (`scripts/versions.mjs`):
+
+  | The note starts with | It is | Version |
+  |---|---|---|
+  | `fix:` | a repair: something that was meant to work and did not | patch (`1.2.0` → `1.2.1`) |
+  | `**Changed:**` | something people have to change in their code, patches or calls | major (`1.2.0` → `2.0.0`); minor below 1.0.0 |
+  | anything else | something new: a command, an option, a field, a clearer message | minor (`1.2.0` → `1.3.0`) |
+
+  So write `fix:` for every repair: a note without it counts as new and makes a minor release. The largest step of all notes since the last release wins. The changelog drops `fix:` ("fix: no crash on an empty bank" becomes "No crash on an empty bank") and keeps `**Changed:**`, which people need to see.
 - No line for tests, refactoring, rules for agents, or a repair of something that was never released.
 - Do not edit `CHANGELOG.md`: every branch would change the same place.
 
-`npm run release:notes` shows the notes since the last release, and the commits without one. `CHANGES.md` is something else: it tells mapping agents what to run again, also before a release. Many changes need both.
+`npm run release:notes` shows the notes since the last release, the version they give and why, and the commits without one. `npm run release:versions` lists only the versions, for every package; it changes nothing. `CHANGES.md` is something else: it tells mapping agents what to run again, also before a release. Many changes need both.
 
 ## Prepare a release
 
-For the packages here and the games of gaia-games. Mapping agents do not do this: they only write change notes. `npm start` here lists what is due: a region that passes the byte-exact test for the first time, 5 change notes, a note older than 14 days, or a text that is ready. You prepare the release when User asks for it. **User** decides that there is one, runs `npm run release`, merges, and approves it on npmjs.com.
+For the packages here and the games of gaia-games. Mapping agents do not do this: they only write change notes. `npm start` here lists what is due: a region that passes the byte-exact test for the first time, 5 change notes, a note older than 14 days, or a text that is ready. You prepare the release when User asks for it, and run it (User decision 2026-12-28): `npm run release` in your worktree, push `dev`, open the pull request to `main`. **User** merges it and approves the publish in GitHub (the environment `npm` of the workflow Publish); nothing is approved on npmjs.com any more. A mapping agent never releases.
 
 1. **Branch** in a worktree of the repository that holds it: `tools/release-<name>` from `dev`. In gaia-games this is the one task for which you change `games/<game>/CHANGELOG.md` and `README.md`.
 2. **Collect.** `npm run release:notes <name>` shows the notes, and how many commits have none. Read those too: `git log --reverse --no-merges --format=%s <commit of the last release>..dev -- <folder>`, where that commit is `git log -1 --format=%H dev -- releases/<name>.json`. For a game also read `metrics/<game>/<region>.json`, `regions/<region>/aliases.json` (`unreleased`), and what changed in `minCore`, `patches/` and `docs/`.
@@ -175,10 +185,13 @@ For the packages here and the games of gaia-games. Mapping agents do not do this
    - `**Changed:**` begins a line about what they have to do: renamed labels (how many, and that `aliases.json` lists them), another `minCore`, an export that works differently.
    - Leave out what the release adds itself: which region does not pass the byte-exact test yet.
    - Check every claim against the map or the code, not against the commit subject. "All" and "in full" need a number that says so.
+   - `npm run release:notes` and the release refuse words of the mapping work in that text (milestone ids such as `M4`, `audit`, `wrong` counts, request and feedback ids, `gate`), and the release stops on a warning of a test that the game's `metrics/<game>/<region>.warnings.json` does not have: that is the game agent's to repair or accept first.
 4. **Read the README** of the package or game, which npm shows. Its state must be true for this version; for a game compare the line `**State:**` with the metrics.
-5. **Propose the version:** patch for repairs; minor for anything new, and for renamed labels; major when people have to change their code or patches and nothing helps them do it. Below 1.0.0, minor stands for major too.
+5. **The version is computed** (User decision 2026-12-28), and `npm run release:versions <name>` prints it with the reason; propose that one. A package: from its change notes ([Change notes](#change-notes)). A game: from its milestones ("Versions" in the README of gaia-games): below 1.0.0 the minor is the milestone of the base region (M5 → 0.5.0), 1.0.0 at M9; from 1.0.0 a milestone reached in any region or a new region is minor, renamed labels major, anything else patch. A version never goes down. When you think the rule is wrong for this release, say so to User with the step you would take; User decides.
 6. **Check:** `npm run release:notes <name>` shows your text. In gaia-games also `npm run check`. Reports of a game whose README or changelog changed are outdated until they are measured again: the release does that by itself.
-7. **Commit** on the branch, and hand over to User: the text, the version, what you could not check, and the commands in their order. A package before the games that need it, in the order core, view, analysis. A game needs the published `@gaialabs/core`. Then as the README says: "Release" [here](README.md#release), "Release a game" in gaia-games.
+7. **Commit** on the branch, and tell User the text and the version, and what you could not check.
+8. **Release**, once User said yes to it: run `npm run release <name>` on your branch; it takes the computed version and prints why. Name a step (`patch`, `minor`, `major` or `x.y.z`) only when User chose another one: it then warns that it differs from the rule, and goes on. Run it in your worktree, never in the main checkout: while it runs it rewrites version files, `metrics/` and `releases/`, and rebuilds `packages/core/dist`, which the mapping agents and gaia-games use. This holds for `-- --dry-run` too. A package before the games that need it, in the order core, view, analysis; a game needs the published `@gaialabs/core`. Then push your branch as `dev` (`git push origin HEAD:dev`, which must be a fast-forward of `dev`) and open the pull request from `dev` to `main`, and check its "Release check". The steps are "Release" [here](README.md#release) and "Release a game" in gaia-games.
+9. **Hand over:** the pull request, and what User does: merge it, then in the run of Publish click **Review deployments**, tick `npm`, **Approve and deploy**. When npm refuses, the summary of the run names the `npm trust` command; that is User's to run. A game is published as `@gaialabs/<game>` (User decision 2026-12-29, before `@gaialabs/<game>-baserom`), and npm trusts no workflow for a package that does not exist yet: the first version of each game under that name is not published by Publish (its summary says `BY HAND`), but by User by hand, with the steps of "Once per package" in the README of gaia-games. Say so in the hand-over, with the version. Its version starts again from the milestones, as `npm run release:versions` shows.
 
 From `npm run release` until the merge to `main`, nothing may change in that folder: the report holds its Git ID, and any change makes it invalid. Tell User to let the mapping agent of that game pause for that time.
 
@@ -192,7 +205,7 @@ From `npm run release` until the merge to `main`, nothing may change in that fol
 | A game whose test passed before and fails now | Your change is wrong, or must be opt-in |
 | A question that only User can answer | Finish what does not depend on it, then ask that one question |
 
-**Only User** merges, pushes, tags, releases (`npm run release`), and builds or switches the main checkout.
+**Only User** merges, tags, changes npm or GitHub settings, approves a publish, and builds or switches the main checkout. You push only `dev` for a release that User said yes to ([Prepare a release](#prepare-a-release), step 8).
 
 ## Always
 

@@ -1,17 +1,55 @@
-# Merge into main: builds the packages with a new version and stages them on npm.
-# Nothing is public before User approves it on npmjs.com. There is no npm token: npm trusts this file by its name.
+# Merge into main: builds and tests the packages, and publishes those with a new version on npm once User approves it.
+#
+#   check    builds, tests and lists what is ready (release.mjs check). Nothing ready: the run ends here, nobody is asked.
+#   publish  waits in the GitHub environment `npm` until User approves it (Review deployments, Approve; GitHub keeps it
+#            waiting for up to 30 days), then runs `npm publish --provenance` for each ready package, core first.
+#   tag      adds the Git tag and GitHub release of what was just published (tag.yml's schedule finds anything else).
+#
+# There is no npm token: npm trusts this file by its name, the repository and the environment `npm` (trusted publishing,
+# OIDC), and each package's trusted publisher must allow `npm publish`. Fallback: Actions, Publish, Run workflow with
+# `stage` sends the ready packages to npm's staging area instead, where User approves them on npmjs.com.
 name: Publish
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      command:
+        description: publish (at once) or stage (approve on npmjs.com)
+        type: choice
+        options: [publish, stage]
+        default: publish
 permissions:
   contents: read
-  id-token: write
 concurrency:
   group: publish
 jobs:
-  stage:
+  check:
     runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.list.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --no-package-lock --no-audit --no-fund
+      - run: npm run build
+      - run: npm test
+      - id: list
+        run: node scripts/release.mjs check
+  publish:
+    needs: check
+    # A package that is not ready makes check fail, but does not hold back the others
+    if: ${{ !cancelled() && needs.check.outputs.ready != '' }}
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      published: ${{ steps.send.outputs.published }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -22,5 +60,25 @@ jobs:
       - run: npm install --global npm@11.19.0
       - run: npm install --no-package-lock --no-audit --no-fund
       - run: npm run build
-      - run: npm test
-      - run: node scripts/release.mjs stage
+      - id: send
+        run: node scripts/release.mjs ${{ inputs.command || 'publish' }}
+  tag:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.outputs.published != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: tag
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/release.mjs tag "--published=$PUBLISHED"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED: ${{ needs.publish.outputs.published }}

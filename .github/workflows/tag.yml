@@ -1,24 +1,20 @@
-# Adds the Git tag and GitHub release of a version once it is on npm, which is after User approved it.
-# npm tells nobody about an approval. So this starts after Publish and looks for an hour, and the schedule finds the rest.
-# At once, after a late approval: Actions, Tag releases, Run workflow.
+# Adds the Git tag and GitHub release of a version that is on npm and has none yet.
+# Publish does this itself right after it published. This is the fallback: once a day, or at once with Actions, Tag
+# releases, Run workflow. It finds a version that was staged and approved on npmjs.com, published by hand, or that
+# GitHub refused to tag before.
 name: Tag releases
 on:
-  workflow_run:
-    workflows: [Publish]
-    types: [completed]
-    branches: [main]
   schedule:
-    - cron: '23 */3 * * *'
+    - cron: '23 5 * * *'
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
   group: tag
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 jobs:
   tag:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,6 +24,6 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: node scripts/release.mjs tag --wait=${{ github.event_name == 'workflow_run' && 60 || 0 }}
+      - run: node scripts/release.mjs tag
         env:
           GH_TOKEN: ${{ github.token }}

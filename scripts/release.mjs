@@ -1,6 +1,8 @@
-// Prepares a release of a package on a computer with ROMs, and checks and stages it on GitHub, which has none.
+// Prepares a release of a package on a computer with ROMs, and checks and publishes it on GitHub, which has none.
 //
 //   npm run release <core|view|analysis> [patch|minor|major|x.y.z]   test, write the report, commit (-- --dry-run: change nothing)
+//                                                               without a step: the version that the change notes give (versions.mjs)
+//   npm run release:versions [core|view|analysis]               which version each package would get now, and why (changes nothing)
 //   npm run release:notes [core|view|analysis]                  what the changelog of the next release would say, and which commits have no note
 //   npm run release:check                                       what would be published, and what keeps it from it
 //
@@ -10,8 +12,10 @@
 //
 // A release raises the range of the kit packages that depend on it and changed since their own last release (raiseDependents)
 //
-// On GitHub: `release.mjs stage` also sends what is ready to npm's staging area, where User approves it.
-// `release.mjs tag [--wait=<minutes>]` adds the Git tag and GitHub release of versions that are on npm.
+// On GitHub: `release.mjs publish` publishes what is ready on npm, after User approved the run in the environment `npm`.
+// `release.mjs stage` is the fallback: it sends what is ready to npm's staging area, where User approves it on npmjs.com.
+// `release.mjs tag [--wait=<minutes>] [--published=<name>@<version>,...]` adds the Git tag and GitHub release of versions
+// that are on npm; `--published` names those that this run just published, which npm may not show for a moment.
 //
 // releases/<package>.json is the report: what was tested, and Git's ID of the tested folder. If a file of the package
 // changes later, the ID is another one and the report no longer counts. gaia-games has the same for its games.
@@ -21,8 +25,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { bump, kitVersion, overruled, publicNote } from './versions.mjs';
 
 export const PACKAGES = ['core', 'view', 'analysis'];
+const REPO = 'GaiaLabsDev/gaia-kit';
 const readJson = path => JSON.parse(readFileSync(path, 'utf-8'));
 const git = (root, args, env = {}) => execFileSync('git', args, { cwd: root, encoding: 'utf-8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } }).trim();
 /** npm is a script on Windows and needs a shell there, so nothing with spaces or quotes may go in */
@@ -96,27 +102,48 @@ export function releaseStates(root, { versionsOf = npmVersions, base } = {}) {
     });
 }
 
-/** npm's own reason, for people who cannot see the log, and what to do about the usual one */
-export function refusal(output, name) {
+/**
+ * npm's own reason, for people who cannot see the log, and what to do about the usual one. A package has one trusted
+ * publisher on npm: one that allows only `npm stage publish` must be replaced (npm trust list, npm trust revoke).
+ */
+export function refusal(output, name, command = 'publish') {
     const reason = output.split('\n').filter(l => /^npm (error|ERR!)/.test(l) && !/complete log|^npm (error|ERR!)\s*$/.test(l)).slice(0, 4).map(l => l.replace(/^npm (error|ERR!) /, '').trim()).join(' ');
-    const login = /ENEEDAUTH|E401|E403|E404|OIDC|trusted/i.test(output) ? `. If npm does not trust this repository yet: npm trust github ${name} --file publish.yml --repo GaiaLabsDev/gaia-kit --allow-stage-publish` : '';
+    const allow = command === 'stage' ? 'stage publish' : 'publish', flags = command === 'stage' ? '--allow-stage-publish' : '--allow-publish --allow-stage-publish';
+    const login = /ENEEDAUTH|E401|E403|E404|OIDC|trusted/i.test(output) ? `. If npm does not trust this repository to ${allow} yet: npm trust github ${name} --file publish.yml --repo ${REPO} --env npm ${flags} (first npm trust list ${name}, and npm trust revoke ${name} --id=<id> for the one it has)` : '';
     return `npm refused it: ${reason || 'see the log'}${login}`;
 }
 
-function check(root, stage) {
-    const states = releaseStates(root, { base: process.env.RELEASE_BASE || undefined });
-    for (const state of states) {   // core comes first: the others may need the new one
-        if (!stage || state.state !== 'ready') continue;
-        const run = npm(['stage', 'publish', '--access', 'public', '--ignore-scripts'], { cwd: join(root, 'packages', state.id) });
-        console.log(run.stdout + run.stderr);
-        if (run.status === 0) state.state = 'staged';
-        else { state.state = 'failed'; state.notes.push(refusal(run.stdout + run.stderr, state.name)); console.log(`::error title=${state.name}::${state.notes.at(-1)}`); }
+export const WORDS = { published: 'on npm', ready: 'READY', sent: 'PUBLISHED', staged: 'STAGED', blocked: 'NOT READY', waiting: 'no release', failed: 'FAILED', held: 'NOT SENT' };
+
+/**
+ * Sends each ready package to npm, in the order of PACKAGES: core first, the others may need the new one. So after a
+ * refusal the ones that follow are held back. `publish` makes it public at once (with provenance: npm shows that this
+ * workflow built it), `stage` puts it into npm's staging area, where User approves it on npmjs.com.
+ */
+export function send(root, states, command, { run = npm, say = console.log } = {}) {
+    const args = command === 'stage' ? ['stage', 'publish', '--access', 'public', '--ignore-scripts'] : ['publish', '--access', 'public', '--provenance', '--ignore-scripts'];
+    let refused;
+    for (const state of states) {
+        if (state.state !== 'ready') continue;
+        if (refused) { state.state = 'held'; state.notes.push(`not sent: ${refused} was refused first`); continue; }
+        const out = run(args, { cwd: join(root, 'packages', state.id) });
+        say(out.stdout + out.stderr);
+        if (out.status === 0) state.state = command === 'stage' ? 'staged' : 'sent';
+        else { state.state = 'failed'; refused = state.name; state.notes.push(refusal(out.stdout + out.stderr, state.name, command)); say(`::error title=${state.name}::${state.notes.at(-1)}`); }
     }
-    const words = { published: 'on npm', ready: 'READY', staged: 'STAGED', blocked: 'NOT READY', waiting: 'no release', failed: 'FAILED' };
-    for (const s of states) console.log(`${words[s.state].padEnd(10)} ${s.name}@${s.version}${s.notes.map(n => `\n             ${n}`).join('')}`);
+    return states;
+}
+
+/** `check` lists, `publish` or `stage` also sends. On GitHub it tells the workflow what is ready and what was published */
+function check(root, command) {
+    const states = releaseStates(root, { base: process.env.RELEASE_BASE || undefined });
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `ready=${states.filter(s => s.state === 'ready').map(s => s.id).join(' ')}\n`);
+    if (command !== 'check') send(root, states, command);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `published=${states.filter(s => s.state === 'sent').map(s => `${s.name}@${s.version}`).join(',')}\n`);
+    for (const s of states) console.log(`${WORDS[s.state].padEnd(10)} ${s.name}@${s.version}${s.notes.map(n => `\n             ${n}`).join('')}`);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-        `| Package | Version | | |\n|---|---|---|---|\n${states.map(s => `| ${s.name} | ${s.version} | ${words[s.state]} | ${s.notes.join('<br>').replaceAll('|', '\\|')} |`).join('\n')}\n`);
-    return !states.some(s => ['blocked', 'failed'].includes(s.state));
+        `| Package | Version | | |\n|---|---|---|---|\n${states.map(s => `| ${s.name} | ${s.version} | ${WORDS[s.state]} | ${s.notes.join('<br>').replaceAll('|', '\\|')} |`).join('\n')}\n`);
+    return !states.some(s => ['blocked', 'failed', 'held'].includes(s.state));
 }
 
 /**
@@ -204,18 +231,45 @@ export function releaseDue(root, id, now = Date.now()) {
     return reasons.length ? reasons : null;
 }
 
-/** "core 1.1.1: release due (5 change notes)" for each that is due */
+/** "core 1.2.0 → 1.2.1: release due (5 change notes); patch: 5 fix notes" for each that is due */
 export const dueLines = (root, ids, now) => ids.flatMap(id => {
     const reasons = releaseDue(root, id, now);
-    return reasons ? [`${id} ${readJson(join(root, reportPath(id))).version}: release due (${reasons.join('; ')})`] : [];
+    if (!reasons) return [];
+    const v = versionFor(root, id);
+    return [`${id} ${v.current} → ${v.version}: release due (${reasons.join('; ')})${v.step ? `; ${v.step}: ${v.why}` : ''}`];
+});
+
+/** The version the next release of a package gets by the rule, from its notes since the last release: { current, version, step, why } */
+export function versionFor(root, id) {
+    const path = join(root, 'packages', id, 'CHANGELOG.md'), { version: current } = readJson(join(root, 'packages', id, 'package.json'));
+    return { current, ...kitVersion(current, notesSince(root, id).notes, unreleased(existsSync(path) ? readFileSync(path, 'utf-8') : '')) };
+}
+
+/** The version a release takes: the rule without a step, else the step, with a warning when it differs from the rule */
+export function chooseVersion(root, id, step, { internal = false, warn = console.log } = {}) {
+    const computed = versionFor(root, id);
+    if (step === undefined) {
+        if (computed.step) warn(`Version ${computed.version}: ${computed.step}, ${computed.why}`);
+        return computed.step ? computed.version : internal ? bump(computed.current, 'patch') : computed.current;
+    }
+    const version = nextVersion(computed.current, step), warning = overruled(computed.current, computed, version);
+    if (warning) warn(`Warning: ${warning}`);
+    return version;
+}
+
+/** `npm run release:versions`: what each package would get now. Reads only */
+export const versionLines = (root, ids) => ids.map(id => {
+    const v = versionFor(root, id);
+    return v.step ? `${id} ${v.current} → ${v.version}: ${v.step}, ${v.why}` : `${id} ${v.current}: ${v.why}, no release`;
 });
 
 /** `npm run release:notes`: the section of the next release of each package as it stands, to read before a release */
 export function showNotes(root, ids, say = console.log) {
     for (const id of ids) {
         const path = join(root, 'packages', id, 'CHANGELOG.md'), hand = unreleased(existsSync(path) ? readFileSync(path, 'utf-8') : ''), { first, notes, silent } = notesSince(root, id);
-        const list = notes.map(n => `- ${n}`).join('\n');
+        const list = notes.map(n => `- ${publicNote(n)}`).join('\n'), v = versionFor(root, id);
         say(`\n${id}${hand ? ', from ## Unreleased' : ''}\n${hand || list || (first ? '- First release from gaia-kit' : silent.length ? '(no notes)' : '(nothing new)')}`);
+        if (v.step) say(`\n  Version: ${v.current} → ${v.version} (${v.step}: ${v.why})`);
         if (hand && list) say(`\n  Not used, because ## Unreleased is there. Notes of the commits:\n${list.replace(/^/gm, '    ')}`);
         if (silent.length) say(`\n  Commits without a note:\n    ${silent.join('\n    ')}`);
     }
@@ -238,7 +292,7 @@ function testGames(root, temp) {
 function release(root, id, step, dryRun, internal) {
     if (!PACKAGES.includes(id)) throw new Error(`there is no package '${id ?? ''}' (there is ${PACKAGES.join(', ')})`);
     if (git(root, ['status', '--porcelain'])) throw new Error('there are uncommitted changes: commit them first');
-    const folder = join(root, 'packages', id), { name, version: current } = readJson(join(folder, 'package.json')), version = nextVersion(current, step);
+    const folder = join(root, 'packages', id), { name, version: current } = readJson(join(folder, 'package.json')), version = chooseVersion(root, id, step, { internal });
     const parts = v => v.split('.').map(Number), older = parts(version).map((n, i) => n - parts(current)[i]).find(Boolean) < 0;
     if (older) throw new Error(`${version} is older than ${current}`);
     if (npmVersions(name).includes(version)) throw new Error(`${name} ${version} is on npm already: npm run release ${id} patch (or minor, major)`);
@@ -253,7 +307,7 @@ function release(root, id, step, dryRun, internal) {
     try {
         const date = new Date().toISOString().slice(0, 10);
         writeFileSync(join(folder, 'package.json'), readFileSync(join(folder, 'package.json'), 'utf-8').replace(/^(\s*"version":\s*")[^"]+"/m, (_, start) => `${start}${version}"`));
-        writeFileSync(log, changelogWith(changelog, version, date, notes));
+        writeFileSync(log, changelogWith(changelog, version, date, notes.map(publicNote)));
         const raised = raiseDependents(root, id, version);
         for (const r of raised) console.log(`${r.id} changed since its last release: its ${r.field} on ${name} goes from ${r.from} to ${r.to}`);
         run('run', 'build');   // also writes src/version.ts
@@ -272,7 +326,7 @@ function release(root, id, step, dryRun, internal) {
         git(root, ['commit', '-m', `Release ${id} ${version}`]);
         done = true;
         if (raised.length) console.log(`Raised in the same commit: ${raised.map(r => `${r.id} (${r.to})`).join(', ')}. Release ${raised.map(r => r.id).join(', ')} after this one, so that npm has the range too`);
-        console.log(`Committed: Release ${id} ${version}\nNext: push dev, then open a pull request from dev to main. Merging it stages the package on npm.`);
+        console.log(`Committed: Release ${id} ${version}\nNext: push dev, then open a pull request from dev to main. Merging it publishes the package on npm, once User approves the run.`);
         return true;
     } finally {
         if (!done) {
@@ -299,11 +353,13 @@ const gh = (root, args) => execFileSync('gh', args, { cwd: root, encoding: 'utf-
 
 /**
  * Tag and GitHub release for every version that is on npm and has none, not only the newest: two versions can be released
- * before this runs. npm shows a version only once User approved it, and tells nobody, so `wait` looks again every minute
- * for that many minutes while the newest one is missing. GitHub refuses a new tag on a commit whose workflow files differ
+ * before this runs. `published` lists the `<name>@<version>` that this workflow has just published: they count as on npm
+ * even when npm does not show them yet. A staged version appears only once User approved it on npmjs.com, and npm tells
+ * nobody, so `wait` looks again every minute for that many minutes while the newest one is missing. GitHub refuses a new tag on a commit whose workflow files differ
  * from those of main; then the error says how to push the tag by hand, and the next run adds the release to it.
  */
-export async function tag(root, { wait = 0, versionsOf = npmVersions, github = gh, pause = 60_000, log: say = console.log } = {}) {
+export async function tag(root, { wait = 0, published = [], versionsOf: npmHas = npmVersions, github = gh, pause = 60_000, log: say = console.log } = {}) {
+    const versionsOf = name => [...npmHas(name), ...published.filter(p => p.startsWith(`${name}@`)).map(p => p.slice(name.length + 1))];
     const ids = PACKAGES.filter(id => existsSync(join(root, reportPath(id)))), refused = new Set();
     for (let minute = 0; ; minute++) {
         const tags = new Set(git(root, ['tag', '--list']).split('\n')), releases = new Set(JSON.parse(github(root, ['release', 'list', '--limit', '1000', '--json', 'tagName'])).map(r => r.tagName)), missing = [];
@@ -328,15 +384,16 @@ export async function tag(root, { wait = 0, versionsOf = npmVersions, github = g
             if (missing.length) say(`Not on npm yet: ${missing.join(', ')}`);
             return !refused.size;
         }
-        if (!minute) say(`Waiting up to ${wait} minutes for the approval on npmjs.com: ${missing.join(', ')}`);
+        if (!minute) say(`Waiting up to ${wait} minutes for npm to show: ${missing.join(', ')}`);
         await sleep(pause);
     }
 }
 
 if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
     const root = resolve(import.meta.dirname, '..'), [command, id, step] = process.argv.slice(2).filter(a => !a.startsWith('--'));
+    const option = key => process.argv.find(a => a.startsWith(`--${key}=`))?.slice(key.length + 3);
     try {
-        const run = { prepare: () => release(root, id, step, process.argv.includes('--dry-run'), process.argv.includes('--internal')), notes: () => { if (id && !PACKAGES.includes(id)) throw new Error(`there is no package '${id}' (there is ${PACKAGES.join(', ')})`); showNotes(root, id ? [id] : PACKAGES); return true; }, check: () => check(root, false), stage: () => check(root, true), tag: () => tag(root, { wait: Number(process.argv.find(a => a.startsWith('--wait='))?.slice(7) ?? 0) }) }[command];
+        const run = { prepare: () => release(root, id, step, process.argv.includes('--dry-run'), process.argv.includes('--internal')), versions: () => { if (id && !PACKAGES.includes(id)) throw new Error(`there is no package '${id}' (there is ${PACKAGES.join(', ')})`); for (const line of versionLines(root, id ? [id] : PACKAGES)) console.log(line); return true; }, notes: () => { if (id && !PACKAGES.includes(id)) throw new Error(`there is no package '${id}' (there is ${PACKAGES.join(', ')})`); showNotes(root, id ? [id] : PACKAGES); return true; }, check: () => check(root, 'check'), publish: () => check(root, 'publish'), stage: () => check(root, 'stage'), tag: () => tag(root, { wait: Number(option('wait') ?? 0), published: (option('published') ?? '').split(',').filter(Boolean) }) }[command];
         if (!run) throw new Error('usage: npm run release <core|view|analysis> [patch|minor|major|x.y.z], npm run release:notes, npm run release:check');
         if (!await run()) process.exitCode = 1;
     } catch (error) {

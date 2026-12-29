@@ -1,3 +1,4 @@
+import { progress, warn } from '../../utils/log';
 import { Registers } from '../../assembly';
 import { Op } from '../../types/assembly';
 import { RomDataReader } from './reader';
@@ -275,7 +276,7 @@ export class BlockReader {
     if (declared.found && !declared.isSoft) return;
     this._untypedJumpTables.add(loc);
     const hex = (n: number) => n.toString(16).toUpperCase().padStart(6, '0');
-    console.warn(`Warning: ${mnemonic} (abs,X) at ${hex(at)} reads a table at ${hex(loc)} that no type declares: a list of code pointers is read up to the next label; give it its type and end (a part "&Code", or types.json)`);
+    warn(`Warning: ${mnemonic} (abs,X) at ${hex(at)} reads a table at ${hex(loc)} that no type declares: a list of code pointers is read up to the next label; give it its type and end (a part "&Code", or types.json)`);
   }
 
   public noteType(loc: number, type: string, silent: boolean = false, reg?: Registers): string {
@@ -357,7 +358,7 @@ export class BlockReader {
     BlockReader._entryReported.add(loc);
     const f = (p: number) => `M=${p & StatusFlags.AccumulatorMode ? 1 : 0} X=${p & StatusFlags.IndexMode ? 1 : 0}`;
     const from = this._romDataReader.position.toString(16).toUpperCase().padStart(6, '0');
-    console.warn(`Warning: ${loc.toString(16).toUpperCase().padStart(6, '0')} is read with ${f(stored)}, but the reference near ${from} reaches it with ${f(other)}`);
+    warn(`Warning: ${loc.toString(16).toUpperCase().padStart(6, '0')} is read with ${f(stored)}, but the reference near ${from} reaches it with ${f(other)}`);
   }
 
   public updateRegisterState(loc: number, reg: Registers): void {
@@ -417,14 +418,14 @@ export class BlockReader {
   }
 
   public analyzeAndResolve(): ChunkFile[] {
-    console.log('analyzeAndResolve started');
+    progress('analyzeAndResolve started');
     this.initializeOverrides();
     //this.initializeFileReferences();
     this.createChunkFilesFromDatabase();
     this.initializeBlocksAndParts();
     this.analyzeChunkFiles();
     this.resolveReferences();
-    console.log('analyzeAndResolve complete');
+    progress('analyzeAndResolve complete');
     
     return this._enrichedChunks;
   }
@@ -447,7 +448,7 @@ export class BlockReader {
    * Initializes blocks and parts with base references
    */
   private initializeBlocksAndParts(): void {
-    console.log('initializeBlocksAndParts');
+    progress('initializeBlocksAndParts');
     for (const block of this._enrichedChunks) {
       this._referenceManager.fileTable.set(block.location, block.name);
       for (const part of block.parts || []) {
@@ -538,7 +539,7 @@ export class BlockReader {
    * Creates ChunkFile objects from database structure
    */
   private createChunkFilesFromDatabase(): void {
-    console.log('createChunkFilesFromDatabase');
+    progress('createChunkFilesFromDatabase');
     // Clear any previous results
     this._enrichedChunks = [];
     // Convert DbFiles to binary ChunkFiles with rawData
@@ -678,7 +679,7 @@ export class BlockReader {
         }
       }
       if (!changed) break;
-      console.log(`Re-read ${changed} parts for records referenced from inside their array`);
+      progress(`Re-read ${changed} parts for records referenced from inside their array`);
     }
   }
 
@@ -686,7 +687,7 @@ export class BlockReader {
    * Analyzes only assembly ChunkFiles (those with parts from DbBlocks)
    */
   private analyzeChunkFiles(): void {
-    console.log('analyzeChunkFiles');
+    progress('analyzeChunkFiles');
     
     for (const chunkFile of this._enrichedChunks) {
       if(!chunkFile.parts?.length) continue;
@@ -730,7 +731,7 @@ export class BlockReader {
    * Resolves references in assembly ChunkFiles only
    */
   private resolveReferences(): void {
-    console.log('resolveReferences');
+    progress('resolveReferences');
     for (const chunkFile of this._enrichedChunks) {
       if(!chunkFile.parts?.length) continue;
       this._currentChunk = chunkFile;
@@ -1026,7 +1027,7 @@ export class BlockReader {
           // the routine leaves it)
           if (this._directKept.has(target) && this._directKept.get(target) !== this._direct) {
             const hex = (v: number | undefined) => v === undefined ? 'unknown' : '$' + v.toString(16).toUpperCase().padStart(4, '0');
-            console.warn(`Warning: ${target} keeps D ${hex(this._directKept.get(target))} from before the BRA above it, but the branch back at ${here} arrives with D ${hex(this._direct)}; give it a D override in overrides.json`);
+            warn(`Warning: ${target} keeps D ${hex(this._directKept.get(target))} from before the BRA above it, but the branch back at ${here} arrives with D ${hex(this._direct)}; give it a D override in overrides.json`);
           }
           const seen = this._directSeen.get(target);
           const rr = r as Record<string, number | undefined>;

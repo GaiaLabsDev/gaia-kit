@@ -93,6 +93,18 @@ describe('merge --check on the fixture', () => {
         } finally { p.cleanup(); }
     });
 
+    test('check 2: a part note stored in another bank than its file is an error, so merge --check fails', () => {
+        const p = makeProject();
+        try {
+            writeText(p.root, 'extracted/engine/fade_like.asm', '?BANK 00\n\nFadeLike {\n    RTL                      ; {60010}\n}\n');
+            addNotes(p.root, 'partNotes', 9, { FadeLike: 'stored in the wrong bank file' });
+            const r = check(p.root);
+            assert.match(r.errors.join('\n'), /partNotes bank09 'FadeLike': stored in bank09 but engine\/fade_like\.asm resolves to bank00/);
+            assert.equal(r.warnings.some(w => /FadeLike/.test(w)), false);
+            assert.equal(quiet(() => mergeCheckCli(p.project)).value, false);
+        } finally { p.cleanup(); }
+    });
+
     test('check 3: a block note with no file is an orphan; one in the wrong bank is an error', () => {
         const p = makeProject();
         try {

@@ -1,3 +1,4 @@
+import { warn } from '../../utils/log';
 import { Op } from '../../types/assembly';
 import { Registers } from '../../assembly';
 import { RomDataReader } from './reader';
@@ -451,7 +452,7 @@ export class TypeParser {
     if (!string) {
       if (!TypeParser._packedMismatch.has(stringType.name)) {
         TypeParser._packedMismatch.add(stringType.name);
-        console.warn(`Warning: ${stringType.name} at ${start.toString(16).toUpperCase().padStart(6, '0')}: its codec ${stringType.compression} does not pack the string back to its bytes (or it points somewhere); kept as raw bytes. Further ones of this type are not reported`);
+        warn(`Warning: ${stringType.name} at ${start.toString(16).toUpperCase().padStart(6, '0')}: its codec ${stringType.compression} does not pack the string back to its bytes (or it points somewhere); kept as raw bytes. Further ones of this type are not reported`);
       }
       return this.parseBinary(0);
     }

@@ -156,3 +156,4 @@ export function indexOfAny(str: string, chars: string[], startIndex = 0): number
 }
 
 export * from './timing';
+export * from './log';

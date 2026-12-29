@@ -3,7 +3,8 @@
  *
  * --check   read-only audit of notes/ against the line-tracked extraction (`npm run extract:lt`):
  *   1. comment keys: exactly one extracted line carries `; {key}`; the key is in the bank file floor(key / 65536) says
- *   2. part-note keys: a label (top-level or sub-label) of an extracted file, or the old name of a transform rename rule
+ *   2. part-note keys: a label (top-level or sub-label) of an extracted file, or the old name of a transform rename rule,
+ *      stored in the bank of that file
  *   3. block-note keys: a file under extracted/ that is also a block in blocks.json / files.json, in the block's bank
  *   4. a key lives in one bank file only, per kind
  *   5. bank rules per extracted file: `?BANK` agrees with blocks.json / files.json; no entry and no `?BANK` = bank guessed
@@ -296,7 +297,8 @@ export function runCheck(project: Project, options: { bank?: number } = {}): Che
             }
             const resolved = fileBank(at[0].file);
             if (resolved !== null && resolved !== f.bank) {
-                warn(`${where}: stored in ${bankLabel(f.bank)} but ${at[0].file.rel} resolves to ${bankLabel(resolved)}`);
+                // the engine looks the note up in the bank of the file: in another bank file it is never found
+                error(`${where}: stored in ${bankLabel(f.bank)} but ${at[0].file.rel} resolves to ${bankLabel(resolved)}`);
             }
         }
     }
