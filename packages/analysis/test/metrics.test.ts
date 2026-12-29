@@ -1010,8 +1010,9 @@ describe('files of a documented file type (D2)', () => {
         const typeNote = 'Sound effect samples of the SPC, each a size word and the sample; the loader walks them from the first to the one it needs.';
         const asm = ['Main {\n    JSR $&Table ; {0}\n    RTS ; {3}\n}', 'Table [\n  &sfx01   ;00\n]'].join('\n\n') + '\n';
         const files = { sfx00: { start: 64, end: 96, type: 'Sfx', chain: 'sfx' }, sfx01: { start: 96, end: 128, type: 'Sfx', chain: 'sfx' }, sfx02: { start: 128, end: 160, type: 'Sfx', chain: 'sfx' } };
-        const e = evidence(asm, { Main: [0, 16, 'Code'], Table: [16, 32, '&Word'] }, {}, {}, { files: { g: { '': files } }, fileTypes: { Sfx: { type: 'Sound', note: typeNote } } });
-        const run = (chains: Map<string, string[]>) => measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Table: note }, blockNotes: {}, fileTypes: { Sfx: { type: 'Sound', note: typeNote } }, referredBy: e.referredBy, chains });
+        const fileTypes = { Sfx: { type: 'Sound', note: typeNote } };
+        const e = evidence(asm, { Main: [0, 16, 'Code'], Table: [16, 32, '&Word'] }, {}, {}, { files: { g: { '': files } }, fileTypes });
+        const run = (chains: Map<string, string[]>) => measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Table: note }, blockNotes: {}, fileTypes, referredBy: e.referredBy, chains });
         const chained = run(new Map([['sfx00', ['sfx01', 'sfx02']], ['sfx01', ['sfx02']]]));
         assert.equal(chained.count.through!.fileTypes, 2, 'sfx01, and sfx02 behind it');
         assert.deepEqual(chained.undocumented.map(p => p.name).filter(n => n.startsWith('sfx')), ['sfx00']);
