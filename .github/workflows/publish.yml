@@ -4,6 +4,7 @@
 #   publish  waits in the GitHub environment `npm` until User approves it (Review deployments, Approve; GitHub keeps it
 #            waiting for up to 30 days), then runs `npm publish --provenance` for each ready package, core first.
 #   tag      adds the Git tag and GitHub release of what was just published (tag.yml's schedule finds anything else).
+#   site-*   tell the GaiaLabs site to rebuild after the merge and after a publish, so /news/ shows it within minutes.
 #
 # There is no npm token: npm trusts this file by its name, the repository and the environment `npm` (trusted publishing,
 # OIDC), and each package's trusted publisher must allow `npm publish`. Fallback: Actions, Publish, Run workflow with
@@ -82,3 +83,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISHED: ${{ needs.publish.outputs.published }}
+  # Tells the GaiaLabs site to rebuild, so /news/ and the docs show this merge or release within minutes instead of at
+  # the next hourly check. It needs the GitHub App of the site (variable NEWS_APP_ID, secret NEWS_APP_KEY): GITHUB_TOKEN
+  # cannot start a workflow in another repository. Without them these jobs are skipped and the hourly check still works.
+  # The site reads every source itself; the payload only says in its log who asked.
+  site-merged:
+    needs: check
+    if: ${{ !cancelled() && vars.NEWS_APP_ID != '' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.NEWS_APP_ID }}
+          private-key: ${{ secrets.NEWS_APP_KEY }}
+          owner: GaiaLabsDev
+          repositories: GaiaLabsDev.github.io
+      - run: gh api repos/GaiaLabsDev/GaiaLabsDev.github.io/dispatches -f event_type=sources-changed -f "client_payload[repo]=$GITHUB_REPOSITORY" -f "client_payload[sha]=$GITHUB_SHA" -f "client_payload[reason]=merged"
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+  site-published:
+    needs: [publish, tag]
+    if: ${{ !cancelled() && needs.publish.outputs.published != '' && vars.NEWS_APP_ID != '' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.NEWS_APP_ID }}
+          private-key: ${{ secrets.NEWS_APP_KEY }}
+          owner: GaiaLabsDev
+          repositories: GaiaLabsDev.github.io
+      - run: gh api repos/GaiaLabsDev/GaiaLabsDev.github.io/dispatches -f event_type=sources-changed -f "client_payload[repo]=$GITHUB_REPOSITORY" -f "client_payload[sha]=$GITHUB_SHA" -f "client_payload[reason]=published"
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
