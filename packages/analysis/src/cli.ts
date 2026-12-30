@@ -24,6 +24,7 @@ import { runBundles } from './metrics/bundles.ts';
 import { runPort } from './port/port.ts';
 import { runAudio } from './audio/audio.ts';
 import { runRender } from './render/render.ts';
+import { runQuery } from './query/query.ts';
 
 type Values = Record<string, string | boolean | undefined>;
 interface Command {
@@ -156,6 +157,26 @@ const COMMANDS: Record<string, Command> = {
             if (from === undefined) { console.error(`${project.region} extends no region: name the base with --from=<region>`); return false; }
             const base = await loadGameProject(project.game.folder, { region: from });
             return runPort({ from: base, to: project, out: str(v.out), names: str(v.names), diff: str(v.diff), top });
+        },
+    },
+    show: {
+        usage: 'show <target>... [--bare] [--lines=N] [--refs] [--json]',
+        summary: 'print the part that holds a label, offset or CPU address: block, notes and lines of the extract (read-only)',
+        options: { bare: flag, lines: text, refs: flag, json: flag },
+        run(project, args, v) {
+            const lines = v.lines === undefined ? undefined : Number(v.lines);
+            if (!args.length || (lines !== undefined && (!Number.isInteger(lines) || lines < 1))) return null;
+            return runQuery(project, 'show', args, { bare: v.bare === true, lines, refs: v.refs === true, json: v.json === true });
+        },
+    },
+    refs: {
+        usage: 'refs <target>... [--raw] [--top=N] [--json]',
+        summary: 'who refers to a label, offset, range or RAM: linked references, RAM uses, and with --raw unlinked candidates (read-only)',
+        options: { raw: flag, top: text, json: flag },
+        run(project, args, v) {
+            const top = v.top === undefined ? undefined : Number(v.top);
+            if (!args.length || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
+            return runQuery(project, 'refs', args, { raw: v.raw === true, top, json: v.json === true });
         },
     },
     audio: {

@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-30 · show, refs
+Two read-only commands answer what scripts of your own did so far: `npm run show <game> <region> <target>` prints the part that holds a label, a file offset or a CPU address, with its block and part notes, as the extract has it (the offline twin of GaiaMesen's `get_gaia_asm`); `npm run refs <game> <region> <target>` lists who refers to a label, an offset or a range, and every line that reads or writes a RAM name or address; `--raw` adds pointers that are not linked yet, as candidates to read. `npm start <game>` names the scripts of yours they replace: use the command, and move the script to `scripts/retired/`. gaia-analysis AGENTS.md, show and refs.
+Run: `npm run show <game> <region> <a label you work on> -- --refs`, then `npm run refs <game> <region> <the largest entry under "nothing refers to"> -- --raw`. Expect: the part with its notes, and the places that may point at the entry.
+
 ## 2026-12-30 · blazer-R11 · metrics
 `npm run metrics` prints two numbers of their own, which no milestone and no gate asks for: `Comments`, the instructions with a comment of their own, and in a second region those with one only in the same routine of the base; `Operands`, the memory operands with a name, a placeholder name (`D_temp1280`, a name ending in an address) or a number. The report keeps them in `documented.comments` and `documented.operands` (needs the gaia-games schema of the same date). Documented for code alone was already there: the `by part:` line. Core guide 04, Comments and operands.
 Run: `npm run metrics <game> <region>`. Expect: the lines `Comments` and `Operands` below Named; on 2026-12-30 blazer jp `0 of 33995 instructions have a comment of their own; 1445 more (4.3 %) ... in the same routine of us` and Operands 32.7 %, rs1 jp Operands 39.0 % with 3282 placeholder names, terranigma eu 3.3 %.
