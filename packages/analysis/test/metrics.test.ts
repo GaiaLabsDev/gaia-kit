@@ -813,18 +813,24 @@ describe('Documented', () => {
         assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree, AUTO, 33)], ['chunk\ncode_000010']);
     });
 
-    test('blazer-R10: names of the base with this region\'s own address added are counted', () => {
+    test('blazer-R10: a name of the base with this region\'s own address added is generated for Named', () => {
         const asm = ['npc_record_000000 {\n    NOP ; {0}\n}', 'npc_greeting_000010 {\n    NOP ; {16}\n}', 'npc_other_000020 {\n    NOP ; {32}\n}', 'code_000030 {\n    NOP ; {48}\n}'].join('\n\n') + '\n';
         const e = evidence(asm, { npc_record_000000: [0, 16, 'Code'], npc_greeting_000010: [16, 32, 'Code'], npc_other_000020: [32, 48, 'Code'], code_000030: [48, 64, 'Code'] });
         const base = evidence('npc_record {\n    NOP ; {0}\n}\n\nnpc_greeting_001234 {\n    NOP ; {16}\n}\n\ncode {\n    NOP ; {32}\n}\n', { npc_record: [0, 16, 'Code'], npc_greeting_001234: [16, 32, 'Code'], code: [32, 48, 'Code'] });
         const gen = (l: string) => /^code_[0-9A-F]{6}$/.test(l);
         // npc_record_000000: the base name and its own address. npc_greeting_000010: the base has another name. npc_other_000020:
         // no such name in the base. code_000030: generated, also when the base has a label `code`
-        assert.equal(baseWithAddress(e.tree, base.tree, e.units, new Set(), gen), 1);
+        assert.deepEqual([...baseWithAddress(e.tree, base.tree, e.units, new Set(), gen)], ['npc_record_000000']);
         // the address must be the label's own: a unit that starts elsewhere does not count
-        assert.equal(baseWithAddress(e.tree, base.tree, e.units.map(u => ({ ...u, start: u.start + 1 })), new Set(), gen), 0);
+        assert.equal(baseWithAddress(e.tree, base.tree, e.units.map(u => ({ ...u, start: u.start + 1 })), new Set(), gen).size, 0);
         // nor a label inside a file of files.json
-        assert.equal(baseWithAddress(e.tree, base.tree, e.units, new Set(['chunk']), gen), 0);
+        assert.equal(baseWithAddress(e.tree, base.tree, e.units, new Set(['chunk']), gen).size, 0);
+        // Named takes such a name as generated (User decision 2026-12-30), as a label and as the name of a part: a label
+        // inside that part gets no credit through it (terranigma-F9) either
+        const inPart = evidence('npc_record_000000 {\n    NOP ; {0}\n}\n\ncode_000010 {\n    NOP ; {16}\n}\n', { npc_record_000000: [0, 32, 'Code'] });
+        const withAddress = baseWithAddress(inPart.tree, base.tree, inPart.units, new Set(), gen), unnamedName = (n: string) => gen(n) || withAddress.has(n);
+        assert.deepEqual([...namedInCodePart(inPart.map, inPart.units, inPart.tree, gen)], ['chunk\ncode_000010']);
+        assert.deepEqual([...namedInCodePart(inPart.map, inPart.units, inPart.tree, unnamedName)], []);
     });
 
     test('brainlord-F18: the unnamed labels, grouped by the part that holds them, the most first, with the most referenced as examples', () => {
