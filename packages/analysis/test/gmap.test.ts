@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import * as core from '@gaialabs/core';
 import { buildCensus, readCdl, readLog } from '../src/census/census.ts';
-import { cleanFlags, describeGmap, jumpTables, readGmap, readZip } from '../src/lib/gmap.ts';
+import { cleanFlags, describeGmap, jumpTables, readGmap, readZip, taintedSegments } from '../src/lib/gmap.ts';
 import { buildBundlesReport } from '../src/metrics/bundles.ts';
 import { runTrace } from '../src/metrics/trace.ts';
 import { loadGameProject } from '../src/project.ts';
@@ -60,6 +60,18 @@ describe('the reader', () => {
             assert.throws(() => readGmap(join(dir, 'kind.gmap')), /not a GaiaMesen mapping bundle/);
             writeFileSync(join(dir, 'size.gmap'), bundle(rom, flags.subarray(0, 0x80), []));
             assert.throws(() => readGmap(join(dir, 'size.gmap')), /the log has 128 bytes, the ROM 256/);
+        } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+
+    test('a Lua script and set_cpu_state taint a segment as a memory write does (GaiaMesen 0.10.1)', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'gaia-gmap-'));
+        try {
+            const rom = Buffer.alloc(0x100, 0xEA), flags = new Uint8Array(0x100);
+            flags.fill(0x01, 0x00, 0x10); flags.fill(0x01, 0x20, 0x30); flags.fill(0x01, 0x40, 0x50);
+            writeFileSync(join(dir, 's.gmap'), bundle(rom, flags, [segment(0, 'a', [[0, 0x10]]), segment(1, 'b', [[0x20, 0x30]], ['script']), segment(2, 'c', [[0x40, 0x50]], ['cpuState'])]));
+            const gmap = readGmap(join(dir, 's.gmap')), clean = cleanFlags(gmap);
+            assert.deepEqual(taintedSegments(gmap).map(s => s.index), [1, 2]);
+            assert.deepEqual([clean.tainted, clean.removedCode, clean.flags[0], clean.flags[0x20], clean.flags[0x40]], [2, 0x20, 0x01, 0, 0]);
         } finally { rmSync(dir, { recursive: true, force: true }); }
     });
 

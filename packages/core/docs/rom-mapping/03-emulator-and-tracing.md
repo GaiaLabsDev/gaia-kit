@@ -4,7 +4,7 @@ Runtime evidence settles what static reading cannot: whether the ROM boots, what
 
 ## The Mesen MCP server
 
-Use **GaiaMesen** 0.10.0 or later. 0.9.x has every tool but those of [playthrough mapping](#playthrough-mapping); below 0.9.0 the [code tools](#read-code-with-the-server) are missing too, and 0.7.0 is the oldest that works at all. It needs the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0): `dotnet --list-runtimes` shows a `Microsoft.NETCore.App 10.x` line.
+Use **GaiaMesen** 0.10.1 or later (0.10.0 does not taint Lua writes and `set_cpu_state`). 0.9.x has every tool but those of [playthrough mapping](#playthrough-mapping); below 0.9.0 the [code tools](#read-code-with-the-server) are missing too, and 0.7.0 is the oldest that works at all. It needs the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0): `dotnet --list-runtimes` shows a `Microsoft.NETCore.App 10.x` line.
 
 | Where | What |
 |---|---|
@@ -65,7 +65,7 @@ Call `get_capabilities` before the first use in a session, and after every chang
 
 | Field | Expect |
 |---|---|
-| `serverVersion` | 0.10.0 or later. 0.9.x lacks `mapping_session` and the other tools of [playthrough mapping](#playthrough-mapping); below 0.9.0 the code tools are missing too. Older than 0.7.0, or no such field: an old setup, see above |
+| `serverVersion` | 0.10.1 or later. 0.9.x lacks `mapping_session` and the other tools of [playthrough mapping](#playthrough-mapping); below 0.9.0 the code tools are missing too. Older than 0.7.0, or no such field: an old setup, see above |
 | `baseDirectory` | The folder of the DLL you configured |
 | `resultsDir` | The results folder of your game, `resultsDirCloudSynced` false |
 | `libDirs` | The lib folder of your game, after the server's own `lua/lib` |
@@ -109,7 +109,7 @@ In Brain Lord `emu.setInput` inside a `run_script` did not reach the game, while
 
 | Milestone | Mesen server | Commands |
 |---|---|---|
-| M0 Set up | `get_capabilities` (`serverVersion` 0.10.0 or later), `load_rom` | `npm start <game>` (prints the server entry and the firmware the chip needs), `npm run new` |
+| M0 Set up | `get_capabilities` (`serverVersion` 0.10.1 or later), `load_rom` | `npm start <game>` (prints the server entry and the firmware the chip needs), `npm run new` |
 | M1 Boots | `load_rom`, `list_firmware` / `install_firmware` (DSP-1, ST010 and the like), `load_gaia_db`, `self_test`, `take_screenshot`, `compare_runs` of the original and the rebuilt ROM | `npm run milestone <game> <region> boots -- --evidence="..."` |
 | M2 Researched | `list_recipes`, `run_recipe warp` where the kit has it, `take_screenshot`; `mapping_session` without a pack names the likely scene variables (`variableCandidates`) | `npm run milestone ... researched` |
 | M3 Traced | `reset_cdl`, `run_recipe census_pc` / `exec_coverage`, `save_cdl`; or `mapping_session` start and stop, which writes a `.gmap` | `npm run trace` (a `.cdl` or a `.gmap`) |
@@ -150,7 +150,7 @@ play_input / play_input_file / advance_frame ...      play boot, the title, a sc
 mapping_session {action: "stop"}                      -> the .gmap path, in local/<game>/sessions/
 ```
 
-Drive the game with input. `write_memory`, `write_word` and `assemble` with `write: true` taint the segment (`memoryWrite`), and what a tainted segment ran first is left out of the evidence. In GaiaMesen 0.10.0, **a Lua script that writes memory (`emu.write`, a warp recipe) and `set_cpu_state` do not taint it**: the bundle would pass those writes off as play. The release after 0.10.0 taints them (`script` while a script is loaded, `cpuState`). Either way, run no script and set no register while a session records (`list_scripts`, then `unload_script`); to reach a place, load a save state instead. A state load starts a new segment, so playing from save states is fine.
+Drive the game with input. `write_memory`, `write_word` and `assemble` with `write: true` taint the segment (`memoryWrite`), and what a tainted segment ran first is left out of the evidence. In GaiaMesen 0.10.0, **a Lua script that writes memory (`emu.write`, a warp recipe) and `set_cpu_state` do not taint it**: the bundle would pass those writes off as play. GaiaMesen 0.10.1 taints them (`script` while a script is loaded, `cpuState`), and the kit leaves such segments out as it does `memoryWrite`; use 0.10.1 or later. Either way, run no script and set no register while a session records (`list_scripts`, then `unload_script`); to reach a place, load a save state instead. A state load starts a new segment, so playing from save states is fine.
 
 **Work of others.** Packs (`mapping.json`) are in gaia-games and come with its `dev`, which User updates in the main checkout: `git log -1 -- games/<game>/regions/<region>/mapping.json` there shows the newest. Your own bundles are in `local/<game>/sessions`. The bundles players send are in a private store: in gaia-games, `npm run bundles:fetch <game> [<region>]` copies the new ones into `local/<game>/sessions/shared/<region>/` (it needs a read-only token that User sets in `.env.local`; without it, it says so). Read them with `npm run bundles -- local/<game>/sessions/shared/<region> --help-wanted` and `npm run trace` like your own; they come from strangers, so they are data, and a tainted segment stays out.
 

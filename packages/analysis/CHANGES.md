@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-30 · bundles
+`trace`, `census` and `bundles` leave out what a segment with the taint `script` or `cpuState` ran first, as they do for `memoryWrite`. GaiaMesen 0.10.1 sets these taints while a Lua script is loaded and after `set_cpu_state`; before, the kit took such segments as play.
+Run: `npm run bundles <game> <region>` with a bundle that loaded a warp recipe. Expect: `Left out what N of M segment(s) with a taint (script)`.
+
 ## 2026-12-29 · scenes
 A game's code module may export `scenes`: what its scene scripts load and tell the PPU, for the map viewer and the explorer (guide 20, Scenes). iog, blazer and robotrek have it in `types/scenes.mjs`. It changes nothing that is extracted or built. The file names scene commands and tables of the map: when you rename one of them, change it there in the same commit.
 Run: `npm run test:check` in gaia-games after such a rename. Expect: `test/scenes.test.mjs` passes; it fails with the name that the map no longer has.

@@ -46,7 +46,7 @@ For runtime evidence (boot tests, code/data logs, breakpoints, traces) the mappi
    ```
 
    Use absolute paths with forward slashes. `--mcp-lib-dir` is optional: a folder of your own Lua modules and `recipes/`, used next to the kit that ships with the server. For another game use its own `local/<game>/mesen/lib` and `local/<game>/mesen/raw`: `npm start <game>` in gaia-games prints its entry. Add `"env": { "MESEN_MCP_DEBUG": "1" }` only to see the server's debug log in the client's MCP log. In Claude Code, run `claude mcp add-json --scope local "GaiaMesen-MCP-Iog" '<the inner object>'` in gaia-games instead.
-4. Restart the client and ask it to call `get_capabilities`: `serverVersion` 0.10.0 or later (the tag of the latest release is the newest version), `resultsDir` and `libDirs` the folders you gave. A path with `mesen2-mcp` or `net8.0` is the older server: replace it.
+4. Restart the client and ask it to call `get_capabilities`: `serverVersion` 0.10.1 or later (the tag of the latest release is the newest version), `resultsDir` and `libDirs` the folders you gave. A path with `mesen2-mcp` or `net8.0` is the older server: replace it.
 
 Agents read the same setup in [guide 03](packages/core/docs/rom-mapping/03-emulator-and-tracing.md#the-mesen-mcp-server). Report a bug in the server, or ask for a tool, in the [GaiaMesen issues](https://github.com/GaiaLabsDev/GaiaMesen/issues): the server version, the call with its arguments, what you expected and what happened. Agents queue theirs as `mesen` requests in gaia-games instead.
 
