@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-30 · blazer-R10, terranigma-F14 · metrics
+Named no longer counts a label through a part of blocks.json that is a whole bank (D10, User decision 2026-12-30): 32 KB or more in a LoROM game, 64 KB or more in a HiROM game, for Code parts (terranigma-F9) and data parts (N2, N3) alike. No region had such a part with credit on 2026-12-30, so no number changes now; cut a bank into routines and tables before you name it. In a region that extends another, the Named line also says how many named labels are a name of the base with this region's address added (`documented.named.baseAddress`, needs the gaia-games schema of the same date); they still count as named. Core guide 04, Named.
+Run: `npm run metrics <game> <region>` in a second region. Expect: Named as before, and on its line `N of the named are a name of <base> with this region's address added` when there are any; blazer jp on 2026-12-30: 770.
+
 ## 2026-12-29 · scenes
 A game's code module may export `scenes`: what its scene scripts load and tell the PPU, for the map viewer and the explorer (guide 20, Scenes). iog, blazer and robotrek have it in `types/scenes.mjs`. It changes nothing that is extracted or built. The file names scene commands and tables of the map: when you rename one of them, change it there in the same commit.
 Run: `npm run test:check` in gaia-games after such a rename. Expect: `test/scenes.test.mjs` passes; it fails with the name that the map no longer has.
