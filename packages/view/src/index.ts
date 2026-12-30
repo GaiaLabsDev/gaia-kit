@@ -1,6 +1,7 @@
 export * from './board.ts';
 export * from './compose.ts';
 export * from './scene.ts';
+export * from './edit.ts';
 export * from './picture.ts';
 export * from './seasoning.ts';
 export * from './sound.ts';
