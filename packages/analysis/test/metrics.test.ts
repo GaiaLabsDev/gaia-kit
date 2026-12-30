@@ -13,12 +13,12 @@ import { CHECK, collectEvidence, DISPUTED, NOTHING, REFERENCE, REVIEW, strangeTe
 import type { EvidenceInput } from '../src/metrics/evidence.ts';
 import { checkFiles } from '../src/metrics/files.ts';
 import { CORE_TYPES, HAND_KINDS, generatedKinds, generatedName, kindsOfType } from '../src/metrics/generated.ts';
-import { commentProblem, measureDocumented, namedInCodePart, namedInDataPart, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
+import { bankBytes, commentProblem, measureDocumented, namedInCodePart, namedInDataPart, namedThroughParent, PIECE_MAX, unrolledInstructions } from '../src/metrics/documented.ts';
 import { noteProblem, templateLeads } from '../src/audit/note-floor.ts';
 import { buildMap, hasStarted, isRawType } from '../src/metrics/map.ts';
 import { extractTypes } from '../src/metrics/extract-types.ts';
 import type { MapInput } from '../src/metrics/map.ts';
-import { mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, sameRoutines, similarShares, typeSizer, unnamedByPart } from '../src/metrics/metrics.ts';
+import { baseWithAddress, mappedOf, measureRegion, metricsLine, mixedFillers, numberVectors, percent, printMetrics, regionConflicts, sameRoutines, similarShares, typeSizer, unnamedByPart } from '../src/metrics/metrics.ts';
 import { renamedReviews, runReview } from '../src/metrics/review.ts';
 import { applyNames } from '../src/notes/names.ts';
 import { enteredOffsets, executedRanges, readRanges, runTrace } from '../src/metrics/trace.ts';
@@ -797,6 +797,40 @@ describe('Documented', () => {
         const d = measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { Main: note, Other: note }, blockNotes: {} });
         assert.ok(d.undocumented.some(p => p.name === 'code_000010'));
         assert.deepEqual(d.count.through, { pieces: 0, leaves: 0, records: 0, texts: 0, parents: 0, fileTypes: 0, base: 0 });
+    });
+
+    test('D10 (blazer-R10): no label counts as named through a part that is a whole bank', () => {
+        assert.deepEqual([bankBytes('Lo'), bankBytes('Hi'), bankBytes('ExHi')], [0x8000, 0x10000, 0x10000]);
+        const asm = ['Main {\n    NOP ; {0}\n}', 'code_000010 {\n    NOP ; {16}\n}', 'Table [\n  &word_000030   ;00\n]', 'word_000030 [\n  #$0001   ;00\n]'].join('\n\n') + '\n';
+        const e = evidence(asm, { Main: [0, 32, 'Code'], Table: [32, 56, '&Word'] });
+        const named = (part: string) => !/_[0-9A-F]{6}$/.test(part), AUTO = (l: string) => /^[a-z][a-z0-9_]*_[0-9A-F]{6}$/.test(l);
+        // a bank of 32 bytes: Main is one, Table is not
+        assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree, AUTO, 32)], []);
+        assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, named, () => false, AUTO, 32)], ['chunk\nword_000030']);
+        // a bank of 16 bytes: neither gives credit; of 33, both do, as without a bound
+        assert.deepEqual([...namedInDataPart(e.map, e.units, e.tree, named, () => false, AUTO, 16)], []);
+        assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree, AUTO, 33)], [...namedInCodePart(e.map, e.units, e.tree)]);
+        assert.deepEqual([...namedInCodePart(e.map, e.units, e.tree, AUTO, 33)], ['chunk\ncode_000010']);
+    });
+
+    test('blazer-R10: a name of the base with this region\'s own address added is generated for Named', () => {
+        const asm = ['npc_record_000000 {\n    NOP ; {0}\n}', 'npc_greeting_000010 {\n    NOP ; {16}\n}', 'npc_other_000020 {\n    NOP ; {32}\n}', 'code_000030 {\n    NOP ; {48}\n}'].join('\n\n') + '\n';
+        const e = evidence(asm, { npc_record_000000: [0, 16, 'Code'], npc_greeting_000010: [16, 32, 'Code'], npc_other_000020: [32, 48, 'Code'], code_000030: [48, 64, 'Code'] });
+        const base = evidence('npc_record {\n    NOP ; {0}\n}\n\nnpc_greeting_001234 {\n    NOP ; {16}\n}\n\ncode {\n    NOP ; {32}\n}\n', { npc_record: [0, 16, 'Code'], npc_greeting_001234: [16, 32, 'Code'], code: [32, 48, 'Code'] });
+        const gen = (l: string) => /^code_[0-9A-F]{6}$/.test(l);
+        // npc_record_000000: the base name and its own address. npc_greeting_000010: the base has another name. npc_other_000020:
+        // no such name in the base. code_000030: generated, also when the base has a label `code`
+        assert.deepEqual([...baseWithAddress(e.tree, base.tree, e.units, new Set(), gen)], ['npc_record_000000']);
+        // the address must be the label's own: a unit that starts elsewhere does not count
+        assert.equal(baseWithAddress(e.tree, base.tree, e.units.map(u => ({ ...u, start: u.start + 1 })), new Set(), gen).size, 0);
+        // nor a label inside a file of files.json
+        assert.equal(baseWithAddress(e.tree, base.tree, e.units, new Set(['chunk']), gen).size, 0);
+        // Named takes such a name as generated (User decision 2026-12-30), as a label and as the name of a part: a label
+        // inside that part gets no credit through it (terranigma-F9) either
+        const inPart = evidence('npc_record_000000 {\n    NOP ; {0}\n}\n\ncode_000010 {\n    NOP ; {16}\n}\n', { npc_record_000000: [0, 32, 'Code'] });
+        const withAddress = baseWithAddress(inPart.tree, base.tree, inPart.units, new Set(), gen), unnamedName = (n: string) => gen(n) || withAddress.has(n);
+        assert.deepEqual([...namedInCodePart(inPart.map, inPart.units, inPart.tree, gen)], ['chunk\ncode_000010']);
+        assert.deepEqual([...namedInCodePart(inPart.map, inPart.units, inPart.tree, unnamedName)], []);
     });
 
     test('brainlord-F18: the unnamed labels, grouped by the part that holds them, the most first, with the most referenced as examples', () => {

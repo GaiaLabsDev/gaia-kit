@@ -411,6 +411,17 @@ export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], 
 }
 
 /**
+ * D10 (User decision 2026-12-30, terranigma-F14, blazer-R10): the size from which a part of blocks.json is a whole bank, one
+ * bank of the ROM file: 32 KB for LoROM, 64 KB for HiROM and ExHiROM. Such a part is a cut by address (the `chunk_` of
+ * `npm run new`, a bank no one has cut yet), not one routine or one table that someone read, so its name says nothing about
+ * the labels in it: Named counts no label through it (`namedInDataPart`, `namedInCodePart`). A part cannot cross a bank,
+ * so its size alone decides.
+ */
+export function bankBytes(memoryMode: string | undefined): number {
+    return memoryMode === 'Lo' ? 0x8000 : 0x10000;
+}
+
+/**
  * Named (User decisions N2 and N3, 2026-12-29): the top-level labels with a generated name that count as named through
  * the data part they lie in, as `<asm file>\n<label>`. Such a label starts inside a part of blocks.json whose type is not
  * `Code` (its offset lies in [start, end) of the part), is not the part's own label, and
@@ -419,10 +430,12 @@ export function namedThroughParent(map: RomMap, units: readonly EvidenceUnit[], 
  *     says what its records are. Documented keeps blazer-F4 (`namedThroughParent`: a name and a note above the floor);
  *   - N3: is a code label (script code inside script data, iog), and the part is explained (`explained`: a name of its
  *     own and a note above the floor). Named only: Documented does not change.
+ *
+ * A part of `bank` bytes or more (a whole bank, `bankBytes`, D10) gives no label this credit.
  */
-export function namedInDataPart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, named: (part: string) => boolean, explained: (part: string) => boolean = () => false, generated: IsGenerated = AUTO): Set<string> {
+export function namedInDataPart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, named: (part: string) => boolean, explained: (part: string) => boolean = () => false, generated: IsGenerated = AUTO, bank = Infinity): Set<string> {
     const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
-    for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type !== 'Code') partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
+    for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type !== 'Code' && e.end - e.start < bank) partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
     const startOf = new Map<string, number>();
     for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
     const out = new Set<string>(), seen = new Map<string, boolean>(), seenCode = new Map<string, boolean>();
@@ -446,11 +459,12 @@ export function namedInDataPart(map: RomMap, units: readonly EvidenceUnit[], tre
  * part's own label has a name of its own. No note is asked: User's rule is "labels inside a named part count as named",
  * as most of them are branch targets of the routine the part is named after. Also a label that code outside the part
  * calls counts. Named only: Documented does not change, a code piece still needs its own test or a parent's span.
- * Data parts keep blazer-F4 (`namedThroughParent`): a name and a note above the floor.
+ * Data parts keep blazer-F4 (`namedThroughParent`): a name and a note above the floor. A part of `bank` bytes or more (a
+ * whole bank, `bankBytes`, D10) gives no label this credit.
  */
-export function namedInCodePart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, generated: IsGenerated = AUTO): Set<string> {
+export function namedInCodePart(map: RomMap, units: readonly EvidenceUnit[], tree: AsmTree, generated: IsGenerated = AUTO, bank = Infinity): Set<string> {
     const size = map.owner.length, partAt = new Int32Array(size).fill(-1);
-    for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type === 'Code' && !generated(e.name)) partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
+    for (const [i, e] of map.entries.entries()) if (e.source === 'part' && e.type === 'Code' && !generated(e.name) && e.end - e.start < bank) partAt.fill(i, Math.max(0, e.start), Math.min(size, e.end));
     const startOf = new Map<string, number>();
     for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
     const named = new Set<string>();
