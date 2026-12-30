@@ -36,6 +36,8 @@ Names and notes never change either SHA-1. A regroup may change the normal build
 
 | You want to | Use |
 |---|---|
+| Print a routine, table or label of the extract with its notes | `show` |
+| Find who refers to a label, an offset, a range or RAM, and the pointers not linked yet | `refs` |
 | See what is unmapped or undocumented, or who references a block | `audit` |
 | Give a label a real name | `names`; which first: `metrics --unnamed` (by part, what Named counts), `audit --unnamed` (every generated name) |
 | Explain a block, a routine or a line | `merge` |
@@ -226,6 +228,26 @@ bundles <file.gmap or folder>... [--help-wanted] [--include-tainted] [--top=N] [
 ```
 
 What GaiaMesen playthrough mapping bundles of the region add up to: per bundle its session, minutes, segments and the taints left out; together the bytes of code they ran, the moments they saw (segment labels such as `scene=12`, the longest first) and the jump tables their indirect jumps read through. A folder gives its `.gmap` files (players' bundles land in `local/<game>/sessions/`). Bundles of another ROM are left out with a warning. `--help-wanted` lists the Code parts of the map that no trace of the region and no bundle ran, the largest first: what a player could help reach next. `--include-tainted` counts tainted segments too. Make the bundles evidence with `trace <file.gmap>`; `bundles` only reports. Bundles of a game without a mapping pack are cut every few minutes instead of by scene, and name the work RAM bytes that changed rarely and mostly around loads (new code, large DMA): `bundles` sums these `variableCandidates` over the bundles, with their names from mnemonics.json, as the segment variables a new pack (`games/<game>/regions/<region>/mapping.json`) can start from.
+
+## show
+
+```
+show <target>... [--bare] [--lines=N] [--refs] [--json]     read-only
+```
+
+In gaia-games: `npm run show <game> <region> <target>...` (`-- --fresh` extracts the region first). Prints the part of the extract that holds each target: its file, its offset and CPU address, the part of blocks.json it lies in, the block note (for the first unit of a file), the part note, and its lines as the extract has them. A target is a label (`FadeIn`, or `block.FadeIn`), a file offset (`0x01A2B3`, or six hex digits), or a CPU address (`03:8426`). An offset or address inside a unit marks its line with `>`. `--bare` drops the comments, `--lines=N` keeps N lines around the place, `--refs` adds who refers to the unit and what it refers to (the first five of each). A place that the extract does not show says why: the part it lies in and its type (`Binary`: nobody has looked at it yet), or that it lies in no part. It reads the kept extract, as GaiaMesen's `get_gaia_asm` does, and warns when the extract is older than the map; it exits with 1 when a target names nothing.
+
+## refs
+
+```
+refs <target>... [--raw] [--top=N] [--json]     read-only
+```
+
+In gaia-games: `npm run refs <game> <region> <target>...`. Who refers to a target, with the line of each reference:
+
+- **A label, an offset or a range** (`01A000-01A100`, file offsets, end exclusive): every linked reference of the extract to a label there, with its form (`short`, `long`, `bank`, `rel`, `module`) and the unit it comes from; references from inside the range are left out. These are facts of the map.
+- **RAM** (`!name`, `$0312`, `7E:0312`, or a name of mnemonics.json): every instruction that uses it, by name or by number, and whether it reads, writes or both (`INC`, `TSB` and the like). `$name+1` counts for the next byte, not for the name.
+- **`--raw`** adds places that may point at the target but are not linked yet: 24-bit values in the ROM outside Code, graphics and sound parts, and `LDA #word` with `LDA #bank` up to six lines later in code. A value counts only when it lands on a place: the target, a label, or a line of the extract (any byte of a range the extract shows no line of). They are candidates: a value can match by chance. Read each place, then link it with `blocks` (`labels`, `rewrites`, a pointer type). This is the step "nothing refers to" of `metrics`: one missing link can support everything behind it ([guide 04](../core/docs/rom-mapping/04-workflow-and-gates.md)).
 
 ## port
 

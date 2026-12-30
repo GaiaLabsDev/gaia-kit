@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0 (2026-12-30)
+
+- `show` prints the routine, table or label at a name, file offset or CPU address, with its block and part notes, from the extract; it says why when a place is not in the extract yet
+- `refs` lists who refers to a label or an address range, and every instruction that reads or writes a RAM variable; `--raw` adds pointers in the ROM and in code that are not linked yet, as candidates to read
+
 ## 0.8.0 (2026-12-30)
 
 - `metrics` adds two readability lines: instructions with a comment of their own (in a second region also those commented only in the base) and memory operands with a real name rather than a number or a placeholder
