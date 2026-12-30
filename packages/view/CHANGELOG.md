@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-30)
 
 - For editors of scenes: `sourceOf` names the file behind a tile, color or metatile, `setCell` and `resized` change maps and metatiles, and `Board.repaint` redraws only the cells that changed
 
