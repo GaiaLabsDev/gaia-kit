@@ -71,10 +71,10 @@ The byte-exact test cannot see a wrong name or a wrong note. These audits can. U
 ```text
 Audit the names of <game> <region> in gaia-games. Change nothing in this run.
 
-1. Run `audit --suspects` and read every entry in the code.
-2. Pick 20 more named routines at random, from different blocks. For each, read the code first and write down in one line what it does. Only then look at the name and the note.
+1. Run `audit --suspects` and read every entry in the code. For a second region also `audit --port=<base>`, and read each that differs.
+2. Run `audit --counts`: memory operands without a real name, comments, and note shapes that many units share. Then `audit --sample=<seed> --sheet=<path>` with a seed of your choice, and write the seed into your report. For each drawn routine, read the code first and write down in one line what it does. Only then look at the name and the note.
 
-Give me a table: label, what the code does, verdict (right / vague / wrong), proposed name, evidence. Put wrong ones first. Say how many of the 20 were right. If you could not tell, write that instead of guessing.
+Give me a table: label, what the code does, verdict (right / vague / wrong), proposed name, evidence. Put wrong ones first. Say how many of those drawn were right. If you could not tell, write that instead of guessing.
 
 Write each concern as feedback, not only here; a run that changes nothing still does: `npm run feedback <game> -- new concern "<title>" "<what you saw, what you would do>"` (`note F<n>` adds to one that is there). Name the F ids in your answer.
 ```
