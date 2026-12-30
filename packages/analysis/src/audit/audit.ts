@@ -16,6 +16,9 @@
  *   npm run audit -- --matrix              file -> file reference pairs (sorted by count; --top=N, default 40)
  *   npm run audit -- --suspects            every place that is likely wrong although the bytes are right (see suspects.ts)
  *   npm run audit -- --sanity              where the map contradicts itself or leaves out what it knows (see sanity.ts)
+ *   npm run audit -- --counts              memory operands by kind, comments, and note shapes that 5 or more units share (counts.ts)
+ *   npm run audit -- --sample=<seed>       a seeded draw of units to read, by strata (sample.ts); --sheet=<path> writes their text
+ *   npm run audit -- --port=<base>         each named unit against its twin in the region <base> (port-compare.ts)
  *   npm run audit -- --top=N               rows in the fan-in and matrix tables (default 25)
  *   npm run audit -- --json=<path>         also write the full report as JSON
  *
@@ -27,7 +30,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join, resolve } from 'node:path';
 import { AUTO_LABEL, loadAsmTree, listAssetNames } from '../lib/asm-index.ts';
 import type { AsmFile, AsmTree, AsmUnit } from '../lib/asm-index.ts';
-import { loadJsonFile } from '../lib/notes-common.ts';
+import { listAsmFiles, loadJsonFile } from '../lib/notes-common.ts';
 import type { Project } from '../project.ts';
 import { noteProblem, templateLeads } from './note-floor.ts';
 import { dataAsCode, unlikeTwins } from './suspects.ts';
@@ -38,6 +41,9 @@ import type { OverrideAudit } from './overrides.ts';
 import type { FileTypeEntry } from './assets.ts';
 import type { SanityPart, SanityReport } from './sanity.ts';
 import { span } from '../lib/timing.ts';
+import { countExtract, printCounts } from './counts.ts';
+import { drawSample, printSample, sampleSheet } from './sample.ts';
+import { comparePort, printPortCompare } from './port-compare.ts';
 import { extractAgeWarning } from '../lib/extract-age.ts';
 
 export interface AuditOptions {
@@ -53,6 +59,14 @@ export interface AuditOptions {
     overrides?: boolean;
     /** List the labels that still have an automatic name, most referenced first; a string keeps one kind (`code`) */
     unnamed?: boolean | string;
+    /** Count memory operands, comments and note shapes (counts.ts) */
+    counts?: boolean;
+    /** Draw a sample of units with this seed (sample.ts) */
+    sample?: number;
+    /** With sample: write the text of the drawn units to this file */
+    sheet?: string;
+    /** Compare each named unit with its twin in this region (port-compare.ts) */
+    port?: string;
     top?: number;
     json?: string;
 }
@@ -165,7 +179,10 @@ function sanityOf(project: Project, tree: AsmTree): SanityReport {
     // a block note explains a part only when the part is the whole block
     const explained = (p: SanityPart) => partNotes[p.name] !== undefined || (count.get(p.block) === 1 && blockNotes[p.block] !== undefined);
     const over = overridesOf(project, tree);
-    return mapSanity({ deadOverrides: over.instructions ? over.dead : undefined, tree, parts, types: read('types.json') as Record<string, string>, rewrites: read('rewrites.json') as Record<string, number>, structs: project.structs ?? read('structs.json'), ownStructs: Object.keys(read('structs.json')), offsets, explained, fileTypes: (project.fileTypes ?? read('fileTypes.json')) as Record<string, FileTypeEntry> });
+    // the RAM names of every region: a shared note may state the address of another one (note-address, blazer-R12)
+    const regionDirs = project.game && existsSync(join(project.game.folder, 'regions')) ? readdirSync(join(project.game.folder, 'regions')).map(r => join(project.game!.folder, 'regions', r)) : [project.dbDir];
+    const ramNames = regionDirs.flatMap(dir => existsSync(join(dir, 'mnemonics.json')) ? Object.keys(JSON.parse(readFileSync(join(dir, 'mnemonics.json'), 'utf-8'))).map(Number) : []);
+    return mapSanity({ ramNames, deadOverrides: over.instructions ? over.dead : undefined, tree, parts, types: read('types.json') as Record<string, string>, rewrites: read('rewrites.json') as Record<string, number>, structs: project.structs ?? read('structs.json'), ownStructs: Object.keys(read('structs.json')), offsets, explained, fileTypes: (project.fileTypes ?? read('fileTypes.json')) as Record<string, FileTypeEntry> });
 }
 
 export function runAudit(project: Project, options: AuditOptions): boolean {
@@ -176,9 +193,49 @@ export function runAudit(project: Project, options: AuditOptions): boolean {
     // a blocks, names or merge step since the last extract: the counts below are of the map before it (dkc-F3)
     const stale = extractAgeWarning(project, 'this audit');
     if (stale) console.warn(stale);
-    const ok = auditTree(project, options);
+    const ok = options.counts || options.sample !== undefined || options.port !== undefined ? auditReading(project, options) : auditTree(project, options);
     if (stale) console.warn(stale);
     return ok;
+}
+
+/** --counts, --sample and --port: the extract as text, the way a reader meets it */
+function auditReading(project: Project, options: AuditOptions): boolean {
+    const root = project.extractedDir, region = project.region;
+    const writeJson = (value: unknown) => {
+        if (!options.json) return;
+        const path = resolve(options.json);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, JSON.stringify(value, null, 2) + '\n', 'utf-8');
+    };
+    if (options.counts) {
+        const report = countExtract(root);
+        console.log(printCounts(report, region, options.top).join('\n'));
+        writeJson({ extractedDir: root, counts: report });
+        return true;
+    }
+    if (options.sample !== undefined) {
+        const report = drawSample(root, options.sample);
+        console.log(printSample(report, region).join('\n'));
+        if (options.sheet) {
+            const path = resolve(options.sheet);
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, sampleSheet(report, root).join('\n'), 'utf-8');
+            console.log(`\nThe text of the ${report.strata.reduce((a, s) => a + s.drawn.length, 0)} units: ${path}`);
+        }
+        writeJson({ extractedDir: root, sample: report });
+        return true;
+    }
+    const base = options.port!;
+    if (!project.game) { console.error('audit --port needs a game folder: it reads the extract of the other region from local/<game>/extracted/'); return false; }
+    const regions = Object.keys(project.core.readGameManifest(project.game.folder).regions);
+    if (!regions.includes(base) || base === region) { console.error(`audit --port=<base>: <base> is another region of ${project.game.id}: ${regions.filter(r => r !== region).join(', ') || 'it has no other'}`); return false; }
+    const baseRoot = project.core.gameWorkspace(project.game.folder, base).extractedDir;
+    const state = project.core.readExtractState(baseRoot);
+    if (state === null || state.status !== 'complete' || listAsmFiles(baseRoot).length === 0) { console.error(`${base} has no complete extract to compare with: npm run extract ${project.game.id} ${base}`); return false; }
+    const report = comparePort(root, baseRoot, region, base, loadNotes(project, 'partNotes', false));
+    console.log(printPortCompare(report).join('\n'));
+    writeJson({ extractedDir: root, baseExtractedDir: baseRoot, port: report });
+    return true;
 }
 
 function auditTree(project: Project, options: AuditOptions): boolean {

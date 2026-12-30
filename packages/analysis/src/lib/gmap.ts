@@ -18,7 +18,7 @@ import { inflateRawSync } from 'node:zlib';
 export const GMAP_KIND = 'gaiamesen-mapping';
 export const GMAP_FILES = new Set(['manifest.json', 'session.cdl', 'segments.json', 'events.jsonl', 'dma.jsonl', 'indirect.jsonl', 'suspects.jsonl']);
 /** Taints that make what a segment first reached no evidence. `logRestarted` is not one: the log only missed a while */
-export const TAINTS = new Set(['cheats', 'memoryWrite', 'debugger', 'suspect']);
+export const TAINTS = new Set(['cheats', 'memoryWrite', 'debugger', 'suspect', 'script', 'cpuState']);
 const MAX_BYTES = 64 << 20;
 
 export interface GmapManifest {

@@ -49,6 +49,8 @@ export interface AsmUnit {
     instructions: number;
     /** Instruction lines that carry a comment (the `; {address}` tag alone does not count). */
     commented: number;
+    /** Column-0 `; ...` lines inside the unit: the notes of its sub-labels, in order. */
+    inner?: string[];
 }
 
 export interface AsmFile {
@@ -67,6 +69,10 @@ export interface AsmFile {
     bank: number | null;
     /** Column-0 lines that are neither label, directive, comment, separator nor the closing `}` / `]` of a label. */
     oddLines: string[];
+    /** The block note: column-0 `; ...` lines before the first separator. */
+    blockNote?: string[];
+    /** `!name  value` lines: the names the file defines for memory, with their values, in file order (blazer-R11, R12). */
+    defines?: Map<string, number>;
 }
 
 export interface AsmRef {
@@ -101,6 +107,7 @@ const SUB = /^\s{2}(\w+):\s*(?:;.*)?$/;
 const INSTRUCTION = /^\s+([A-Z]{3})(?:\s|$)/;
 const TAG_ONLY = /;\s*\{\d+\}\s*$/;
 const TAG_AT = /;\s*\{\d+\}\s*(.*)$/;
+const DEFINE = /^!([A-Za-z_][A-Za-z0-9_]*)\s+([0-9A-Fa-f]+)/;
 const IDENT_TOKEN = /(?<![A-Za-z0-9_.])([&@^*!]?)([A-Za-z_][A-Za-z0-9_]*)(?:\.([A-Za-z_][A-Za-z0-9_]*))?/g;
 const BRANCHES = new Set(['BRA', 'BRL', 'BCC', 'BCS', 'BEQ', 'BNE', 'BMI', 'BPL', 'BVC', 'BVS', 'PER']);
 const LONG_JUMPS = new Set(['JSL', 'JML']);
@@ -129,6 +136,8 @@ export function parseAsmFile(text: string, name: string, rel: string): AsmFile {
         hasBlockNoteText: false,
         bank: null,
         oddLines: [],
+        blockNote: [],
+        defines: new Map(),
     };
 
     let leading: string[] = [];
@@ -136,13 +145,14 @@ export function parseAsmFile(text: string, name: string, rel: string): AsmFile {
     let seenSeparator = false;
     let seenUnit = false;
     let continued = false; // the line before ended a string line with `\` (the string goes on at column 0)
+    let inUnit = false; // after a top-level label and before the next separator: a column-0 comment is a note of a sub-label
 
     for (const raw of lines) {
         const line = raw.replace(/\s+$/, '');
         if (line === '') continue;
         if (continued && current) { current.body.push(line); continued = line.endsWith('\\'); continue; }
         continued = line.endsWith('\\');
-        if (SEPARATOR.test(line)) { leading = []; seenSeparator = true; continue; }
+        if (SEPARATOR.test(line)) { leading = []; seenSeparator = true; inUnit = false; continue; }
         if (line.startsWith('?')) {
             const inc = line.match(/^\?INCLUDE\s+'([^']+)'/);
             if (inc) file.includes.push(inc[1]);
@@ -150,9 +160,14 @@ export function parseAsmFile(text: string, name: string, rel: string): AsmFile {
             if (bank) file.bank = parseInt(bank[1], 16);
             continue;
         }
-        if (line.startsWith('!')) continue;
+        if (line.startsWith('!')) {
+            const def = line.match(DEFINE);
+            if (def) file.defines!.set(def[1], parseInt(def[2], 16));
+            continue;
+        }
         if (line.startsWith(';')) {
-            if (!seenSeparator && !seenUnit) file.hasBlockNoteText = true;
+            if (!seenSeparator && !seenUnit) { file.hasBlockNoteText = true; file.blockNote!.push(line); }
+            if (inUnit && current) (current.inner ??= []).push(line);
             leading.push(line);
             continue;
         }
@@ -162,6 +177,7 @@ export function parseAsmFile(text: string, name: string, rel: string): AsmFile {
             leading = [];
             file.units.push(current);
             seenUnit = true;
+            inUnit = true;
             continue;
         }
         if (!current) { file.oddLines.push(line); continue; }
@@ -174,12 +190,22 @@ export function parseAsmFile(text: string, name: string, rel: string): AsmFile {
         if (sub) { current.subLabels.push(sub[1]); continue; }
         if (INSTRUCTION.test(line)) {
             current.instructions++;
-            const tagged = line.match(TAG_AT);
-            const comment = tagged ? tagged[1] : (line.includes(';') ? line.slice(line.indexOf(';') + 1) : '');
-            if (comment.trim() !== '' && !TAG_ONLY.test(line)) current.commented++;
+            if (hasComment(line)) current.commented++;
         }
     }
     return file;
+}
+
+/** Whether an instruction line carries a comment; the `; {address}` tag alone is none. */
+export function hasComment(line: string): boolean {
+    const tagged = line.match(TAG_AT);
+    const comment = tagged ? tagged[1] : (line.includes(';') ? line.slice(line.indexOf(';') + 1) : '');
+    return comment.trim() !== '' && !TAG_ONLY.test(line);
+}
+
+/** Whether a body line is an instruction (`    LDA $16 ; {123}`). */
+export function isInstruction(line: string): boolean {
+    return INSTRUCTION.test(line);
 }
 
 /** The instruction mnemonic of a body line (`LDA`, `COP`), or null (data records, sub-labels). */

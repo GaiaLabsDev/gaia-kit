@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 (2026-12-30)
+
+- For editors of scenes: `sourceOf` names the file behind a tile, color or metatile, `setCell` and `resized` change maps and metatiles, and `Board.repaint` redraws only the cells that changed
+
 ## 0.4.0 (2026-12-30)
 
 - `compose` makes one picture of up to five layers from the values of the PPU registers: main and sub screen, priorities, windows, color math and the fixed color

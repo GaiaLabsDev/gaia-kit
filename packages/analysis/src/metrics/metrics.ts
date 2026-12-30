@@ -21,7 +21,9 @@ import { SIMILAR, addressMask, likeness, matchUnits, portSide, sameInstructions,
 import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 import type { Finding, Unverified } from './evidence.ts';
-import { measureDocumented, namedInCodePart, namedInDataPart } from './documented.ts';
+import { bankBytes, measureDocumented, namedInCodePart, namedInDataPart } from './documented.ts';
+import { countComments, countOperands } from './readable.ts';
+import type { CommentCount, OperandCount } from './readable.ts';
 import type { DocumentedCount, DocumentedPlace } from './documented.ts';
 import { checkFiles } from './files.ts';
 import { generatedKinds, generatedName } from './generated.ts';
@@ -37,6 +39,7 @@ import { innerReferences } from './inner-refs.ts';
 import { noteProblem } from '../audit/note-floor.ts';
 import type { InnerReferences } from './inner-refs.ts';
 import { span } from '../lib/timing.ts';
+import { unexplainedTwins } from './twin-notes.ts';
 import type { FillerCheck } from './filler-check.ts';
 import { factsOf, milestoneOf, milestoneTitle, readThresholds } from './milestone.ts';
 import type { Milestone, MilestoneFacts, MilestoneId } from './milestone.ts';
@@ -104,16 +107,25 @@ export interface MetricsReport {
     twin?: { with: string; bytes: number } | { with: string; skipped: string } | null;
     /** Format 2 adds the fields of DocumentedCount: `bytes` of `of` (mapped bytes without the header) are in documented units */
     documented: Partial<DocumentedCount> & {
-        /** `parts`: the parts (or asm files) that hold the unnamed labels, `lists.unnamed` (brainlord-F18; absent before 2026-12-29) */
-        named: { labels: number; of: number; parts?: number };
+        /** `parts`: the parts (or asm files) that hold the unnamed labels, `lists.unnamed` (brainlord-F18; absent before 2026-12-29).
+         *  `baseAddress`: the labels whose name is a name of the base region and this region's own address
+         *  (`cm_npc_master_record_00741C` for `cm_npc_master_record`), as a port leaves them; Named counts them as generated.
+         *  Only in a region that extends another (blazer-R10; absent before 2026-12-30) */
+        named: { labels: number; of: number; parts?: number; baseAddress?: number };
         described: { blocks: number; ofBlocks: number; routines: number; ofRoutines: number };
+        /** blazer-R11: instructions with a comment of their own, and in a second region those with one in the same routine of the base (readable.ts; absent before 2026-12-30) */
+        comments?: CommentCount;
+        /** blazer-R11: memory operands, those with a name and those with a placeholder name (readable.ts; absent before 2026-12-30) */
+        operands?: OperandCount;
         /** Bytes of typed parts and files with a current review record; `people` and `agents` add up to `bytes` */
         reviewed: { bytes: number; people: number; agents: number };
     };
     /** Names shared with the region this one extends, and those that mean something else there. Null: it extends none, or that one has no extract */
     agreement: { with: string; shared: number; conflicts: number;
         /** Routines with a base routine's name and other instructions that port's Similar test still finds the same (iog-F11; absent before 2026-12-29). They do not count in `conflicts` */
-        similar?: number } | null;
+        similar?: number;
+        /** Code twins that differ from the base and have neither a part note of this region nor a mention in the plans or docs (P1; blazer-R13, absent before 2026-12-30). Null: the plans folder of local/ is not there, not checked */
+        unexplained?: number | null } | null;
     groups: Record<string, GroupMetrics>;
     lists: {
         disputed: Finding[];
@@ -121,6 +133,8 @@ export interface MetricsReport {
         conflicts: { name: string; why: string }[];
         /** The routines of `agreement.similar`, with where they part and how many bytes are the same (iog-F11) */
         similarToBase?: { name: string; why: string }[];
+        /** The twins of `agreement.unexplained`, the first 100, with where they part from the base (blazer-R13) */
+        unexplainedTwins?: { name: string; why: string }[];
         /** The largest ones; `unreferenced` has the totals */
         unreferencedData: Omit<Finding, 'why'>[];
         /** Units and files with mapped bytes that nothing verifies, the largest first, with why (rs1-R31); `unverified` has the totals */
@@ -372,8 +386,8 @@ export interface SameName { name: string; base: { start: number; end: number }; 
  * constants may not; or, where decoding cannot follow, `port`'s address mask of the base extract). Whether `port` found the part around it does not matter. `sameName` lists every routine here with
  * the name of such a base routine, the same or not. Without the base (no ROM, no extract) both stay empty.
  */
-export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array, units: readonly { label: string; start: number; end: number; code: boolean }[] = []): Promise<{ twin: MetricsReport['twin']; sameAsBase: Set<string>; sameName: SameName[]; similar: Map<string, number> }> {
-    const none = () => ({ sameAsBase: new Set<string>(), sameName: [] as SameName[], similar: new Map<string, number>() });
+export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array, units: readonly { label: string; start: number; end: number; code: boolean }[] = []): Promise<{ twin: MetricsReport['twin']; sameAsBase: Set<string>; sameName: SameName[]; similar: Map<string, number>; sameCode: Set<string>; baseTree: AsmTree | null }> {
+    const none = () => ({ sameAsBase: new Set<string>(), sameName: [] as SameName[], similar: new Map<string, number>(), sameCode: new Set<string>(), baseTree: null });
     if (!project.game) return { twin: null, ...none() };
     const main = project.core.readGameManifest(project.game.folder).regions[project.region]?.extends;
     if (!main) return { twin: null, ...none() };
@@ -394,7 +408,9 @@ export async function twinEvidence(project: Project, map: RomMap, state: Uint8Ar
     const operands = units.length ? addressMask(base.extractedDir, from.rom, opcodes, { everyOperand: true }) : undefined;
     const alike = (b: Span, h: Span) => operands?.some(Boolean) ? sameMasked(from.rom, b.start, rom, h.start, b.end - b.start, operands)
         : sameInstructions(from.rom, b.start, rom, h.start, b.end - b.start, opcodes, ...flagsOf(from.overrides, b.start));
-    return { twin, ...sameAsBaseOf(base, baseEvidence, alike, units), similar };
+    // blazer-R11: every routine here that is the same as the base routine of its name, documented there or not
+    const sameCode = sameRoutines(new Set(baseEvidence.evidence.units.filter(u => u.code).map(u => u.label)), baseEvidence.evidence.units, units, alike).sameAsBase;
+    return { twin, ...sameAsBaseOf(base, baseEvidence, alike, units), similar, sameCode, baseTree: baseEvidence.tree };
 }
 
 /** D3: see `twinEvidence`. The routines of the base that pass the test of Documented on their own, with the notes as the base reads them */
@@ -485,16 +501,24 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     // N2: a data label with a generated name inside a data part whose own label has a name of its own counts as named (no note asked);
     // N3: a code label with a generated name inside an explained data part (a name of its own and a note above the floor) too
     // terranigma-F9: a label with a generated name inside a code part whose own label has a name of its own counts as named
-    const through = namedInDataPart(map, evidence.units, tree, part => !generated(part), documented.explained, generated);
-    for (const key of namedInCodePart(map, evidence.units, tree, generated)) through.add(key);
-    const named: { labels: number; of: number; parts?: number } = { labels: 0, of: 0 }, unnamed: { file: string; label: string }[] = [], described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
+    // D10 (blazer-R10): no label counts through a part that is a whole bank
+    // blazer-R10 (User decision 2026-12-30): in a second region, a name of the base with this region's own address added is
+    // generated for Named, as a label and as the name of a part (`baseWithAddress`). Documented keeps N4
+    const baseComplete = !!(project.game && project.mainExtractedDir && core.readExtractState(project.mainExtractedDir)?.status === 'complete');
+    const baseTree = baseComplete ? loadAsmTree(project.mainExtractedDir!) : null;
+    const withAddress = baseTree ? baseWithAddress(tree, baseTree, evidence.units, assets, generated) : new Set<string>();
+    const unnamedName = (name: string) => generated(name) || withAddress.has(name);
+    const bank = bankBytes(project.memoryMode);
+    const through = namedInDataPart(map, evidence.units, tree, part => !unnamedName(part), part => !withAddress.has(part) && documented.explained(part), unnamedName, bank);
+    for (const key of namedInCodePart(map, evidence.units, tree, unnamedName, bank)) through.add(key);
+    const named: MetricsReport['documented']['named'] = { labels: 0, of: 0 }, unnamed: { file: string; label: string }[] = [], described = { blocks: 0, ofBlocks: 0, routines: 0, ofRoutines: 0 };
     for (const [block] of blockGroup) { described.ofBlocks++; if (blockNotes[block] !== undefined) described.blocks++; }
     for (const file of tree.files.values()) {
         if (assets.has(file.name)) continue;
         const g = group(blockGroup.get(file.name) ?? file.group);
         for (const u of file.units) {
             named.of++; g.of++;
-            if (!generated(u.label) || through.has(`${file.name}\n${u.label}`)) { named.labels++; g.named++; }
+            if (!unnamedName(u.label) || through.has(`${file.name}\n${u.label}`)) { named.labels++; g.named++; }
             else unnamed.push({ file: file.name, label: u.label });
             if (u.kind !== 'code') continue;
             described.ofRoutines++; g.routines++;
@@ -502,17 +526,21 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         }
     }
     for (const e of map.entries) if (e.source === 'part' || e.source === 'file') { const g = group(e.group); g.parts++; if (reviews.has(e.name)) g.reviewed++; }
-    for (const r of tree.refs) if (generated(r.to) && !assets.has(r.toFile) && labelTop(tree, r.to) !== r.fromLabel) group(blockGroup.get(r.toFile) ?? '').unnamedRefs++;
+    for (const r of tree.refs) if (unnamedName(r.to) && !assets.has(r.toFile) && labelTop(tree, r.to) !== r.fromLabel) group(blockGroup.get(r.toFile) ?? '').unnamedRefs++;
     const unnamedParts = span('unnamed by part', () => unnamedByPart(map, evidence.units, tree, unnamed));
     named.parts = unnamedParts.length;
+    if (baseTree) named.baseAddress = withAddress.size;
 
     // ---- the region this one extends
-    let agreement: MetricsReport['agreement'] = null, conflicts: { name: string; why: string }[] = [], similarToBase: { name: string; why: string }[] = [];
-    if (project.game && project.mainExtractedDir && core.readExtractState(project.mainExtractedDir)?.status === 'complete') {
+    let agreement: MetricsReport['agreement'] = null, conflicts: { name: string; why: string }[] = [], similarToBase: { name: string; why: string }[] = [], unexplained: { name: string; why: string }[] = [];
+    if (project.game && baseTree) {
         const main = core.readGameManifest(project.game.folder).regions[project.region].extends!;
-        const found = regionConflicts(tree, loadAsmTree(project.mainExtractedDir), loadNotes(project, 'partNotes', false), twins?.similar);
+        const found = regionConflicts(tree, baseTree, loadNotes(project, 'partNotes', false), twins?.similar);
         conflicts = found.conflicts; similarToBase = found.similar;
-        agreement = { with: main, shared: found.shared, conflicts: conflicts.length, similar: similarToBase.length };
+        const own = loadNotes(project, 'partNotes', false);
+        const twinsLeft = span('twins without a note', () => unexplainedTwins(project.extractedDir, project.mainExtractedDir!, project.region, main, own, project.localDir ? join(project.localDir, 'plans') : null, project.docsDirs));
+        unexplained = twinsLeft.list;
+        agreement = { with: main, shared: found.shared, conflicts: conflicts.length, similar: similarToBase.length, unexplained: twinsLeft.count };
     }
 
     const report: MetricsReport = {
@@ -523,11 +551,12 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         rawBlocks: { min: RAW_ARRAY_MIN, count: map.rawBlocks.length, bytes: map.rawBlocks.reduce((n, b) => n + b.bytes, 0), inner: { count: inner.length, bytes: inner.reduce((n, b) => n + b.bytes, 0), refs: inner.reduce((n, b) => n + b.refs, 0) } },
         verified: { bytes: by[TRACE] + by[REFERENCE] + by[CHECK] + by[REVIEW] + by[TWIN], byTrace: by[TRACE], byReference: by[REFERENCE], byCheck: by[CHECK], byReview: by[REVIEW], byTwin: by[TWIN], disputed: by[DISPUTED] },
         twin,
-        documented: { ...documented.count, named, described, reviewed: { bytes: reviewedBytes.person + reviewedBytes.agent, people: reviewedBytes.person, agents: reviewedBytes.agent } },
+        documented: { ...documented.count, named, described, reviewed: { bytes: reviewedBytes.person + reviewedBytes.agent, people: reviewedBytes.person, agents: reviewedBytes.agent },
+            comments: span('comments', () => countComments(tree, twins?.baseTree ?? null, twins?.sameCode)), operands: span('operands', () => countOperands(tree)) },
         agreement,
         groups: Object.fromEntries(Object.entries(groups).sort(([a], [b]) => (a < b ? -1 : 1))),
         lists: {
-            disputed: evidence.disputed, unfit: evidence.unfit, conflicts, ...(agreement ? { similarToBase } : {}),
+            disputed: evidence.disputed, unfit: evidence.unfit, conflicts, ...(agreement ? { similarToBase, unexplainedTwins: unexplained.slice(0, UNREFERENCED_MAX) } : {}),
             unreferencedData: evidence.unreferenced.slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
             unverified: unverified.slice(0, UNREFERENCED_MAX),
             rawBlocks: map.rawBlocks.slice(0, RAW_BLOCKS_MAX),
@@ -550,6 +579,30 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         sanity: options.sanity ?? null,
     });
     return report;
+}
+
+/**
+ * blazer-R10: the top-level labels of a second region whose name is a top-level name of the base region, `_` and the
+ * label's own file offset in six hex digits (`cm_npc_master_record_00741C`, where the base has `cm_npc_master_record`).
+ * `port` leaves such names when the base still had an address in the name, or when two units here met one name there.
+ * Named counts them as generated (User decision 2026-12-30): the words are the base's, the address says only where the unit
+ * lies here, and a reader or patch that looks for the base name does not find it. Documented keeps them as names (N4).
+ * Labels inside a file of files.json and generated names are not in the set.
+ */
+export function baseWithAddress(tree: AsmTree, base: AsmTree, units: readonly { file: string; label: string; start: number }[], assets: ReadonlySet<string>, generated: (name: string) => boolean): Set<string> {
+    const names = new Set<string>();
+    for (const file of base.files.values()) for (const u of file.units) names.add(u.label);
+    const startOf = new Map<string, number>();
+    for (const u of units) { const key = `${u.file}\n${u.label}`; if (u.start >= 0 && !startOf.has(key)) startOf.set(key, u.start); }
+    const found = new Set<string>();
+    for (const file of tree.files.values()) {
+        if (assets.has(file.name)) continue;
+        for (const u of file.units) {
+            const m = /^(.+)_([0-9A-F]{6})$/.exec(u.label);
+            if (m && !generated(u.label) && names.has(m[1]) && startOf.get(`${file.name}\n${u.label}`) === parseInt(m[2], 16)) found.add(u.label);
+        }
+    }
+    return found;
 }
 
 /** Vectors that the handlers of the CPU use, in config.json */
@@ -667,7 +720,9 @@ export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: bo
         `  Mapped     ${percent(r.mapped.bytes, r.mapped.of).padStart(7)}  ${r.mapped.bytes} of ${r.mapped.of} bytes have a type that says what they are; ${r.mapped.binary} are Binary${r.mapped.opaque ? `, ${r.mapped.opaque} in files whose type reads as Binary` : ''}${r.mapped.arrays ? `, ${r.mapped.arrays} in bare Byte or Word arrays of ${r.rawBlocks?.min ?? RAW_ARRAY_MIN} bytes or more` : ''}`,
         ...(r.rawBlocks?.count ? [`  Raw blocks ${String(r.rawBlocks.count).padStart(7)}  entries of ${r.rawBlocks.min} bytes or more that print as hex or as bare numbers, ${r.rawBlocks.bytes} bytes${r.rawBlocks.inner?.count ? `; ${r.rawBlocks.inner.count} of them have ${r.rawBlocks.inner.refs} references inside` : ''}. A finished region has none`] : []),
         `  Accuracy   ${percent(v.bytes, accuracyBase(r)).padStart(7)}  of those${r.mapped.opaque || r.mapped.arrays ? ' and the opaque files and bare arrays, which count as not verified' : ''}: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review${v.byTwin ? `, ${v.byTwin} by the twin in ${(r.twin as { with: string }).with}` : ''}; ${v.disputed} disputed`,
-        `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels${d.named.parts ? `; the ${d.named.of - d.named.labels} unnamed lie in ${d.named.parts} part(s), --unnamed lists them` : ''}`,
+        `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels${d.named.parts ? `; the ${d.named.of - d.named.labels} unnamed lie in ${d.named.parts} part(s), --unnamed lists them` : ''}${d.named.baseAddress ? `; ${d.named.baseAddress} count as unnamed because they are a name of ${(r.agreement as { with: string } | null)?.with ?? 'the base'} with this region's address added: give them the base name` : ''}`,
+        ...(d.comments ? [`  Comments   ${percent(d.comments.own, d.comments.instructions).padStart(7)}  ${d.comments.own} of ${d.comments.instructions} instructions have a comment of their own${d.comments.twin !== undefined ? `; ${d.comments.twin} more (${percent(d.comments.twin, d.comments.instructions)}) have none here and one in the same routine of ${(r.twin as { with: string } | null)?.with ?? 'the base'}` : ''}`] : []),
+        ...(d.operands ? [`  Operands   ${percent(d.operands.named, d.operands.of).padStart(7)}  ${d.operands.named} of ${d.operands.of} memory operands have a name; ${d.operands.placeholders} a placeholder name (D_temp1280), ${d.operands.of - d.operands.named - d.operands.placeholders} a number`] : []),
         `  Described  ${percent(d.described.routines, d.described.ofRoutines).padStart(7)}  ${d.described.routines} of ${d.described.ofRoutines} routines have a note, and ${d.described.blocks} of ${d.described.ofBlocks} blocks`,
         `  Reviewed   ${percent(d.reviewed.bytes, r.mapped.bytes).padStart(7)}  ${d.reviewed.people} bytes by people, ${d.reviewed.agents} by agents`,
     ];
@@ -685,7 +740,7 @@ export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: bo
         for (const t of left) out.push(`    left out: ${t.trace}: ${t.why}`);
     }
     if (r.twin && 'skipped' in r.twin) out.push(`  By twin: not counted, ${r.twin.skipped}`);
-    if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there${r.agreement.similar ? ` (${r.agreement.similar} the same through Similar)` : ''}`);
+    if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there${r.agreement.similar ? ` (${r.agreement.similar} the same through Similar)` : ''}${r.agreement.unexplained === undefined ? '' : r.agreement.unexplained === null ? '; differing code twins not checked: no local plans folder' : `; ${r.agreement.unexplained} differing code twin(s) without a note of this region or a mention in the plans or docs`}`);
     const list = (title: string, items: { name: string; at?: number; bytes?: number; why?: string; refs?: number }[], total = items.length) => {
         if (!total) return;
         out.push(`  ${title}: ${total}`);
@@ -699,6 +754,7 @@ export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: bo
     list('Disputed: the bytes speak against the type', r.lists.disputed);
     list('Reached, but the range does not fit the type', r.lists.unfit);
     list('Names that mean something else in the other region', r.lists.conflicts);
+    list(`Differing code twins without a part note of this region or a mention in the plans or docs (P1): write what differs in a part note, or name it in the plan or the page of differences. All of them: npm run audit -- --port=${r.agreement?.with ?? '<base>'}`, r.lists.unexplainedTwins ?? [], r.agreement?.unexplained ?? 0);
     list(`The same routine through port's Similar, though the instructions differ: not counted as meaning something else (iog-F11)`, r.lists.similarToBase ?? []);
     if (r.unverified) list(`Unverified, the largest first, ${r.unverified.bytes} bytes: each routine, part or file with mapped bytes that nothing verifies, and why. Settle the start of a chain first: one link verifies what waits behind it`, r.lists.unverified ?? [], r.unverified.places);
     list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes. Mostly the map lacks a link: a pointer that is still a number, or a chain`, r.lists.unreferencedData, r.unreferenced.places);
