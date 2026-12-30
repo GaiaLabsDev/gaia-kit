@@ -22,6 +22,8 @@ import { loadGameProject, relPath } from '../project.ts';
 import type { Project } from '../project.ts';
 import type { Finding, Unverified } from './evidence.ts';
 import { bankBytes, measureDocumented, namedInCodePart, namedInDataPart } from './documented.ts';
+import { countComments, countOperands } from './readable.ts';
+import type { CommentCount, OperandCount } from './readable.ts';
 import type { DocumentedCount, DocumentedPlace } from './documented.ts';
 import { checkFiles } from './files.ts';
 import { generatedKinds, generatedName } from './generated.ts';
@@ -111,6 +113,10 @@ export interface MetricsReport {
          *  Only in a region that extends another (blazer-R10; absent before 2026-12-30) */
         named: { labels: number; of: number; parts?: number; baseAddress?: number };
         described: { blocks: number; ofBlocks: number; routines: number; ofRoutines: number };
+        /** blazer-R11: instructions with a comment of their own, and in a second region those with one in the same routine of the base (readable.ts; absent before 2026-12-30) */
+        comments?: CommentCount;
+        /** blazer-R11: memory operands, those with a name and those with a placeholder name (readable.ts; absent before 2026-12-30) */
+        operands?: OperandCount;
         /** Bytes of typed parts and files with a current review record; `people` and `agents` add up to `bytes` */
         reviewed: { bytes: number; people: number; agents: number };
     };
@@ -380,8 +386,8 @@ export interface SameName { name: string; base: { start: number; end: number }; 
  * constants may not; or, where decoding cannot follow, `port`'s address mask of the base extract). Whether `port` found the part around it does not matter. `sameName` lists every routine here with
  * the name of such a base routine, the same or not. Without the base (no ROM, no extract) both stay empty.
  */
-export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array, units: readonly { label: string; start: number; end: number; code: boolean }[] = []): Promise<{ twin: MetricsReport['twin']; sameAsBase: Set<string>; sameName: SameName[]; similar: Map<string, number> }> {
-    const none = () => ({ sameAsBase: new Set<string>(), sameName: [] as SameName[], similar: new Map<string, number>() });
+export async function twinEvidence(project: Project, map: RomMap, state: Uint8Array, units: readonly { label: string; start: number; end: number; code: boolean }[] = []): Promise<{ twin: MetricsReport['twin']; sameAsBase: Set<string>; sameName: SameName[]; similar: Map<string, number>; sameCode: Set<string>; baseTree: AsmTree | null }> {
+    const none = () => ({ sameAsBase: new Set<string>(), sameName: [] as SameName[], similar: new Map<string, number>(), sameCode: new Set<string>(), baseTree: null });
     if (!project.game) return { twin: null, ...none() };
     const main = project.core.readGameManifest(project.game.folder).regions[project.region]?.extends;
     if (!main) return { twin: null, ...none() };
@@ -402,7 +408,9 @@ export async function twinEvidence(project: Project, map: RomMap, state: Uint8Ar
     const operands = units.length ? addressMask(base.extractedDir, from.rom, opcodes, { everyOperand: true }) : undefined;
     const alike = (b: Span, h: Span) => operands?.some(Boolean) ? sameMasked(from.rom, b.start, rom, h.start, b.end - b.start, operands)
         : sameInstructions(from.rom, b.start, rom, h.start, b.end - b.start, opcodes, ...flagsOf(from.overrides, b.start));
-    return { twin, ...sameAsBaseOf(base, baseEvidence, alike, units), similar };
+    // blazer-R11: every routine here that is the same as the base routine of its name, documented there or not
+    const sameCode = sameRoutines(new Set(baseEvidence.evidence.units.filter(u => u.code).map(u => u.label)), baseEvidence.evidence.units, units, alike).sameAsBase;
+    return { twin, ...sameAsBaseOf(base, baseEvidence, alike, units), similar, sameCode, baseTree: baseEvidence.tree };
 }
 
 /** D3: see `twinEvidence`. The routines of the base that pass the test of Documented on their own, with the notes as the base reads them */
@@ -543,7 +551,8 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         rawBlocks: { min: RAW_ARRAY_MIN, count: map.rawBlocks.length, bytes: map.rawBlocks.reduce((n, b) => n + b.bytes, 0), inner: { count: inner.length, bytes: inner.reduce((n, b) => n + b.bytes, 0), refs: inner.reduce((n, b) => n + b.refs, 0) } },
         verified: { bytes: by[TRACE] + by[REFERENCE] + by[CHECK] + by[REVIEW] + by[TWIN], byTrace: by[TRACE], byReference: by[REFERENCE], byCheck: by[CHECK], byReview: by[REVIEW], byTwin: by[TWIN], disputed: by[DISPUTED] },
         twin,
-        documented: { ...documented.count, named, described, reviewed: { bytes: reviewedBytes.person + reviewedBytes.agent, people: reviewedBytes.person, agents: reviewedBytes.agent } },
+        documented: { ...documented.count, named, described, reviewed: { bytes: reviewedBytes.person + reviewedBytes.agent, people: reviewedBytes.person, agents: reviewedBytes.agent },
+            comments: span('comments', () => countComments(tree, twins?.baseTree ?? null, twins?.sameCode)), operands: span('operands', () => countOperands(tree)) },
         agreement,
         groups: Object.fromEntries(Object.entries(groups).sort(([a], [b]) => (a < b ? -1 : 1))),
         lists: {
@@ -712,6 +721,8 @@ export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: bo
         ...(r.rawBlocks?.count ? [`  Raw blocks ${String(r.rawBlocks.count).padStart(7)}  entries of ${r.rawBlocks.min} bytes or more that print as hex or as bare numbers, ${r.rawBlocks.bytes} bytes${r.rawBlocks.inner?.count ? `; ${r.rawBlocks.inner.count} of them have ${r.rawBlocks.inner.refs} references inside` : ''}. A finished region has none`] : []),
         `  Accuracy   ${percent(v.bytes, accuracyBase(r)).padStart(7)}  of those${r.mapped.opaque || r.mapped.arrays ? ' and the opaque files and bare arrays, which count as not verified' : ''}: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review${v.byTwin ? `, ${v.byTwin} by the twin in ${(r.twin as { with: string }).with}` : ''}; ${v.disputed} disputed`,
         `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels${d.named.parts ? `; the ${d.named.of - d.named.labels} unnamed lie in ${d.named.parts} part(s), --unnamed lists them` : ''}${d.named.baseAddress ? `; ${d.named.baseAddress} count as unnamed because they are a name of ${(r.agreement as { with: string } | null)?.with ?? 'the base'} with this region's address added: give them the base name` : ''}`,
+        ...(d.comments ? [`  Comments   ${percent(d.comments.own, d.comments.instructions).padStart(7)}  ${d.comments.own} of ${d.comments.instructions} instructions have a comment of their own${d.comments.twin !== undefined ? `; ${d.comments.twin} more (${percent(d.comments.twin, d.comments.instructions)}) have none here and one in the same routine of ${(r.twin as { with: string } | null)?.with ?? 'the base'}` : ''}`] : []),
+        ...(d.operands ? [`  Operands   ${percent(d.operands.named, d.operands.of).padStart(7)}  ${d.operands.named} of ${d.operands.of} memory operands have a name; ${d.operands.placeholders} a placeholder name (D_temp1280), ${d.operands.of - d.operands.named - d.operands.placeholders} a number`] : []),
         `  Described  ${percent(d.described.routines, d.described.ofRoutines).padStart(7)}  ${d.described.routines} of ${d.described.ofRoutines} routines have a note, and ${d.described.blocks} of ${d.described.ofBlocks} blocks`,
         `  Reviewed   ${percent(d.reviewed.bytes, r.mapped.bytes).padStart(7)}  ${d.reviewed.people} bytes by people, ${d.reviewed.agents} by agents`,
     ];

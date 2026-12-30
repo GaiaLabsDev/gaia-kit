@@ -150,6 +150,14 @@ To raise it, take `npm run metrics <game> <region>`:
 
 `metrics:check` warns when Documented goes down, and does not fail.
 
+### Comments and operands
+
+Two numbers of their own (blazer-R11), reported by `npm run metrics <game> <region>` and kept in the report under `documented.comments` and `documented.operands`. No milestone and no gate asks for them, and `metrics:check` does not compare them; they say how the code reads, where Named and Documented can count through a part or a twin.
+
+- **Comments**: of all instructions of the asm, those with a comment of their own on the line (the `; {address}` tag alone is none). In a region that extends another the line adds those without a comment here whose instruction has one in the routine of the same name in the base, when that routine has the same length and the same code (the test of "Routines the same as the base" above, here for every routine of the base, documented or not): a reader finds that comment one link away. Documented counts such a routine through its twin; this number says how much of the region's own text is explained. blazer jp on 2026-12-30: `0 of 33995 instructions have a comment of their own; 1445 more (4.3 %) have none here and one in the same routine of us`.
+- **Operands**: memory operands, and those of them with a name. A memory operand is the operand of an instruction that is no jump, call, branch, block move, `REP`, `SEP`, `PEA`, `PER`, `COP` or `BRK`, and no immediate (`#`) or accumulator (`A`): a number (`$16`, `$0374`, `$0016, X`, `$7E2000`), or a name the asm defines for memory (`!player_x 0374`, written `$player_x`; mnemonics.json and records.json, [06, Direct page names](06-code.md#direct-page-names)). A ROM label (``metrics:check` warns when Documented goes down, and does not fail.
+table`) is none. A placeholder name counts as no name: a placeholder word with a number (`D_temp1280`, `temp_12`, `unk_3A`; `temp`, `tmp`, `unk`, `unknown`, `var`, `scratch`, `misc`, `work`) or a name that ends in an address of four to six hex digits (`buffer_7E2000`). The line gives the three parts: named, placeholder, number. Raise it with names for the RAM the code uses most; a placeholder name is no better than the number.
+
 ## Before each iteration: check the tools
 
 gaia-games runs the tools from the `dist` folders of the local gaia-kit, so a new build there changes them under your hands. `npm start <game>` says whether that happened since the last commit of your game. Run it at the start of each session and after a break.
