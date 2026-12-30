@@ -1,6 +1,6 @@
 {
   "name": "@gaialabs/library",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The browser base of the GaiaLabs tools: the visitor's library of ROMs, ROM checks, the game worker and the build step for its maps",
   "funding": [
     "https://github.com/sponsors/GaiaLabsDev",

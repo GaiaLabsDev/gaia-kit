@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-30)
 
 - First release: the browser base of the GaiaLabs tools, taken out of the ROM explorer so that the map editor and the sprite viewer can use it too
 - `openLibrary` and `Library` keep the ROMs a visitor has opened, with a file handle or a copy in the browser, under the names the explorer already uses: a ROM opened there is open in every tool on the same address
