@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `metrics` adds two readability lines: instructions with a comment of their own (in a second region also those commented only in the base) and memory operands with a real name rather than a number or a placeholder
+- Named is stricter. In a second region a name of the base region with the label's own address added counts as unnamed, and no label counts as named through a part as large as a ROM bank
+- A second region counts as ported only when every routine that differs from its twin in the base has a part note of its own or is named in the plans or docs; `metrics` lists the others
+- `audit --counts`, `--sample=<seed>` and `--port=<base>` count operands, comments and repeated note shapes, draw a seeded sample to read, and compare a second region with its base routine by routine
+- `audit --sanity` lists notes that state a RAM address the code below them does not use, such as an address of another region in a shared note
+- fix: trace, census and bundles leave out play recorded while a Lua script ran or after `set_cpu_state`, as GaiaMesen 0.10.1 marks it
+
 ## 0.7.0 (2026-12-29)
 
 - `metrics --unnamed` lists the labels that Named counts as unnamed, grouped by the part that holds them, the largest first
