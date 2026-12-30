@@ -165,7 +165,10 @@ function sanityOf(project: Project, tree: AsmTree): SanityReport {
     // a block note explains a part only when the part is the whole block
     const explained = (p: SanityPart) => partNotes[p.name] !== undefined || (count.get(p.block) === 1 && blockNotes[p.block] !== undefined);
     const over = overridesOf(project, tree);
-    return mapSanity({ deadOverrides: over.instructions ? over.dead : undefined, tree, parts, types: read('types.json') as Record<string, string>, rewrites: read('rewrites.json') as Record<string, number>, structs: project.structs ?? read('structs.json'), ownStructs: Object.keys(read('structs.json')), offsets, explained, fileTypes: (project.fileTypes ?? read('fileTypes.json')) as Record<string, FileTypeEntry> });
+    // the RAM names of every region: a shared note may state the address of another one (note-address, blazer-R12)
+    const regionDirs = project.game && existsSync(join(project.game.folder, 'regions')) ? readdirSync(join(project.game.folder, 'regions')).map(r => join(project.game!.folder, 'regions', r)) : [project.dbDir];
+    const ramNames = regionDirs.flatMap(dir => existsSync(join(dir, 'mnemonics.json')) ? Object.keys(JSON.parse(readFileSync(join(dir, 'mnemonics.json'), 'utf-8'))).map(Number) : []);
+    return mapSanity({ ramNames, deadOverrides: over.instructions ? over.dead : undefined, tree, parts, types: read('types.json') as Record<string, string>, rewrites: read('rewrites.json') as Record<string, number>, structs: project.structs ?? read('structs.json'), ownStructs: Object.keys(read('structs.json')), offsets, explained, fileTypes: (project.fileTypes ?? read('fileTypes.json')) as Record<string, FileTypeEntry> });
 }
 
 export function runAudit(project: Project, options: AuditOptions): boolean {

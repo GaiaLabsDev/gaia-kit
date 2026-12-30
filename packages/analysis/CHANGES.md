@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-30 · blazer-R12 · audit
+`audit --sanity` has a new `read` check, `note-address`: each note that states a RAM address (`$0486`, `$7E0486`, `dp$38`) that the code below it does not use, with the addresses. A `$XXXX` counts only when a define of the extract or `mnemonics.json` of a region of the game names it; immediates, `bit`/`flag` values, counts of bytes, registers, ROM addresses and the notes of data units are left out. Notes are shared: name the variable, not its address (User decision 2026-12-30, core guide 14, Notes). It is a `read` count: the milestones and `npm run commit` do not read it.
+Run: `npm run audit -- --sanity --game=blazer --region=jp`. Expect: `note-address` with about 180 notes, such as `DmaOamBuffer: note states $0486` and `Cop3B_JumpIfSwitchSetElseHold: note states dp$38`; blazer us about 75, notes that name a variable of other code.
+
 ## 2026-12-29 · scenes
 A game's code module may export `scenes`: what its scene scripts load and tell the PPU, for the map viewer and the explorer (guide 20, Scenes). iog, blazer and robotrek have it in `types/scenes.mjs`. It changes nothing that is extracted or built. The file names scene commands and tables of the map: when you rename one of them, change it there in the same commit.
 Run: `npm run test:check` in gaia-games after such a rename. Expect: `test/scenes.test.mjs` passes; it fails with the name that the map no longer has.

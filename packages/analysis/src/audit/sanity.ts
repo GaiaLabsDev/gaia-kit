@@ -5,6 +5,7 @@
  */
 import type { AsmTree, AsmUnit } from '../lib/asm-index.ts';
 import { assetChecks, type FileTypeEntry } from './assets.ts';
+import { noteAddresses } from './note-addresses.ts';
 
 export interface SanityPart { name: string; block: string; start: number; end: number; type: string }
 export interface SanityInput {
@@ -27,6 +28,8 @@ export interface SanityInput {
     deadOverrides?: Array<{ at: number; entry: Record<string, unknown>; text: string }>;
     /** fileTypes.json, also the types the region takes over from another one: for `file-types` */
     fileTypes?: Readonly<Record<string, FileTypeEntry>>;
+    /** RAM addresses that the game names (mnemonics.json of every region): for `note-address` */
+    ramNames?: Iterable<number>;
 }
 export interface SanityHit { at: number; label: string; text: string }
 export interface SanityCheck {
@@ -80,7 +83,7 @@ export function calledHex(tree: AsmTree, offsetOf: (label: string) => number | u
     return called;
 }
 
-export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStructs, offsets, explained, deadOverrides = [], fileTypes }: SanityInput): SanityReport {
+export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStructs, offsets, explained, deadOverrides = [], fileTypes, ramNames = [] }: SanityInput): SanityReport {
     const sorted = [...parts].sort((a, b) => a.start - b.start);
     const byStart = new Map(sorted.map(p => [p.start, p]));
     const offsetOf = (label: string) => { const m = /_([0-9A-F]{6})$/.exec(label); return m ? parseInt(m[1], 16) : offsets.get(label); };
@@ -204,6 +207,9 @@ export function mapSanity({ tree, parts, types, rewrites = {}, structs, ownStruc
         { id: 'binary', level: 'read', what: 'Binary part(s) without a note', hits: binary,
             why: 'Binary means "nobody has looked". Left without a reason, the next reader has to start over.',
             fix: 'Type it. What stays Binary gets a part note: what it probably is, and what would settle it.' },
+        { id: 'note-address', level: 'read', what: 'note(s) that state a RAM address the code below them does not use', hits: noteAddresses(tree, offsetOf, ramNames),
+            why: 'Notes are shared between the regions. Where a region has its RAM elsewhere, an address in a note is that of another region, or of code the note does not stand above, and a reader takes it as right.',
+            fix: 'Name the variable instead of its address (a shared note says what holds in every region). A region whose code differs gets a line of its own. An address that is right where it stands (a value, a caller\'s variable): leave it.' },
         { id: 'unk-structs', level: 'read', what: 'struct(s) named unkN', hits: ownStructs.filter(n => /^unk\d+$/.test(n)).map(n => ({ at: -1, label: n, text: 'says nothing about the record' })),
             why: 'A number tells a reader that a layout exists, not what it is for.',
             fix: 'Read the code that reads the record, and name the struct after what it does.' },

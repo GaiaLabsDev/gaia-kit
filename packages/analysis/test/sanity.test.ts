@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadAsmTree } from '../src/lib/asm-index.ts';
 import { mapSanity, printSanity, reachesCode } from '../src/audit/sanity.ts';
+import { noteAddresses, unusedAddresses } from '../src/audit/note-addresses.ts';
 import type { SanityInput, SanityPart } from '../src/audit/sanity.ts';
 import { DatabaseEdits } from '../src/blocks/database-edit.ts';
 import { makeProject } from './helpers.ts';
@@ -104,4 +105,42 @@ test('a rewrite from the first byte of a part prints its references as another l
         { rewrites: { 32: 16, 40: 32 } });
     assert.deepEqual(hits(r, 'rewrite-at-part'), [32], 'one inside a part is the usual index base, not a hit');
     assert.match(r.checks.find(c => c.id === 'rewrite-at-part')!.hits[0].text, /rewritten to descriptors\+10/);
+});
+
+test('a note that states a RAM address the code below it does not use (blazer-R12)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gaia-note-address-'));
+    try {
+        mkdirSync(join(dir, 'g'));
+        writeFileSync(join(dir, 'g', 'nmi.asm'), [
+            '; Uploads oam_buffer ($0486) and the palette at $7F0000; scroll_x ($033A) is read by Scroll.',
+            '-----', '?BANK 00', '', '!scroll_x                       033A', '',
+            '-----',
+            '; Out: 544 bytes ($0220) from oam_buffer ($0486) to OAMDATA ($2104), OAMADD = 0; A = #$0483 later.',
+            '; Calls $00:8342. Flag $0507 and type $1E are values. Clobbers: A, dp$16-$1C.',
+            'DmaOam {',
+            '    LDX #$0483            ; {0}',
+            '    STX $A1T0L            ; {3}',
+            '    LDX #$0220            ; {6}',
+            '    STA $16               ; {9}',
+            '    STA $1A               ; {11}',
+            '  inner:',
+            '; Reads scroll_x ($033A) and frame_counter ($0312).',
+            '    LDA $scroll_x+1       ; {13}',
+            '    RTS                   ; {16}',
+            '}', '',
+            '-----',
+            '; A table that frame_counter ($0312) indexes.',
+            'table_000020 [', '  #$0001   ;00', ']', '',
+        ].join('\n'));
+        const tree = loadAsmTree(dir);
+        const known = [0x0486, 0x0312, 0x033A, 0x2104]; // $0507 and $1E name no variable here
+        const found = noteAddresses(tree, () => 0, known);
+        assert.deepEqual(found.map(h => h.text), [
+            'block note states $0486; the code below uses none of it',
+            'note states $0486, dp$1C; the code below uses none of them',
+            'note of a sub-label states $0312; the code below uses none of it',
+        ], 'immediates, sizes, registers, ROM addresses, values and data units are left out; $scroll_x+1 uses scroll_x');
+        assert.deepEqual(unusedAddresses(['bit 9 ($0200) and flag $0200 set, $0800 bytes from $0800'], new Set(), new Set([0x0200, 0x0800])), ['$0800'], 'a bit, a flag or a count is a value');
+        assert.deepEqual(unusedAddresses(['dp$16/$18 and $16/$18'], new Set([0x16]), new Set()), ['dp$18'], 'only a direct page number written as one');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
 });
