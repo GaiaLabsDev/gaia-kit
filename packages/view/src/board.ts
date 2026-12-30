@@ -48,6 +48,7 @@ export class Board {
     readonly #tile: number;
     /** Where the tiles of each file go: `count` of them from `from` on, to `to` in video memory */
     readonly #places: { load: Load; image: View; to: number; from: number; count: number }[] = [];
+    readonly #loads: readonly Load[]; readonly #views: Map<number, { view: View }>;
 
     /**
      * @param views decoded files by their start. What is loaded later replaces what was there
@@ -55,7 +56,7 @@ export class Board {
      */
     constructor(scene: Pick<Scene, 'loads' | 'display'>, views: Map<number, { view: View }>, metatile?: Pick<Metatile, 'tile'>) {
         this.#page = scene.display.shifted ? SECOND_PAGE : 0;
-        this.#tile = metatile?.tile ?? TILE;
+        this.#tile = metatile?.tile ?? TILE; this.#loads = scene.loads; this.#views = views;
         for (const load of scene.loads) {
             const view = views.get(load.file)?.view;
             if (load.kind === 'palette' && view?.format === 'palette') for (let i = load.from; i < load.to && i < view.colors.length; i++) {
@@ -73,13 +74,21 @@ export class Board {
                 const first = () => view.drawings.reduce((a, b) => b.at < a.at ? b : a).pieces[0]?.palette ?? 0;
                 this.sprites.push({ file: load.file, view, add: load.dest, turn: load.rows && view.drawings.length ? load.rows.to - (load.rows.from ?? first()) : 0 });
             }
-            if (load.kind === 'blocks' && view?.format === 'tilemap') {
-                const cells = blocksOf(view);
-                for (const layer of [1, 2]) if (load.layers & layer) {
-                    if (!this.blocks.has(layer)) this.blocks.set(layer, []);
-                    const list = this.blocks.get(layer)!;
-                    for (let i = load.from; i < load.to && i < cells.length; i++) list[load.dest - load.from + i] = cells[i];
-                }
+        }
+        this.reloadBlocks();
+    }
+
+    /** Reads the metatiles again from their sheets: call it after a cell of a sheet has changed (`setCell`) */
+    reloadBlocks(): void {
+        this.blocks.clear();
+        for (const load of this.#loads) {
+            const view = this.#views.get(load.file)?.view;
+            if (load.kind !== 'blocks' || view?.format !== 'tilemap') continue;
+            const cells = blocksOf(view);
+            for (const layer of [1, 2]) if (load.layers & layer) {
+                if (!this.blocks.has(layer)) this.blocks.set(layer, []);
+                const list = this.blocks.get(layer)!;
+                for (let i = load.from; i < load.to && i < cells.length; i++) list[load.dest - load.from + i] = cells[i];
             }
         }
     }
@@ -179,10 +188,25 @@ export class Board {
      */
     plane(view: TilemapView, layers: number, forced = false): Plane {
         this.missing.clear();
-        const layer = layers & 1 ? 1 : 2, width = view.width * 16, height = view.height * 16, blocks = this.blocks.get(layer);
-        const colors = new Uint16Array(width * height).fill(NOTHING), priority = new Uint8Array(width * height);
-        for (let i = 0; i < view.count; i++) blocks?.[view.tiles[i]]?.forEach((cell, k) => {
-            const tile = this.tileOf(cell, layer), from = this.tiles[tile], left = i % view.width * 16 + (k & 1) * 8, top = Math.floor(i / view.width) * 16 + (k >> 1) * 8;
+        const width = view.width * 16, height = view.height * 16;
+        const out = { width, height, colors: new Uint16Array(width * height).fill(NOTHING), priority: new Uint8Array(width * height) };
+        this.#planeCells(out, view, layers, forced, 0, 0, view.width, view.height);
+        return out;
+    }
+    /**
+     * Paints some cells of a map again into the plane that `plane` made of it, after the map or a metatile changed.
+     * @param cells the first cell and how many across and down; `missing` gets what these cells ask for in vain, and keeps the rest
+     */
+    repaint(plane: Plane, view: TilemapView, layers: number, cells: { x: number; y: number; width: number; height: number }, forced = false): void {
+        if (plane.width !== view.width * 16 || plane.height !== view.height * 16 || !plane.priority) throw new Error('repaint: the plane is not one that plane() made of this map');
+        const x = Math.max(0, cells.x), y = Math.max(0, cells.y), across = Math.min(view.width, cells.x + cells.width) - x, down = Math.min(view.height, cells.y + cells.height) - y;
+        for (let row = y * 16; row < (y + down) * 16; row++) { plane.colors.fill(NOTHING, row * plane.width + x * 16, row * plane.width + (x + across) * 16); plane.priority.fill(0, row * plane.width + x * 16, row * plane.width + (x + across) * 16); }
+        this.#planeCells(plane as Plane & { priority: Uint8Array }, view, layers, forced, x, y, across, down);
+    }
+    #planeCells({ width, colors, priority }: { width: number; colors: Uint16Array; priority: Uint8Array }, view: TilemapView, layers: number, forced: boolean, x0: number, y0: number, across: number, down: number) {
+        const layer = layers & 1 ? 1 : 2, blocks = this.blocks.get(layer);
+        for (let cy = y0; cy < y0 + down; cy++) for (let cx = x0; cx < x0 + across; cx++) if (cy * view.width + cx < view.count) blocks?.[view.tiles[cy * view.width + cx]]?.forEach((cell, k) => {
+            const tile = this.tileOf(cell, layer), from = this.tiles[tile], left = cx * 16 + (k & 1) * 8, top = cy * 16 + (k >> 1) * 8;
             if (!from) return void this.missing.add(tile);
             const { image } = from, { width: w, height: h } = image.tile, across = image.width / w, sx = from.tile % across * w, sy = Math.floor(from.tile / across) * h;
             const flipX = !!(cell.flags & FLIP_X), flipY = !!(cell.flags & FLIP_Y), high = forced || cell.flags & PRIORITY ? 1 : 0;
@@ -192,6 +216,5 @@ export class Board {
                 if (pixel) colors[to] = cell.palette * 16 + pixel & 255;
             }
         });
-        return { width, height, colors, priority };
     }
 }

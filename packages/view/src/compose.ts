@@ -54,6 +54,8 @@ export interface Registers {
 export interface ComposeOptions {
     /** Size of the picture. Without it, that of the first plane there is */
     width?: number; height?: number;
+    /** Where the picture starts on the screen: for a part of a larger picture, which then is the same as that part of the whole */
+    left?: number; top?: number;
     /** Registers that change from line to line, as with HDMA: what differs on line `y` */
     line?(y: number): Partial<Registers> | undefined;
     /** Leave a pixel see-through where the main screen shows the backdrop and no math changes it. For a tool that shows a map on its own background */
@@ -143,9 +145,9 @@ export function mathPixel(registers: Pick<Registers, 'cgwsel' | 'cgadsub'>, main
 export function compose(planes: readonly (Plane | undefined)[], cgram: ArrayLike<number>, registers: Registers = {}, options: ComposeOptions = {}): Composed {
     const first = planes.find(p => p), width = options.width ?? first?.width ?? 256, height = options.height ?? first?.height ?? 224, n = width * height;
     const out: Composed = { picture: { width, height, data: new Uint8ClampedArray(n * 4) }, words: new Uint16Array(n), main: new Uint8Array(n).fill(BACKDROP), sub: new Uint8Array(n).fill(BACKDROP), did: new Uint8Array(n) };
-    const covered = Array<boolean>(6).fill(false), data = out.picture.data;
-    for (let y = 0; y < height; y++) {
-        const r = options.line ? { ...registers, ...options.line(y) } : registers;
+    const covered = Array<boolean>(6).fill(false), data = out.picture.data, left = options.left ?? 0, top = options.top ?? 0;
+    for (let row = 0; row < height; row++) {
+        const y = row + top, r = options.line ? { ...registers, ...options.line(y) } : registers;
         const mode = MODES[(r.bgmode ?? 1) & 7] ?? MODES[1], bg3 = ((r.bgmode ?? 1) & 15) === 9;
         const tm = r.tm ?? 0x1F, ts = r.ts ?? 0, tmw = r.tmw ?? 0, tsw = r.tsw ?? 0, cgadsub = r.cgadsub ?? 0;
         const selects = [(r.w12sel ?? 0) & 15, (r.w12sel ?? 0) >> 4, (r.w34sel ?? 0) & 15, (r.w34sel ?? 0) >> 4, (r.wobjsel ?? 0) & 15, (r.wobjsel ?? 0) >> 4];
@@ -158,7 +160,7 @@ export function compose(planes: readonly (Plane | undefined)[], cgram: ArrayLike
             else { u = (u % plane.width + plane.width) % plane.width; v = (v % plane.height + plane.height) % plane.height; }
             return v * plane.width + u;
         };
-        for (let x = 0, o = y * width; x < width; x++, o++) {
+        for (let x = left, o = row * width; x < left + width; x++, o++) {
             if (windows) { const in1 = x >= l1 && x <= r1, in2 = x >= l2 && x <= r2; for (let l = 0; l < 6; l++) covered[l] = windowCovers(selects[l], logics[l], in1, in2); }
             let mainLayer = BACKDROP, mainRank = 0, mainColor = 0, subLayer = BACKDROP, subRank = 0, subColor = 0;
             for (let l = 0; l < 5; l++) {

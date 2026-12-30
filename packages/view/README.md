@@ -109,6 +109,28 @@ const { picture, did } = compose(planes, board.words, scene.display.registers);
 - Without `coldata` the fixed color is not known, and math with it is skipped: a scene record of a game seldom has it, because code sets it while the game runs.
 - Left out: direct color, modes 5 and 6 and high resolution, mosaic, the rotation of mode 7 and EXTBG, offset per tile, brightness.
 
+### Changing a scene
+
+An editor changes the views, and `encodeView` of core writes them back to bytes. A change belongs to the file that put the thing on the screen: the last load that reaches the place.
+
+```ts
+import { blockCell, resized, setCell, sourceOf } from '@gaialabs/view';
+const { view: map } = mapOf(scene, views, 1)!;
+const before = setCell(map, y * map.width + x, { tile: 0x2A });            // returns the cell as it was, for an undo
+board.repaint(planes[0], map, 1, { x, y, width: 1, height: 1 });          // only that cell of the plane
+const part = compose(planes, board.words, registers, { left: x * 16, top: y * 16, width: 16, height: 16 });
+
+const sheet = sourceOf(scene, views, 'blocks', 0x2A, { layer: 1 })!;      // { load, view, at }: metatile `at` of that file
+setCell(sheet.view, blockCell(sheet.view, sheet.at, 3), { palette: 5 });  // its bottom right cell
+board.reloadBlocks();                                                      // then paint the map again
+const larger = resized(map, 32, 48, { x: 1, y: 0 }, { snap: 16 });        // a new view; what is there stays top right
+```
+
+- `sourceOf` answers for tiles, colors and metatiles; `at` is `from + (place - dest)`. The map of a layer is `mapOf`.
+- `setCell` fails for a palette row or a flip in a map whose format has none.
+- Whether a file can hold a size, its codec says when it encodes. A codec without `encode` only reads: offer no saving then.
+- `compose` with `left` and `top` gives a part of the picture that is the same as that part of the whole.
+
 Agents check a codec of a game with what is here: `npm run render` of @gaialabs/analysis for a view format, `Board` and `encodePng` in a script of the game's `local/` folder for a scene ([core guide 10](../core/docs/rom-mapping/10-files-graphics-audio.md#views)).
 
 `Board` follows [gaia-mapper](https://github.com/Azarem/gaia-mapper).
