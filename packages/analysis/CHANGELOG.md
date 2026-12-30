@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-30)
 
 - `metrics` adds two readability lines: instructions with a comment of their own (in a second region also those commented only in the base) and memory operands with a real name rather than a number or a placeholder
 - Named is stricter. In a second region a name of the base region with the label's own address added counts as unnamed, and no label counts as named through a part as large as a ROM bank
