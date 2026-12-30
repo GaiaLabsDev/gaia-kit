@@ -98,3 +98,22 @@ test('--port pairs by name or stem, compares without addresses, and lists moved 
     assert.match(out, /## Memory operands in 1 code twins of the same shape \(us -> jp/);
     assert.equal(comparePort(jp, us, 'jp', 'us').differs[0].ownNote, false);
 });
+
+test('P1 (blazer-R13): a differing code twin counts as explained by a note here, or by its name in the plans or docs', async t => {
+    const { unexplainedTwins } = await import('../src/metrics/twin-notes.ts');
+    const us = tree(t, { 'system/hero.asm': US }), jp = tree(t, { 'system/hero.asm': JP });
+    const local = tree(t, { 'plans/audit/2026-12-30-jp/report.md': 'StepLeft differs', 'plans/archive/old.md': 'StepLeft' });
+    const docs = tree(t, { 'readme.md': 'nothing here' });
+    assert.deepEqual(unexplainedTwins(jp, us, 'jp', 'us', {}, join(local, 'plans'), [docs]),
+        { count: 1, list: [{ name: 'StepLeft', why: 'differs from StepLeft of us at line 2: CLC  |  us: SEC' }] }, 'the audit and archive folders do not count');
+    assert.equal(unexplainedTwins(jp, us, 'jp', 'us', { StepLeft: 'jp adds the carry' }, join(local, 'plans'), [docs]).count, 0, 'a part note of jp');
+    writeFileSync(join(local, 'plans', 'differences.md'), '- `StepLeft` clears the carry in jp');
+    assert.equal(unexplainedTwins(jp, us, 'jp', 'us', {}, join(local, 'plans'), [docs]).count, 0, 'a mention in the plans');
+    rmSync(join(local, 'plans', 'differences.md'));
+    writeFileSync(join(docs, 'differences.md'), 'StepLeftover is another word');
+    assert.equal(unexplainedTwins(jp, us, 'jp', 'us', {}, join(local, 'plans'), [docs]).count, 1, 'a whole word only');
+    writeFileSync(join(docs, 'differences.md'), 'StepLeft: jp clears the carry');
+    assert.equal(unexplainedTwins(jp, us, 'jp', 'us', {}, join(local, 'plans'), [docs]).count, 0, 'a mention in the docs');
+    assert.deepEqual(unexplainedTwins(jp, us, 'jp', 'us', {}, join(local, 'missing'), [docs]), { count: null, list: [] }, 'no plans folder: not checked');
+    assert.deepEqual(unexplainedTwins(jp, us, 'jp', 'us', {}, null, [docs]), { count: null, list: [] });
+});

@@ -37,6 +37,7 @@ import { innerReferences } from './inner-refs.ts';
 import { noteProblem } from '../audit/note-floor.ts';
 import type { InnerReferences } from './inner-refs.ts';
 import { span } from '../lib/timing.ts';
+import { unexplainedTwins } from './twin-notes.ts';
 import type { FillerCheck } from './filler-check.ts';
 import { factsOf, milestoneOf, milestoneTitle, readThresholds } from './milestone.ts';
 import type { Milestone, MilestoneFacts, MilestoneId } from './milestone.ts';
@@ -113,7 +114,9 @@ export interface MetricsReport {
     /** Names shared with the region this one extends, and those that mean something else there. Null: it extends none, or that one has no extract */
     agreement: { with: string; shared: number; conflicts: number;
         /** Routines with a base routine's name and other instructions that port's Similar test still finds the same (iog-F11; absent before 2026-12-29). They do not count in `conflicts` */
-        similar?: number } | null;
+        similar?: number;
+        /** Code twins that differ from the base and have neither a part note of this region nor a mention in the plans or docs (P1; blazer-R13, absent before 2026-12-30). Null: the plans folder of local/ is not there, not checked */
+        unexplained?: number | null } | null;
     groups: Record<string, GroupMetrics>;
     lists: {
         disputed: Finding[];
@@ -121,6 +124,8 @@ export interface MetricsReport {
         conflicts: { name: string; why: string }[];
         /** The routines of `agreement.similar`, with where they part and how many bytes are the same (iog-F11) */
         similarToBase?: { name: string; why: string }[];
+        /** The twins of `agreement.unexplained`, the first 100, with where they part from the base (blazer-R13) */
+        unexplainedTwins?: { name: string; why: string }[];
         /** The largest ones; `unreferenced` has the totals */
         unreferencedData: Omit<Finding, 'why'>[];
         /** Units and files with mapped bytes that nothing verifies, the largest first, with why (rs1-R31); `unverified` has the totals */
@@ -507,12 +512,15 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     named.parts = unnamedParts.length;
 
     // ---- the region this one extends
-    let agreement: MetricsReport['agreement'] = null, conflicts: { name: string; why: string }[] = [], similarToBase: { name: string; why: string }[] = [];
+    let agreement: MetricsReport['agreement'] = null, conflicts: { name: string; why: string }[] = [], similarToBase: { name: string; why: string }[] = [], unexplained: { name: string; why: string }[] = [];
     if (project.game && project.mainExtractedDir && core.readExtractState(project.mainExtractedDir)?.status === 'complete') {
         const main = core.readGameManifest(project.game.folder).regions[project.region].extends!;
         const found = regionConflicts(tree, loadAsmTree(project.mainExtractedDir), loadNotes(project, 'partNotes', false), twins?.similar);
         conflicts = found.conflicts; similarToBase = found.similar;
-        agreement = { with: main, shared: found.shared, conflicts: conflicts.length, similar: similarToBase.length };
+        const own = loadNotes(project, 'partNotes', false);
+        const twinsLeft = span('twins without a note', () => unexplainedTwins(project.extractedDir, project.mainExtractedDir!, project.region, main, own, project.localDir ? join(project.localDir, 'plans') : null, project.docsDirs));
+        unexplained = twinsLeft.list;
+        agreement = { with: main, shared: found.shared, conflicts: conflicts.length, similar: similarToBase.length, unexplained: twinsLeft.count };
     }
 
     const report: MetricsReport = {
@@ -527,7 +535,7 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
         agreement,
         groups: Object.fromEntries(Object.entries(groups).sort(([a], [b]) => (a < b ? -1 : 1))),
         lists: {
-            disputed: evidence.disputed, unfit: evidence.unfit, conflicts, ...(agreement ? { similarToBase } : {}),
+            disputed: evidence.disputed, unfit: evidence.unfit, conflicts, ...(agreement ? { similarToBase, unexplainedTwins: unexplained.slice(0, UNREFERENCED_MAX) } : {}),
             unreferencedData: evidence.unreferenced.slice(0, UNREFERENCED_MAX).map(({ name, at, bytes }) => ({ name, at, bytes })),
             unverified: unverified.slice(0, UNREFERENCED_MAX),
             rawBlocks: map.rawBlocks.slice(0, RAW_BLOCKS_MAX),
@@ -685,7 +693,7 @@ export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: bo
         for (const t of left) out.push(`    left out: ${t.trace}: ${t.why}`);
     }
     if (r.twin && 'skipped' in r.twin) out.push(`  By twin: not counted, ${r.twin.skipped}`);
-    if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there${r.agreement.similar ? ` (${r.agreement.similar} the same through Similar)` : ''}`);
+    if (r.agreement) out.push(`  Shares ${r.agreement.shared} names with ${r.agreement.with}; ${r.agreement.conflicts} mean something else there${r.agreement.similar ? ` (${r.agreement.similar} the same through Similar)` : ''}${r.agreement.unexplained === undefined ? '' : r.agreement.unexplained === null ? '; differing code twins not checked: no local plans folder' : `; ${r.agreement.unexplained} differing code twin(s) without a note of this region or a mention in the plans or docs`}`);
     const list = (title: string, items: { name: string; at?: number; bytes?: number; why?: string; refs?: number }[], total = items.length) => {
         if (!total) return;
         out.push(`  ${title}: ${total}`);
@@ -699,6 +707,7 @@ export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: bo
     list('Disputed: the bytes speak against the type', r.lists.disputed);
     list('Reached, but the range does not fit the type', r.lists.unfit);
     list('Names that mean something else in the other region', r.lists.conflicts);
+    list(`Differing code twins without a part note of this region or a mention in the plans or docs (P1): write what differs in a part note, or name it in the plan or the page of differences. All of them: npm run audit -- --port=${r.agreement?.with ?? '<base>'}`, r.lists.unexplainedTwins ?? [], r.agreement?.unexplained ?? 0);
     list(`The same routine through port's Similar, though the instructions differ: not counted as meaning something else (iog-F11)`, r.lists.similarToBase ?? []);
     if (r.unverified) list(`Unverified, the largest first, ${r.unverified.bytes} bytes: each routine, part or file with mapped bytes that nothing verifies, and why. Settle the start of a chain first: one link verifies what waits behind it`, r.lists.unverified ?? [], r.unverified.places);
     list(`Typed data that nothing refers to, ${r.unreferenced.bytes} bytes. Mostly the map lacks a link: a pointer that is still a number, or a chain`, r.lists.unreferencedData, r.unreferenced.places);

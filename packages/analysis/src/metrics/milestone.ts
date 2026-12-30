@@ -112,8 +112,8 @@ export const MILESTONES: Record<MilestoneId, MilestoneInfo> = {
             'Spot-check boot, menus, battle, saving and sound in Mesen',
             'npm run milestone <game> <region> finished -- --evidence="<the checklist in the plan, the spot-checks>"',
         ] },
-    P1: { name: 'Ported', check: 'the base region at M6 or later, port exact applied, 0 names that mean something else in the base (a routine that the Similar test of port finds counts as the same), 0 bytes disputed',
-        tools: ['npm run port', 'npm run blocks', 'npm run names', 'npm run audit -- --suspects'],
+    P1: { name: 'Ported', check: 'the base region at M6 or later, port exact applied, 0 names that mean something else in the base (a routine that the Similar test of port finds counts as the same), every code twin that differs from the base with a part note of this region or its name in the plans or docs, 0 bytes disputed',
+        tools: ['npm run port', 'npm run blocks', 'npm run names', 'npm run audit -- --suspects', 'npm run audit -- --port=<base>'],
         steps: [
             'npm run port -- --game=<game> --region=<region> --out=local/<game>/specs/port-blocks.json --names=local/<game>/specs/port-names.json',
             'Apply the exact specs (blocks, names; --dry-run first); read each conflict (guide 04, "Second region")',
@@ -155,6 +155,8 @@ export interface MilestoneFacts {
     conflicts: number | null;
     /** Routines with a base routine's name and other instructions that port's Similar test finds the same; not in `conflicts` (iog-F11) */
     similar?: number;
+    /** Code twins that differ from the base without a part note here or a mention in the plans or docs, and the first names. Null: not checked (no local plans); absent: an older report */
+    unexplained?: { count: number; names: string[] } | null;
     evidence: Partial<Record<RecordKind, MilestoneEvidence>>;
 }
 
@@ -257,6 +259,12 @@ export function rungsOf(f: MilestoneFacts, ladder: 'base' | 'port', t: Milestone
                 }
                 if (f.conflicts === null) { if (ok) ok = null; parts.push('names shared with the base not compared'); }
                 else { if (f.conflicts) ok = false; parts.push(`${f.conflicts} name(s) mean something else in the base${f.similar ? ` (${f.similar} the same through Similar)` : ''}`); }
+                if (f.unexplained === null) { if (ok) ok = null; parts.push('differing code twins not checked (no local plans folder)'); }
+                else if (f.unexplained) {
+                    if (f.unexplained.count) ok = false;
+                    const shown = f.unexplained.names.slice(0, 5);
+                    parts.push(f.unexplained.count ? `${num(f.unexplained.count)} differing code twin(s) without a note of this region or a mention in the plans or docs: ${shown.join(', ')}${f.unexplained.count > shown.length ? ', ...' : ''} (npm run audit -- --port=${f.base?.region ?? '<base>'})` : 'every differing code twin explained');
+                }
                 if (f.disputed) ok = false;
                 parts.push(`${num(f.disputed)} bytes disputed`);
                 return { id, ok, now: parts.join(', ') };
@@ -334,6 +342,7 @@ export function factsOf(r: any, more: Partial<MilestoneFacts> = {}): MilestoneFa
         outsideCode: null, vectors: null, sanity: null, base: null,
         conflicts: r.agreement ? r.agreement.conflicts : null,
         similar: r.agreement?.similar ?? 0,
+        unexplained: r.agreement?.unexplained === undefined ? undefined : r.agreement.unexplained === null ? null : { count: r.agreement.unexplained, names: (r.lists?.unexplainedTwins ?? []).map((t: { name: string }) => t.name) },
         evidence: { ...r.milestone?.evidence },
         ...more,
     };

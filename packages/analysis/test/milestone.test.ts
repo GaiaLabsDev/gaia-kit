@@ -95,6 +95,21 @@ describe('a region that extends another', () => {
         assert.match(p1.now, /0 name\(s\) mean something else in the base \(1 the same through Similar\)/);
         assert.doesNotMatch(rungsOf(port({}), 'port')[1].now, /Similar/);
     });
+    test('blazer-R13: P1 waits for every differing code twin to have a note here or a mention in the plans; not checked is not failed', () => {
+        const names = ['a_0001', 'b_0002', 'c', 'd', 'e', 'f', 'g'];
+        const held = rungsOf(port({ unexplained: { count: 7, names } }), 'port')[1];
+        assert.equal(held.ok, false);
+        assert.match(held.now, /7 differing code twin\(s\) without a note of this region or a mention in the plans or docs: a_0001, b_0002, c, d, e, \.\.\. \(npm run audit -- --port=us\)/);
+        assert.deepEqual(at(port({ unexplained: { count: 7, names } })), ['M0', 'P1']);
+        assert.match(rungsOf(port({ unexplained: { count: 0, names: [] } }), 'port')[1].now, /every differing code twin explained/);
+        assert.deepEqual(at(port({ unexplained: { count: 0, names: [] } })), ['P1', 'P2']);
+        const unknown = rungsOf(port({ unexplained: null }), 'port')[1];
+        assert.deepEqual([unknown.ok, /not checked \(no local plans folder\)/.test(unknown.now)], [null, true]);
+        assert.deepEqual(at(port({ unexplained: null })), ['P1', 'P2'], 'a run without local/ (CI) keeps the rung');
+        assert.doesNotMatch(rungsOf(port({}), 'port')[1].now, /twin/, 'a report from before says nothing');
+        assert.deepEqual(factsOf({ agreement: { with: 'us', shared: 1, conflicts: 0, unexplained: 2 }, lists: { unexplainedTwins: [{ name: 'x', why: 'w' }, { name: 'y', why: 'w' }] } }).unexplained, { count: 2, names: ['x', 'y'] });
+        assert.equal(factsOf({ agreement: { with: 'us', shared: 1, conflicts: 0, unexplained: null } }).unexplained, null);
+    });
     test('P2 is recorded, then M7 to M9 as in the base', () => {
         assert.deepEqual(at(port({})), ['P1', 'P2']);
         assert.deepEqual(at(port({ evidence: { differences: { date: 'd', evidence: 'plans/differences.md' } } })), ['M8', 'M9']);
