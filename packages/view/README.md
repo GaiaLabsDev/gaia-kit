@@ -6,7 +6,9 @@ Turns what [`@gaialabs/core`](../core) decodes from a ROM into something a perso
 |---|---|---|
 | `paintTiles`, `putTile`, `tileRows` | An `indexed-image` view and colors | A `Picture` (RGBA, as `ImageData` takes it), or the pixels and bytes of a tile as numbers |
 | `paintNumbers` | A `tilemap` view whose tiles are not known | A `Picture` with a color for each number |
-| `Board` | The views of all files that a scene loads | Metatiles and maps as pictures, with the tiles and colors of the scene |
+| `Board` | A scene of core (`readScenes`) and the views of all files it loads | Metatiles and maps as pictures, with the tiles and colors of the scene; `Board.plane` gives a layer for `compose` |
+| `compose` | The layers as planes, the 256 colors, and the values of the registers | One `Picture` as the console shows it: main and sub screen, priorities, windows, color math |
+| `mapOf`, `paintMetatiles`, `paintMemory`, `paintColors`, `factsOf` | A scene and its `Board` | What a viewer shows beside the map: the metatiles, the tiles in video memory, the colors, and what a cell says |
 | `tokens`, `dictionaryOf` | A string as core extracts it, and its string type | Words, control codes and line breaks, with the dictionaries filled in |
 | `toFloats`, `waveform` | The values of a `sample` view | Values for Web Audio, and the outline of a sound as numbers |
 | `extended`, `paintSample` | A `sample` view | The sound at any length, with its loop repeated, and its outline as a `Picture` |
@@ -88,6 +90,24 @@ It has played the songs of Illusion of Gaia, Soul Blazer, Robotrek and Terranigm
 | Reads bytes that only one game has, and writes them back | The game's own folder in [gaia-games](https://github.com/GaiaLabsDev/gaia-games) (`codecs`). It gives a view format of core where it can, so that this package draws it |
 | Defines a view format, or reads and writes a format of the SNES itself | `@gaialabs/core` |
 | Shows a view format to people | Here. It never reads the bytes of a game, and no game imports it |
+
+## Scenes and the mix of the layers
+
+A scene comes from `readScenes` of core, which asks the game's own code what its scene scripts mean. Its loads count in single tiles, colors and metatiles. A `Board` puts them together, and `compose` mixes the layers as the console does:
+
+```ts
+import { Board, compose, mapOf } from '@gaialabs/view';
+
+const board = new Board(scene, views, metatile);                     // views: decoded files by their start in the ROM
+const planes = [1, 2].map(layer => { const map = mapOf(scene, views, layer); return map && board.plane(map.view, layer, scene.display.forced?.[layer - 1]); });
+const { picture, did } = compose(planes, board.words, scene.display.registers);
+```
+
+`compose` knows no game and no scene. It takes up to five planes (BG1 to BG4 and sprites), each with the number of a color and a priority for every pixel, the 256 color words, and the registers by their names: `bgmode`, `tm`, `ts`, `tmw`, `tsw`, `cgwsel`, `cgadsub`, `coldata`, the window registers. It returns the picture, the color word of each pixel, the layer that each screen shows there, and what happened (`DID`: math, half, black, fixed color, inside the window). `options.line` changes registers from line to line, as HDMA does. `colorMath`, `mathPixel` and `windowCovers` are its parts, for a page that explains one pixel.
+
+- A register that is left out is 0. `bgmode` is then 1, and `tm` all layers.
+- Without `coldata` the fixed color is not known, and math with it is skipped: a scene record of a game seldom has it, because code sets it while the game runs.
+- Left out: direct color, modes 5 and 6 and high resolution, mosaic, the rotation of mode 7 and EXTBG, offset per tile, brightness.
 
 Agents check a codec of a game with what is here: `npm run render` of @gaialabs/analysis for a view format, `Board` and `encodePng` in a script of the game's `local/` folder for a scene ([core guide 10](../core/docs/rom-mapping/10-files-graphics-audio.md#views)).
 

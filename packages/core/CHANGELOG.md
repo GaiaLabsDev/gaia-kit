@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.0 (2026-12-30)
+
+- A game's code module may export `scenes`, and `readScenes`, `runScripts`, `scenesOf` and `scenesWith` give the scenes of a ROM from it: what each loads, where it lands, and its display registers
+
 ## 1.4.0 (2026-12-29)
 
 - The view codec `sprite-frames` has a parameter `frames`: the number of words at the end of a sheet's table that lead to frames rather than animations

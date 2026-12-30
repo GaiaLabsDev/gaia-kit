@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-29 · scenes
+A game's code module may export `scenes`: what its scene scripts load and tell the PPU, for the map viewer and the explorer (guide 20, Scenes). iog, blazer and robotrek have it in `types/scenes.mjs`. It changes nothing that is extracted or built. The file names scene commands and tables of the map: when you rename one of them, change it there in the same commit.
+Run: `npm run test:check` in gaia-games after such a rename. Expect: `test/scenes.test.mjs` passes; it fails with the name that the map no longer has.
+
 ## 2026-12-29 · iog-F14 · metrics
 Documented (D2) follows a `chain` of files.json as Accuracy does: a file counts through the note of its file type when a documented unit refers to it, or to a file before it in the same chain. Before, only the file the loader names counted (iog us: sfx00 of the 60 sfx, the others stayed undocumented). Nothing in the map changes: no new field, no effect on extract or rebuild. Core guide 04 (Documented) and 10 (Chains); guide 10 no longer says that iog's sfx records are plain files.
 Run: `npm run metrics <game> <region>` in a region with a chain whose first file a documented routine names. Expect: `files of a documented file type` and the files share of `by part:` go up by the files behind it; iog us: Documented 83.5 % to 91.2 %, files 86.8 % to 96.9 % (59 more files through their file type).

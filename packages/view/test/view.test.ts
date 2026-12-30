@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { decodeView, type IndexedImageView, type SampleView, type SpritePiece, type SpritesView, type TilemapView, type View } from '@gaialabs/core';
-import { Board, dictionaryOf, greys, numberColor, paintNumbers, paintSample, paintTiles, extended, seasoned, tilesOf, tileRows, toFloats, tokens, waveform, type Colors, type Scene } from '../src/index.ts';
+import { decodeView, type IndexedImageView, type SampleView, type Scene, type SpritePiece, type SpritesView, type TilemapView, type View } from '@gaialabs/core';
+import { Board, dictionaryOf, greys, numberColor, paintNumbers, paintSample, paintTiles, extended, seasoned, tilesOf, tileRows, toFloats, tokens, waveform, type Colors } from '../src/index.ts';
 
 const decoded = (bytes: Uint8Array, spec: any): { view: View } => ({ view: decodeView(bytes, spec) });
 /** Two 4bpp tiles: the first is all color 1, but for its top left pixel, which is 3; the second is all color 2 */
@@ -41,9 +41,9 @@ test('a scene: metatiles and maps get their tiles, flips and palette rows', () =
     const words = [0x0400, 0x4400, 0x0401, 0x0401], set = new Uint8Array(2048);
     words.forEach((w, i) => set.set([w & 255, w >> 8], i * 2));
     const views = new Map([[100, image], [200, decoded(colors, { codec: 'bgr555' })], [300, decoded(set, { codec: 'snes-tilemap', width: 32, block: [2, 2] })]]);
-    const scene: Scene = { shifted: true, loads: [
-        { kind: 'tiles', file: 100, from: 0, to: 16, dest: 0, layers: 0 }, { kind: 'palette', file: 200, from: 0, to: 32, dest: 0, layers: 0 },
-        { kind: 'blocks', file: 300, from: 0, to: 32, dest: 0, layers: 1 }, { kind: 'map', file: 400, from: 0, to: 0, dest: 0, layers: 1 }] };
+    const scene: Pick<Scene, 'loads' | 'display'> = { display: { shifted: true }, loads: [
+        { kind: 'tiles', file: 100, from: 0, to: 256, dest: 0, layers: 0 }, { kind: 'palette', file: 200, from: 0, to: 32, dest: 0, layers: 0 },
+        { kind: 'blocks', file: 300, from: 0, to: 256, dest: 0, layers: 1 }, { kind: 'map', file: 400, from: 0, to: 0, dest: 0, layers: 1 }] };
     const board = new Board(scene, views), map: TilemapView = { format: 'tilemap', width: 2, height: 1, cell: { width: 16, height: 16 }, count: 2, tiles: Uint16Array.of(0, 9) };
     const out = board.paintMap(map, 1);
     assert.deepEqual([out.width, out.height], [32, 16]);
@@ -58,9 +58,9 @@ test('a scene: metatiles and maps get their tiles, flips and palette rows', () =
 
 test('a board: the solid flag is no tile, layer 2 has its own page, and tiles for sprites stay out', () => {
     const set = new Uint8Array(2048); set.set([0x01, 0x02], 0);
-    const views = new Map([[1, image], [2, decoded(set, { codec: 'snes-tilemap', width: 32, block: [2, 2] })]]), load = { kind: 'tiles', file: 1, from: 0, to: 16, layers: 0 } as const;
-    const blocks = { kind: 'blocks', file: 2, from: 0, to: 32, dest: 0, layers: 3 } as const, view = views.get(2)!.view as TilemapView;
-    const board = new Board({ shifted: true, loads: [{ ...load, dest: 16, aside: true }, { ...load, dest: 0 }, blocks] }, views);
+    const views = new Map([[1, image], [2, decoded(set, { codec: 'snes-tilemap', width: 32, block: [2, 2] })]]), load = { kind: 'tiles', file: 1, from: 0, to: 256, layers: 0 } as const;
+    const blocks = { kind: 'blocks', file: 2, from: 0, to: 256, dest: 0, layers: 3 } as const, view = views.get(2)!.view as TilemapView;
+    const board = new Board({ display: { shifted: true }, loads: [{ ...load, dest: 256, aside: true }, { ...load, dest: 0 }, blocks] }, views);
     assert.deepEqual([board.tiles[1]?.tile, board.tiles[256], board.isAside(1)], [1, undefined, true]);
     const cell = board.blocks.get(2)![0][0];
     assert.deepEqual([board.tileOf(cell, 1), board.tileOf(cell, 2)], [1, 257]);
@@ -128,7 +128,7 @@ const sprites = (...drawings: SpritePiece[][]): SpritesView => ({ format: 'sprit
 /** 256 colors: color 1 and 2 of row n are n * 10 and n * 10 + 1 in red */
 const rows = { format: 'palette', colors: new Uint16Array(256), rgb: new Uint8Array(768) } satisfies View;
 for (let row = 0; row < 16; row++) { rows.rgb[(row * 16 + 1) * 3] = row * 10; rows.rgb[(row * 16 + 2) * 3] = row * 10 + 1; }
-const tilesAt = (file: number, dest = 0) => ({ kind: 'tiles', file, from: 0, to: 2, dest, layers: 0, aside: true }) as const;
+const tilesAt = (file: number, dest = 0) => ({ kind: 'tiles', file, from: 0, to: 32, dest, layers: 0, aside: true }) as const;
 const allColors = { kind: 'palette', file: 2, from: 0, to: 256, dest: 0, layers: 0 } as const, framesAt = (dest: number, more = {}) => ({ kind: 'sprites', file: 3, from: 0, to: 0, dest, layers: 0, ...more }) as const;
 
 test('the tiles of a piece: a big one takes four, and stays in its row and page', () => {
@@ -140,10 +140,10 @@ test('the tiles of a piece: a big one takes four, and stays in its row and page'
 test('seasoning: sprite frames give their tiles a palette row, the most used one', () => {
     const view = sprites([piece({ tile: 0, palette: 3 }), piece({ tile: 1, palette: 4 })], [piece({ tile: 1, palette: 5 })], [piece({ tile: 1, palette: 5 })]);
     const views = new Map<number, { view: View }>([[1, image], [2, { view: rows }], [3, { view }]]);
-    const of = (...loads: Scene['loads']) => new Board({ shifted: false, loads }, views).seasoning(1), { rows: found, several } = of(tilesAt(1), allColors, framesAt(0));
+    const of = (...loads: Scene['loads']) => new Board({ display: { shifted: false }, loads }, views).seasoning(1), { rows: found, several } = of(tilesAt(1), allColors, framesAt(0));
     assert.deepEqual([found, several], [[11, 13], 1]);
-    assert.deepEqual(of(tilesAt(1, 16), allColors, framesAt(256)).rows, [11, 13]);                    // the second page
-    assert.deepEqual(of(tilesAt(1, 16), allColors, framesAt(0)).rows, []);
+    assert.deepEqual(of(tilesAt(1, 256), allColors, framesAt(256)).rows, [11, 13]);                    // the second page
+    assert.deepEqual(of(tilesAt(1, 256), allColors, framesAt(0)).rows, []);
     assert.deepEqual(of(tilesAt(1), allColors, framesAt(0, { rows: { to: 5 } })).rows, [13, 15]);      // from the row of the first piece
     assert.deepEqual(of(tilesAt(1), allColors, framesAt(0, { rows: { from: 5, to: 4 } })).rows, [10, 12]);
     assert.deepEqual(of(tilesAt(1), { ...allColors, from: 0, to: 192 }, framesAt(0)).rows, [11]);      // rows 12 and 13 are not loaded
@@ -165,7 +165,7 @@ test('painting: a rule gives a tile a row, or colors of its own', () => {
 
 test('drawings: the first piece lies in front, a big piece is flipped as a whole', () => {
     const view = sprites([piece({ tile: 1, palette: 2 }), piece({ tile: 0, palette: 1 })], [piece({ tile: 0, size: 16, flags: 1 })]);
-    const board = new Board({ shifted: false, loads: [tilesAt(1), allColors, framesAt(0)] }, new Map<number, { view: View }>([[1, image], [2, { view: rows }], [3, { view }]]));
+    const board = new Board({ display: { shifted: false }, loads: [tilesAt(1), allColors, framesAt(0)] }, new Map<number, { view: View }>([[1, image], [2, { view: rows }], [3, { view }]]));
     assert.equal(pixel(board.paintDrawing(view.drawings[0]), 4, 4)[0], 101);
     const big = board.paintDrawing(view.drawings[1]);
     assert.deepEqual([big.width, pixel(big, 4, 4)[0], pixel(big, 12, 4)[0]], [16, 81, 80]);

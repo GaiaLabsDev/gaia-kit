@@ -1,6 +1,6 @@
 {
   "name": "@gaialabs/view",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Shows what is in a ROM: pictures, scenes, text and sound from the view formats of @gaialabs/core",
   "funding": [
     "https://github.com/sponsors/GaiaLabsDev",
@@ -35,7 +35,7 @@
     "test": "node --test \"test/*.test.ts\""
   },
   "peerDependencies": {
-    "@gaialabs/core": "^1.2.0"
+    "@gaialabs/core": "^1.5.0"
   },
   "keywords": [
     "rom-hacking",

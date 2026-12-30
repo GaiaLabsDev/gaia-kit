@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 (2026-12-30)
+
+- `compose` makes one picture of up to five layers from the values of the PPU registers: main and sub screen, priorities, windows, color math and the fixed color
+- `Board.plane`, `mapOf`, `paintMetatiles`, `paintMemory`, `paintColors` and `factsOf` give what a viewer of scenes shows
+- **Changed:** `Board` takes a scene of `readScenes` of @gaialabs/core 1.5: loads count in single tiles and metatiles instead of 16 and 8, and `shifted` is in `display`. `Load` and `Scene` are now types of core
+
 ## 0.3.0 (2026-12-28)
 
 - **Changed:** needs Node 24 or later when it runs in Node, as `@gaialabs/core` already does

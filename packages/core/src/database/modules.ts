@@ -4,6 +4,7 @@ import { PackageFileEntry } from "../static/types";
 import type { MemoryMapMode } from "../types/addressing";
 import type { ICompressionProvider } from "../types/compression";
 import type { ViewCodec } from "../views/types";
+import type { GameScenes } from "../project/scenes";
 
 /** What a module member type knows of the place it reads or writes a value. */
 export interface MemberTypeContext {
@@ -101,4 +102,6 @@ export interface DbGameRomModule {
     compression?: Record<string, () => ICompressionProvider>
     /** View codecs of this game, by name, beside the built-in ones; `view` of files and file types may name them */
     codecs?: Record<string, ViewCodec>
+    /** What the game says about its scenes, for this region: see `GameScenes` and `readScenes` */
+    scenes?: GameScenes
 }

@@ -1,0 +1,67 @@
+{
+  "name": "@gaialabs/library",
+  "version": "0.1.0",
+  "description": "The browser base of the GaiaLabs tools: the visitor's library of ROMs, ROM checks, the game worker and the build step for its maps",
+  "funding": [
+    "https://github.com/sponsors/GaiaLabsDev",
+    "https://www.patreon.com/GaiaLabs",
+    "https://ko-fi.com/gaialabs"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.mts",
+      "import": "./dist/worker.mjs"
+    },
+    "./build": {
+      "types": "./dist/build.d.mts",
+      "import": "./dist/build.mjs"
+    },
+    "./copy-worker": "./dist/copy-worker.mjs",
+    "./rom-worker": "./dist/rom-worker.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GaiaLabsDev/gaia-kit.git",
+    "directory": "packages/library"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "type-check": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "peerDependencies": {
+    "@gaialabs/core": "^1.5.0",
+    "rolldown": "^1.0.0"
+  },
+  "peerDependenciesMeta": {
+    "rolldown": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "rolldown": "1.6.0"
+  },
+  "keywords": [
+    "rom-hacking",
+    "snes",
+    "browser",
+    "indexeddb",
+    "web-workers"
+  ],
+  "license": "GPL-3.0-or-later"
+}

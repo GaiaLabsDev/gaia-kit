@@ -1,26 +1,22 @@
 // What a scene puts together: tiles in video memory, colors, metatiles and maps, from the loads of a scene table.
-import type { SpriteDrawing, SpritesView, TilemapView, View } from '@gaialabs/core';
+import type { Load, Metatile, Scene, SpriteDrawing, SpritesView, TilemapView, View } from '@gaialabs/core';
+import { NOTHING, type Plane } from './compose.ts';
 import { blank, putTile, type Picture, type TileOf } from './picture.ts';
 import { mostUsed, tilesOf, type Seasoning } from './seasoning.ts';
 
-/**
- * A file that a scene loads. Units: 16 tiles (a part of 16 is allowed), 1 color, 8 metatiles. `layers`: 1, 2 or both (3).
- * For `sprites`, the frames of sprites, `dest` is what the game adds to their tile numbers: 0, or 256 for the second page.
- * `rows`: the game moves all their palette rows by the way from `from` to `to`, 0 to 7. Without `from`, it is the row of the
- * first piece in the file
- */
-export interface Load { kind: 'tiles' | 'palette' | 'blocks' | 'map' | 'sprites'; file: number; from: number; to: number; dest: number; layers: number; /** The tiles are for sprites, not for the background: `dest` counts from the first tile for sprites. Tiles for a text layer are aside too, from 32 on, where no sprite reaches */ aside?: boolean; rows?: { from?: number; to: number } }
-/** What a scene loads, in this order. `shifted`: the game adds 256 to the tile numbers of layer 2 */
-export interface Scene { loads: Load[]; shifted: boolean }
+// A scene and its loads are those of the scene contract of core (`Scene`, `Load`): single tiles, single colors and single
+// metatiles. For `sprites`, the frames of sprites, `dest` is what the game adds to their tile numbers: 0, or 256 for the
+// second page. `rows`: the game moves all their palette rows by the way from `from` to `to`, 0 to 7. Without `from`, it is
+// the row of the first piece in the file.
 
 /** Sprites have tile numbers of 9 bits, and palette rows from 8 on */
 const SPRITE_TILES = 512, SPRITE_ROWS = 8;
-const FLIP_X = 1, FLIP_Y = 2;   // TILE_FLIP_X and TILE_FLIP_Y of core
-/** Bit 9 of a metatile's tile number says that one cannot walk there. The engines clear it before the word gets to video memory */
+const FLIP_X = 1, FLIP_Y = 2, PRIORITY = 4;   // TILE_FLIP_X, TILE_FLIP_Y and TILE_PRIORITY of core
+/** Without a split from the game: the tile number of a metatile's cell has 9 bits, and bit 9 says that one cannot walk there */
 const TILE = 0x1FF, SOLID = 0x200, SECOND_PAGE = 0x100;
 export interface Cell { tile: number; palette: number; flags: number }
 export const cellOf = (v: TilemapView, i: number): Cell => ({ tile: v.tiles[i], palette: v.palettes?.[i] ?? 0, flags: v.flags?.[i] ?? 0 });
-/** The two things that the tile number of a metatile's cell holds */
+/** The two things that the tile number of a metatile's cell holds, for a game that gives no split of its own. See `factsOf` */
 export const partsOf = (cell: Cell): { tile: number; solid: boolean } => ({ tile: cell.tile & TILE, solid: !!(cell.tile & SOLID) });
 /** The metatiles of a sheet whose blocks are 2 x 2 cells */
 function blocksOf(v: TilemapView): Cell[][] {
@@ -34,6 +30,8 @@ const count = (uses: Map<number, number[]>, tile: number, row: number) => { if (
 export class Board {
     /** 256 colors as triples; `filled` says which ones the scene loads */
     readonly rgb = new Uint8Array(768);
+    /** The same colors as the words of the console, for `compose` */
+    readonly words = new Uint16Array(256);
     readonly filled = new Uint8Array(256);
     readonly tiles: (TileOf | undefined)[] = [];
     /** Tiles for sprites, 0 to 511 */
@@ -46,21 +44,27 @@ export class Board {
     readonly missing = new Set<number>();
     /** Added to the tile numbers of layer 2 */
     readonly #page: number;
+    /** The bits of a cell's number that are the tile */
+    readonly #tile: number;
     /** Where the tiles of each file go: `count` of them from `from` on, to `to` in video memory */
     readonly #places: { load: Load; image: View; to: number; from: number; count: number }[] = [];
 
-    /** @param views decoded files by their start. What is loaded later replaces what was there */
-    constructor(scene: Scene, views: Map<number, { view: View }>) {
-        this.#page = scene.shifted ? SECOND_PAGE : 0;
+    /**
+     * @param views decoded files by their start. What is loaded later replaces what was there
+     * @param metatile how the game splits the tile number of a metatile's cell
+     */
+    constructor(scene: Pick<Scene, 'loads' | 'display'>, views: Map<number, { view: View }>, metatile?: Pick<Metatile, 'tile'>) {
+        this.#page = scene.display.shifted ? SECOND_PAGE : 0;
+        this.#tile = metatile?.tile ?? TILE;
         for (const load of scene.loads) {
             const view = views.get(load.file)?.view;
             if (load.kind === 'palette' && view?.format === 'palette') for (let i = load.from; i < load.to && i < view.colors.length; i++) {
                 const to = load.dest + i - load.from;
                 if (to > 255) continue;
-                this.filled[to] = 1; this.rgb.set(view.rgb.subarray(i * 3, i * 3 + 3), to * 3);
+                this.filled[to] = 1; this.rgb.set(view.rgb.subarray(i * 3, i * 3 + 3), to * 3); this.words[to] = view.colors[i] & 0x7FFF;
             }
             if (load.kind === 'tiles' && view?.format === 'indexed-image') {
-                const from = load.from * 16, count = Math.min((load.to - load.from) * 16, view.tile.count - from), to = load.dest * 16;
+                const from = load.from, count = Math.min(load.to - load.from, view.tile.count - from), to = load.dest;
                 this.#places.push({ load, image: view, to, from, count });
                 const into = load.aside ? this.spriteTiles : this.tiles;
                 for (let i = 0; i < count; i++) if (!load.aside || to + i < SPRITE_TILES) into[to + i] = { image: view, tile: from + i };
@@ -74,7 +78,7 @@ export class Board {
                 for (const layer of [1, 2]) if (load.layers & layer) {
                     if (!this.blocks.has(layer)) this.blocks.set(layer, []);
                     const list = this.blocks.get(layer)!;
-                    for (let i = load.from * 8; i < load.to * 8 && i < cells.length; i++) list[(load.dest - load.from) * 8 + i] = cells[i];
+                    for (let i = load.from; i < load.to && i < cells.length; i++) list[load.dest - load.from + i] = cells[i];
                 }
             }
         }
@@ -150,7 +154,7 @@ export class Board {
     isAside(file: number): boolean { return this.#places.some(p => p.load.file === file && p.load.aside); }
 
     /** The number in video memory of the tile that a cell of a metatile shows */
-    tileOf(cell: Cell, layer: number): number { return cell.tile & TILE | (layer & 2 ? this.#page : 0); }
+    tileOf(cell: Cell, layer: number): number { return cell.tile & this.#tile | (layer & 2 ? this.#page : 0); }
     #cell(out: Picture, x: number, y: number, cell: Cell, layer: number) {
         const tile = this.tileOf(cell, layer), from = this.tiles[tile];
         if (!from) this.missing.add(tile);
@@ -169,5 +173,25 @@ export class Board {
         for (let i = 0; i < view.count; i++) blocks?.[view.tiles[i]]?.forEach((c, k) => this.#cell(out, i % view.width * 16 + (k & 1) * 8, Math.floor(i / view.width) * 16 + (k >> 1) * 8, c, layer));
         return out;
     }
+    /**
+     * A layer for `compose`: for each pixel of the map the number of its color and the priority of its tile.
+     * @param forced the game sets the priority bit on every tile of this layer
+     */
+    plane(view: TilemapView, layers: number, forced = false): Plane {
+        this.missing.clear();
+        const layer = layers & 1 ? 1 : 2, width = view.width * 16, height = view.height * 16, blocks = this.blocks.get(layer);
+        const colors = new Uint16Array(width * height).fill(NOTHING), priority = new Uint8Array(width * height);
+        for (let i = 0; i < view.count; i++) blocks?.[view.tiles[i]]?.forEach((cell, k) => {
+            const tile = this.tileOf(cell, layer), from = this.tiles[tile], left = i % view.width * 16 + (k & 1) * 8, top = Math.floor(i / view.width) * 16 + (k >> 1) * 8;
+            if (!from) return void this.missing.add(tile);
+            const { image } = from, { width: w, height: h } = image.tile, across = image.width / w, sx = from.tile % across * w, sy = Math.floor(from.tile / across) * h;
+            const flipX = !!(cell.flags & FLIP_X), flipY = !!(cell.flags & FLIP_Y), high = forced || cell.flags & PRIORITY ? 1 : 0;
+            for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+                const pixel = image.pixels[(sy + (flipY ? h - 1 - y : y)) * image.width + sx + (flipX ? w - 1 - x : x)], to = (top + y) * width + left + x;
+                priority[to] = high;
+                if (pixel) colors[to] = cell.palette * 16 + pixel & 255;
+            }
+        });
+        return { width, height, colors, priority };
+    }
 }
-
