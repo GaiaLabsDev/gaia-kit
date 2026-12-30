@@ -39,16 +39,20 @@ const str = (v: string | boolean | undefined) => (typeof v === 'string' ? v : un
 
 const COMMANDS: Record<string, Command> = {
     audit: {
-        usage: 'audit [--blocks] [--block=<name>] [--suspects] [--sanity] [--overrides [--state [--spec=<path>]]] [--unnamed [--kind=<kind>]] [--top=N] [--json=<path>]',
+        usage: 'audit [--blocks] [--block=<name>] [--suspects] [--sanity] [--overrides [--state [--spec=<path>]]] [--unnamed [--kind=<kind>]] [--counts] [--sample=<seed> [--sheet=<path>]] [--port=<base>] [--top=N] [--json=<path>]',
         summary: 'report coverage, fan-in and cross-file references (read-only)',
-        options: { blocks: flag, group: text, block: text, matrix: flag, suspects: flag, sanity: flag, overrides: flag, state: flag, spec: text, unnamed: flag, kind: text, top: text, json: text },
+        options: { blocks: flag, group: text, block: text, matrix: flag, suspects: flag, sanity: flag, overrides: flag, state: flag, spec: text, unnamed: flag, kind: text, counts: flag, sample: text, sheet: text, port: text, top: text, json: text },
         async run(project, args, v) {
             const top = v.top === undefined ? undefined : Number(v.top);
             if (args.length > 0 || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
             for (const w of retiredAuditOptions(v)) console.error(w);
             if ((v.state || v.spec !== undefined) && !v.overrides) return null;
+            const seed = v.sample === undefined ? undefined : Number(v.sample);
+            if (seed !== undefined && !Number.isInteger(seed)) return null;
+            if (v.sheet !== undefined && seed === undefined) return null;
+            if ([v.counts === true, seed !== undefined, v.port !== undefined].filter(Boolean).length > 1) return null;
             if (v.state || v.spec !== undefined) return runOverrideState(project, { spec: str(v.spec), json: str(v.json), top });
-            const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, suspects: v.suspects === true, sanity: v.sanity === true, overrides: v.overrides === true, unnamed: v.unnamed === true ? str(v.kind) ?? true : undefined, top, json: str(v.json) });
+            const ok = runAudit(project, { group: str(v.group), block: str(v.block), blocks: v.blocks === true, matrix: v.matrix === true, suspects: v.suspects === true, sanity: v.sanity === true, overrides: v.overrides === true, unnamed: v.unnamed === true ? str(v.kind) ?? true : undefined, counts: v.counts === true, sample: seed, sheet: str(v.sheet), port: str(v.port), top, json: str(v.json) });
             return ok;
         },
     },

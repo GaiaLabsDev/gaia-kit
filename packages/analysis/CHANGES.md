@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-30 · blazer-R13 · audit
+Three options of `audit` take over the auditor's scripts (`audit-counts.ts`, `audit-sample.ts`, `audit-port-compare.ts` in local/<game>/scripts), with the same output: `--counts` (memory operands by kind: real name, placeholder, bare direct page, absolute, `$00xx,X`, long; comments; note shapes that 5 or more units share), `--sample=<seed> [--sheet=<path>]` (a seeded draw by strata, weighted by lines), and `--port=<base>` (each named unit against its twin in the base, by name or by the name without its address suffix; what differs, what has no twin, which variables moved), which also says how many differing code twins have no part note of this region. Read-only; nothing in the map, the extract or the metrics changes. The local copies of the scripts can go. analysis AGENTS.md (audit), core guide 04 (Second region), guide 18 (Audits).
+Run: `npm run audit -- --game=<game> --region=jp --port=us` in a region that extends another, both extracted. Expect: `# Port compare jp against us`, the line `Twin in us by name or stem: ...` and `Differing code twins without a part note of jp: N of M`; blazer jp on 2026-12-30: 1,121 the same, 116 differ, 164 without a twin, 92 of 97 differing code twins without a note.
+
 ## 2026-12-29 · scenes
 A game's code module may export `scenes`: what its scene scripts load and tell the PPU, for the map viewer and the explorer (guide 20, Scenes). iog, blazer and robotrek have it in `types/scenes.mjs`. It changes nothing that is extracted or built. The file names scene commands and tables of the map: when you rename one of them, change it there in the same commit.
 Run: `npm run test:check` in gaia-games after such a rename. Expect: `test/scenes.test.mjs` passes; it fails with the name that the map no longer has.
