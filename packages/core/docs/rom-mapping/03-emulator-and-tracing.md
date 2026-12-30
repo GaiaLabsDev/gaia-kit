@@ -101,7 +101,7 @@ Then `self_test`, and `list_recipes` to see the recipes of your game's kit. A se
 
 In Brain Lord `emu.setInput` inside a `run_script` did not reach the game, while `play_input` did. RS1 uses `emu.setInput` inside an `inputPolled` event callback in test-runner mode (`play-probe.mjs`). If input seems dead, try the other way before you doubt the game.
 
-**Call `list_recipes` before you write a `run_script`.** It lists the recipes of the server and of your game's kit, with their arguments: `warp` (Illusion of Gaia: go to a scene and return the player state), `census_pc` (the most frequent program counters), `exec_coverage` (executions per address in a range), `dma_census` (what each DMA loads, [below](#what-a-dma-loads)), `tas_title_skip`, `tas_rng_scan`. Run one with `run_recipe {name, args}`; it takes `fromReset` like `run_script`. A script of your own for what a recipe does costs runs and finds less. A recipe your game needs and does not have belongs in its kit (`--mcp-lib-dir`, above), so that the next agent can run it.
+**Call `list_recipes` before you write a `run_script`.** It lists the recipes of the server and of your game's kit, with their arguments: `warp` (Illusion of Gaia: go to a scene and return the player state), `census_pc` (the most frequent program counters), `exec_coverage` (executions per address in a range), `dma_census` (what each DMA loads, [below](#what-a-dma-loads)), `tas_title_skip`, `tas_rng_scan`. Run one with `run_recipe {name, args}`; it takes `fromReset` like `run_script`. Each entry says what the recipe writes (`writes`: `none`, `input`, `memory`, GaiaMesen 0.10.2), and `readOnly` is true only for `none`; `npm start <game>` prints the same. A recipe that writes is a test, never evidence: run none while a mapping session records. A script of your own for what a recipe does costs runs and finds less. A recipe your game needs and does not have belongs in its kit (`--mcp-lib-dir`, above), so that the next agent can run it.
 
 ### Which tool at which milestone
 
@@ -120,6 +120,8 @@ In Brain Lord `emu.setInput` inside a `run_script` did not reach the game, while
 | M9 Finished, P1, P2 | `compare_runs`, spot-checks with `play_input` | `npm run port`, `npm run milestone ... finished` / `differences` |
 
 Do not write a script of your own for any of these: each one so far guessed what the tool knows.
+
+**GaiaMesen does not draw map files.** It shows what the PPU has on screen (`take_screenshot`, `get_tilemap_info`, `get_ppu_state`), not a tile map, a graphics file or a palette as the map types it. To see a file of the map as a picture, use `npm run render` ([10, Views](10-files-graphics-audio.md#views)); to find which file a screen loads, `dma_census` ([below](#what-a-dma-loads)).
 
 ### Read code with the server
 
@@ -141,6 +143,14 @@ What each tool gives is a reading or a candidate, never evidence by itself ([AGE
 ### Playthrough mapping
 
 GaiaMesen 0.10.0 records what a play reached into a **mapping bundle** (`.gmap`): the code/data log of the session, cut into segments where the scene or the menu changes, and per segment the code and data first seen, the routines that ran with call counts, the work RAM read and written, the DMA transfers, the indirect jumps with the tables they read through, and a `taint` where cheats, a memory write or the debugger had a hand in it. Offsets and counts only, no ROM bytes. Players' desktop GaiaMesen records the same bundles; with a gaia-games checkout they land in `local/<game>/sessions/` (ignored by git). Reference: `MCP_README.md`, "Playthrough mapping".
+
+**The order of one session.** Each step is needed by the next; a step skipped makes a bundle that is no evidence.
+
+1. **Open.** `get_capabilities` (`serverVersion` 0.10.1 or later), `load_rom` with the **original** ROM of the region (its path is in `.env.local`), `load_gaia_db`. The reply names the game and region: check that they are the ones you map.
+2. **Reach the place.** `load_state_file` of a state you or another agent saved, or play there with `play_input` / `play_input_file`. A warp recipe is allowed here, before the session: save the state it leaves (`save_state_file`) with a name that says where it is.
+3. **Clean up.** `list_scripts`, then `unload_script` for each one; set no register (`set_cpu_state`) from here on.
+4. **Record.** `mapping_session {action: "start"}`, play by input and state loads only, `mapping_session {action: "stop"}`. No `write_memory`, no recipe, no script while it records.
+5. **Make it evidence.** `npm run trace` of the `.gmap` (below), then `npm run commit`.
 
 **Record one yourself.** After `load_rom` and `load_gaia_db`:
 
