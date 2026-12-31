@@ -1,10 +1,10 @@
 {
   "format": 1,
   "package": "core",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "date": "2026-12-31",
-  "folder": "206b66db306b0707013b0abe36c394dba7a26634",
-  "gamesCommit": "ee523190e0954aa5a547461f6ab6b95801bb2489",
+  "folder": "bff5c0538eb22d092d9799071371aa1d54d50b93",
+  "gamesCommit": "b6decc5692b925fd8f34804edf424a691c296ae2",
   "games": {
     "blazer": {
       "us": "pass",

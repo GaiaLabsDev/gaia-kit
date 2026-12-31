@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-31 · scenes
+The map viewer opens a game at one of three levels, and each follows from the map: nothing, each file with a view alone, or scenes (guide 20, "What a game needs for the map viewer"). For a scenes export, two things are new: a display step may carry `after`, a label to go on behind once the script has ended (a game that writes that jump before the loads of the scene itself), and a display may say `swapped` (the game shows layer 2 on BG1).
+Run: nothing, unless you write or change `types/scenes.mjs`; then `npm run test:check` in gaia-games. Expect: `test/scenes.test.mjs` passes.
+
 ## 2026-12-30 · terranigma-R22 · names
 `names` renames a file of files.json by its name: `old` is its key in files.json and `address` its start, also for a file that the extract prints only with an offset (`@packed_33DEB2+100`) or not at all (fillers). Before, it refused them with "old label '...' is not defined in extracted/". The key, its block note, labels.json values and every mention follow, the old name goes to aliases.json, and no names entry is added. gaia-analysis AGENTS.md, names.
 Run: `npm run names -- <spec> --game=terranigma --region=eu --dry-run` with `[{ "address": 4063232, "old": "filler_3E0000", "new": "unused_space_3E0000" }]`. Expect: `rename files.json   4063232  filler_3E0000 -> unused_space_3E0000`, with files.json and blockNotes/bank3E.json among the files that change; the gate stays byte-exact.

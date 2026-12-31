@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0 (2026-12-31)
+
+- A display step of a scenes export may name a label to go on behind when the script has ended (`after`), and a display may say that the game shows layer 2 on BG1 (`swapped`)
+
 ## 1.5.1 (2026-12-31)
 
 - A labels.json value `"$XX"` or `""` on an absolute operand names the label at that address in bank XX (or the bank of the code) instead of the start of the bank

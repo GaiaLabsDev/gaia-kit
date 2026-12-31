@@ -23,6 +23,22 @@ test('a branch gives a scene for each way that loads other files, named with its
     assert.equal(runScripts([script(1, { kind: 'branch', flag: 1, id: 3 }, load(30)), script(2, { kind: 'label', id: 3 }, load(30))]).filter(s => s.at === 1).length, 1);
 });
 
+test('a display with after goes on behind that label when the script has ended, once', () => {
+    const shared = script(9, { kind: 'label', id: 4 }, load(40), { kind: 'label', id: 5 }, load(50));
+    // The jump is written before the loads of the scene itself, and taken after them
+    const [scene] = runScripts([script(1, { kind: 'display', id: 2, after: 4 }, load(10)), shared], id => ({ shifted: id === 2 }));
+    assert.deepEqual([scene.loads.map(l => l.file), scene.display], [[10, 40, 50], { shifted: true }]);
+    // Without a label of that number, and without after, the script ends where it ends
+    assert.deepEqual(runScripts([script(1, { kind: 'display', id: 2, after: 8 }, load(10)), shared])[0].loads.map(l => l.file), [10]);
+    assert.deepEqual(runScripts([script(1, { kind: 'display', id: 2 }, load(10)), shared])[0].loads.map(l => l.file), [10]);
+    // It is kept across a jump and on both ways of a branch, and a later display replaces it
+    const ways = runScripts([script(1, { kind: 'display', id: 2, after: 5 }, { kind: 'branch', flag: 3, id: 6 }, load(10)), script(2, { kind: 'label', id: 6 }, load(60)), shared]).filter(s => s.at === 1);
+    assert.deepEqual(ways.map(s => s.loads.map(l => l.file)), [[10, 50], [60, 50]]);
+    assert.deepEqual(runScripts([script(1, { kind: 'display', id: 2, after: 4 }, { kind: 'display', id: 3, after: 5 }, load(10)), shared])[0].loads.map(l => l.file), [10, 50]);
+    // A script that names itself does not go round
+    assert.deepEqual(runScripts([script(1, { kind: 'label', id: 4 }, { kind: 'display', id: 2, after: 4 }, load(10))])[0].loads.map(l => l.file), [10, 10]);
+});
+
 test('a loop ends, a jump without a label ends the script, and one script gives at most 16 scenes', () => {
     assert.deepEqual(runScripts([script(1, { kind: 'label', id: 1 }, load(10), { kind: 'jump', id: 1 })]).map(s => s.loads.length), [2]);
     assert.deepEqual(runScripts([script(1, load(10), { kind: 'jump', id: 9 }, load(11))])[0].loads.map(l => l.file), [10]);
