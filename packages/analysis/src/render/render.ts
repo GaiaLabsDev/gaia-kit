@@ -4,7 +4,8 @@
  *   render <file>...                       each file with its view (files.json, or its file type), unpacked as extract does
  *   render --range=<start>-<end>           ROM bytes that no file holds yet; --codec (snes-planar) and --bpp (4)
  *                                          a sample (snes-brr) becomes the outline of its sound
- *   --palette=<file> [--row=N]             colors from a file whose view is a palette (bgr555); else greys
+ *   --palette=<file> [--row=N]             colors from a file whose view is a palette (bgr555); else those the view of
+ *                                          the file names ("palette" and "row" of snes-planar); else greys
  *   --codec, --bpp, --width                a view for a file that has none, or other parameters for one that has
  *   --scale=N                              each pixel as N x N (2)
  *   --out=<folder or .png>                 else local/<game>/reports/render/<region>/
@@ -65,14 +66,19 @@ export async function runRender(project: Project, names: string[], o: RenderOpti
     const bytesOf = (file: DbFile, type: DbFileType) => core.readRomFile(rom, file, type, { compression: root.compression, codecs: module.compression });
     const fail = (why: string) => { console.error(why); return false; };
 
+    /** The colors of a palette file, or why not */
+    const colorsOf = (name: string, from: string): Colors | string => {
+        const file = files.get(name), type = file && root.fileTypes[file.type], spec = file && type && core.viewOf(file, type);
+        if (!file || !type) return `: no file ${name} in files.json`;
+        if (!spec) return `: ${name} has no view; give it one with "view": {"codec": "bgr555"} in files.json`;
+        const view = core.decodeView(bytesOf(file, type), spec, module.codecs);
+        return view.format === 'palette' ? { rgb: view.rgb } : `: ${name} is a ${view.format}, not a palette`;
+    };
     let colors: Colors | null = null;
     if (o.palette !== undefined) {
-        const file = files.get(o.palette), type = file && root.fileTypes[file.type], spec = file && type && core.viewOf(file, type);
-        if (!file || !type) return fail(`--palette: no file ${o.palette} in files.json`);
-        if (!spec) return fail(`--palette: ${o.palette} has no view; give it one with "view": {"codec": "bgr555"} in files.json`);
-        const view = core.decodeView(bytesOf(file, type), spec, module.codecs);
-        if (view.format !== 'palette') return fail(`--palette: ${o.palette} is a ${view.format}, not a palette`);
-        colors = { rgb: view.rgb };
+        const found = colorsOf(o.palette, '--palette');
+        if (typeof found === 'string') return fail(found);
+        colors = found;
     }
 
     const jobs: { name: string; bytes: Uint8Array; spec: ViewSpec | undefined; why: string }[] = [];
@@ -96,12 +102,19 @@ export async function runRender(project: Project, names: string[], o: RenderOpti
         if (!job.spec) { console.error(job.why); ok = false; continue; }
         let view: View;
         try { view = core.decodeView(job.bytes, job.spec, module.codecs); } catch (error) { console.error(`${job.name}: ${(error as Error).message}`); ok = false; continue; }
-        const picture = pictureOf(view, colors, o.row ?? 0);
+        // the view's own hint, when the call names no palette: the file says where its colors are
+        let own = colors, row = o.row ?? 0, hint = '';
+        if (!colors && view.format === 'indexed-image' && view.colors) {
+            const found = colorsOf(view.colors.palette, `, "palette" of its view`);
+            if (typeof found === 'string') { console.error(found); ok = false; continue; }
+            own = found; row = o.row ?? view.colors.row; hint = `, colors of ${view.colors.palette} row ${row}`;
+        }
+        const picture = pictureOf(view, own, row);
         if (!picture) { console.error(`${job.name}: ${job.spec.codec} gives a ${(view as { format: string }).format}, which render cannot draw. Draw it with Board of @gaialabs/view in a script`); ok = false; continue; }
         const path = single ? o.out! : join(folder, `${job.name}.png`);
         writeFileSync(path, await encodePng(scaled(picture, o.scale ?? 2)));
         const size = view.format === 'indexed-image' ? `${view.tile.count} tiles, ${view.bpp}bpp` : view.format === 'palette' ? `${view.rgb.length / 3} colors` : view.format === 'sample' ? `${view.pcm.length} values, ${(view.pcm.length / view.rate).toFixed(2)} s at ${view.rate} Hz, ${!view.repeats ? 'stops' : view.loopStart === undefined ? 'repeats, but from where is not known' : `repeats from ${view.loopStart}`}` : view.format === 'sprites' ? `${view.drawings.length} drawings` : `${view.width} x ${view.height} cells`;
-        console.log(`${job.name}: ${job.spec.codec}, ${size}${view.rest?.length ? `, ${view.rest.length} bytes left over` : ''} -> ${relative(process.cwd(), path) || path}`);
+        console.log(`${job.name}: ${job.spec.codec}, ${size}${view.rest?.length ? `, ${view.rest.length} bytes left over` : ''}${hint} -> ${relative(process.cwd(), path) || path}`);
     }
     return ok;
 }

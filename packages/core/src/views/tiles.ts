@@ -68,11 +68,26 @@ const mode7Format: TileFormat = {
   write(out, at, get) { for (let i = 0; i < SIZE * SIZE; i++) out[at + i] = get(i); },
 };
 
-const PLANAR = { bpp: 4, width: 16, block: [1, 1] as unknown }, MODE7 = { width: 16, block: [1, 1] as unknown };
+const PLANAR = { bpp: 4, width: 16, block: [1, 1] as unknown, palette: '', row: 0 }, MODE7 = { width: 16, block: [1, 1] as unknown };
 
-/** Parameters: `bpp` 1 to 8 (4), `width` of the sheet in tiles (16), `block` (see SheetOrder) */
+/** The hint of `palette` and `row`: undefined without a palette */
+function colorsOf(p: typeof PLANAR): { palette: string; row: number } | undefined {
+  if (typeof p.palette !== 'string') throw new Error(`snes-planar: palette must be the name of a palette file, not ${JSON.stringify(p.palette)}`);
+  const row = whole('snes-planar', 'row', p.row, 0, 127);
+  if (!p.palette && row) throw new Error('snes-planar: row needs a palette');
+  return p.palette ? { palette: p.palette, row } : undefined;
+}
+
+/**
+ * Parameters: `bpp` 1 to 8 (4), `width` of the sheet in tiles (16), `block` (see SheetOrder). `palette` and `row`: the
+ * palette file and the row in it that colour the sheet when no scene loads it with colours (code sends the tiles to VRAM).
+ * They change no pixel: the view carries them as `colors`.
+ */
 export const snesPlanar: ViewCodec = {
-  decode(data, params) { const p = readParams('snes-planar', params, PLANAR); return decodeTiles('snes-planar', planar(whole('snes-planar', 'bpp', p.bpp, 1, 8)), data, p.width, p.block); },
+  decode(data, params) {
+    const p = readParams('snes-planar', params, PLANAR), colors = colorsOf(p), view = decodeTiles('snes-planar', planar(whole('snes-planar', 'bpp', p.bpp, 1, 8)), data, p.width, p.block);
+    return colors ? { ...view, colors } : view;
+  },
   encode(view, params) { const p = readParams('snes-planar', params, PLANAR); return encodeTiles('snes-planar', planar(whole('snes-planar', 'bpp', p.bpp, 1, 8)), view, p.width, p.block); },
 };
 

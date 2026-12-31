@@ -66,7 +66,7 @@ test('every built-in codec gives back the bytes, also of a file with a head and 
 });
 
 test('what a codec cannot do is an error that says why', () => {
-  assert.throws(() => decodeView(noise(32), { codec: 'snes-planar', bbp: 2 }), /unknown parameter bbp \(known: bpp, width, block\)/);
+  assert.throws(() => decodeView(noise(32), { codec: 'snes-planar', bbp: 2 }), /unknown parameter bbp \(known: bpp, width, block, palette, row\)/);
   assert.throws(() => decodeView(noise(32), { codec: 'snes-planar', bpp: 9 }), /bpp must be a whole number from 1 to 8/);
   assert.throws(() => decodeView(noise(32), { codec: 'snes-planar', width: 5, block: [2, 2] }), /does not hold whole blocks/);
   assert.throws(() => decodeView(noise(32), { codec: 'nope' }), /Unknown view codec: nope \(known: snes-planar, /);
@@ -195,4 +195,22 @@ test('sprite-frames: wrong parameters and broken files are refused, and it only 
   assert.throws(() => decodeView(new Uint8Array(1), spec), /inside of a word/);
   assert.throws(() => decodeView(data, { ...spec, piece: 6 }), /5 or 7/);
   assert.throws(() => encodeView(decodeView(data, spec), spec), /only reads/);
+});
+
+test('bgr555 colors: a table of palettes says how many colours one palette has', () => {
+  const data = noise(64);
+  assert.equal(decodeView(data, { codec: 'bgr555' }).perPalette, undefined);
+  assert.equal(decodeView(data, { codec: 'bgr555', colors: 16 }).perPalette, 16);
+  roundTrip(data, { codec: 'bgr555', colors: 16 });
+  assert.throws(() => decodeView(data, { codec: 'bgr555', colors: 300 }), /colors must be a whole number from 1 to 256/);
+});
+
+test('snes-planar palette and row: a hint in the view, the pixels stay as they are', () => {
+  const data = noise(64), plain = decodeView(data, { codec: 'snes-planar' }), hinted = decodeView(data, { codec: 'snes-planar', palette: 'pal_player', row: 3 });
+  assert.equal(plain.colors, undefined);
+  assert.deepEqual(hinted.colors, { palette: 'pal_player', row: 3 });
+  assert.deepEqual(hinted.pixels, plain.pixels);
+  roundTrip(data, { codec: 'snes-planar', palette: 'pal_player', row: 3 });
+  assert.throws(() => decodeView(data, { codec: 'snes-planar', row: 3 }), /row needs a palette/);
+  assert.throws(() => decodeView(data, { codec: 'snes-planar', palette: 7 }), /palette must be the name of a palette file/);
 });
