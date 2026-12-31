@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-30 · terranigma-R22 · names
+`names` renames a file of files.json by its name: `old` is its key in files.json and `address` its start, also for a file that the extract prints only with an offset (`@packed_33DEB2+100`) or not at all (fillers). Before, it refused them with "old label '...' is not defined in extracted/". The key, its block note, labels.json values and every mention follow, the old name goes to aliases.json, and no names entry is added. gaia-analysis AGENTS.md, names.
+Run: `npm run names -- <spec> --game=terranigma --region=eu --dry-run` with `[{ "address": 4063232, "old": "filler_3E0000", "new": "unused_space_3E0000" }]`. Expect: `rename files.json   4063232  filler_3E0000 -> unused_space_3E0000`, with files.json and blockNotes/bank3E.json among the files that change; the gate stays byte-exact.
+
 ## 2026-12-30 · dkc-F12 · labels.json
 A labels.json value `"$XX"` or `""` on an absolute operand (`LDA $A0A8,Y`) now gives the label at the operand's own address in bank XX (or in the bank of the code), as core guide 08 says. Before, it printed the start of that bank (`LDA $&chunk_360000.binary_360000,Y`) and the rebuild wrote `00 00`. Any mirror of the bank works (`"$36"`, `"$B6"`, `"$F6"`). On 2026-12-30 no extract of the 14 regions with such values changed and every byte-exact result stayed as it was, so nothing to redo; a literal label (`"&byte_36A0A8"`) still works. Core guide 08, labels.json.
 Run: give the operand of an absolute instruction `"$XX"` in labels.json, then `npm run gate <game> <region>`. Expect: `LDA $&<label at XX:address>,Y` in the extract and the byte-exact test passes (dkc us, `"3580007": "$F6"`: `LDA $&byte_36A0A8, Y`).
