@@ -17,8 +17,11 @@ export interface Load {
     /** Sprite frames: the game moves all their palette rows by the way from `from` to `to` */
     rows?: { from?: number; to: number };
 }
-/** One command of a scene script */
-export type Step = Load | { kind: 'label' | 'jump'; id: number } | { kind: 'branch'; flag: number; id: number } | { kind: 'display'; id: number };
+/**
+ * One command of a scene script. A display may name a label to go on at once the script has ended (`after`): a game
+ * that keeps the loads of several scenes in one place writes the jump there before the loads of the scene itself.
+ */
+export type Step = Load | { kind: 'label' | 'jump'; id: number } | { kind: 'branch'; flag: number; id: number } | { kind: 'display'; id: number; after?: number };
 /** What the PPU is told for a scene */
 export interface Display {
     /** The game adds 256 to the tile numbers of layer 2 */
@@ -27,6 +30,11 @@ export interface Display {
     registers?: { tm: number; ts: number; cgwsel: number; cgadsub: number };
     /** The priority bit is set on every tile of layer 1, layer 2 */
     forced?: [boolean, boolean];
+    /**
+     * The game shows layer 2 on BG1 and layer 1 on BG2, so layer 2 is in front where both have the same priority.
+     * `registers` and `forced` stay by layer: bit 0 is layer 1
+     */
+    swapped?: boolean;
 }
 /** A scene once its script has run */
 export interface Scene {
@@ -87,7 +95,8 @@ const hex = (n: number, digits: number) => `$${n.toString(16).toUpperCase().padS
 /**
  * Runs the scripts. A jump goes on behind its label, often in the script of another scene, and does not come back. A branch
  * does the same when its flag is set: each way through a script that loads other files is a scene of its own, named with
- * its flags. At most 16 ways for one script.
+ * its flags. At most 16 ways for one script. A display with `after` makes the script go on behind that label when it has
+ * ended, once.
  * @param displayOf reads a display record; without it, or for a script that names none, the default
  */
 export function runScripts(scripts: SceneScript[], displayOf?: (id: number) => Display | undefined): Scene[] {
@@ -96,23 +105,25 @@ export function runScripts(scripts: SceneScript[], displayOf?: (id: number) => D
     const scenes: Scene[] = [];
     for (const { at, name, steps } of scripts) {
         const known = new Set<string>();
-        const run = (steps: Step[], next: number, loads: Load[], display: number | undefined, flags: Map<number, boolean>, visited: Set<number>): void => {
+        const run = (steps: Step[], next: number, loads: Load[], display: number | undefined, flags: Map<number, boolean>, visited: Set<number>, after?: number): void => {
             for (let i = next; i < steps.length; i++) {
                 const s = steps[i];
                 if (s.kind === 'label') continue;
-                if (s.kind === 'display') { display = s.id; continue; }
+                if (s.kind === 'display') { display = s.id; if (s.after !== undefined) after = s.after; continue; }
                 if ('file' in s) { loads.push(s); continue; }
                 const target = visited.has(s.id) ? undefined : labels.get(s.id);
                 if (s.kind === 'branch') {
                     if (flags.get(s.flag) === false || !target) continue;
                     if (!flags.has(s.flag)) {
-                        run(steps, i + 1, [...loads], display, new Map(flags).set(s.flag, false), visited);
+                        run(steps, i + 1, [...loads], display, new Map(flags).set(s.flag, false), visited, after);
                         flags = new Map(flags).set(s.flag, true);
                     }
                 }
                 if (!target) break;
-                return run(target.steps, target.next, loads, display, flags, new Set(visited).add(s.id));
+                return run(target.steps, target.next, loads, display, flags, new Set(visited).add(s.id), after);
             }
+            const then = after === undefined || visited.has(after) ? undefined : labels.get(after);
+            if (then) return run(then.steps, then.next, loads, display, flags, new Set(visited).add(after!));
             const same = JSON.stringify([loads, display]), set = [...flags].filter(([, on]) => on).map(([f]) => hex(f, 2));
             if (known.has(same) || known.size >= MAX_PATHS) return;
             known.add(same);

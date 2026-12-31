@@ -4,6 +4,31 @@ A scene is what a game puts on the screen at one place: the tiles, colors, metat
 
 Read this when a game should appear in the map viewer, or when you rename a scene command or a table that `types/scenes.mjs` names.
 
+## What a game needs for the map viewer
+
+The map viewer (gaialabs-mapper) offers what the map of a game allows. Nothing is switched on for a game: each level follows from the map.
+
+| Level | The viewer offers | The map needs | Where |
+|---|---|---|---|
+| 0 | A sentence, and a link to the ROM explorer | Nothing | |
+| 1 | Each file alone. The visitor chooses the tiles and the colors to draw it with | Files in `files.json` whose type has a `view` that reads a map of cells, a sheet of tiles or colors | [17, file types](17-game-folders.md) |
+| 2 | Scenes as the game loads them, and the files alone as well | The export `scenes` of this page | below |
+
+**To reach level 1**, give the file types a view. Check each with the ROM explorer or `decodeView`: a wrong width shows at once. What decides how a file can be used alone:
+
+| The view gives | The viewer treats the file as |
+|---|---|
+| A map with cells of 16 pixels | A map of metatiles: it needs a sheet of metatiles, tiles and colors, and is edited by metatile |
+| A map with cells of 8 pixels (a screen, a sheet of metatiles, a Mode 7 map) | A map of tiles: it needs tiles and colors, and is edited by tile. Palette row and flips where the format has them |
+| A sheet of tiles | Shown, and offered as the tiles of a map |
+| Colors | Shown, and offered as the palette of a map or of tiles |
+
+A view that only reads (`decode` without `encode`, or one that loses bytes) is shown and cannot be saved. Files of one type should be of one kind: the viewer reads the kind of a type from one of its files.
+
+**To reach level 2**, write the export below. It is worth it when the scene commands and the display records are typed: every command a struct with its operands as values and its file as a pointer, and the scripts found by the analysis as lists of an entry (the scene number as a value, the commands as a list). A script that the analysis does not find as such a list gives no scene: cut and type the table first. Then count: how many scenes load tiles, colors, metatiles and a map? A game whose scenes mostly lack one of them is not ready; say in the plan what is missing instead of writing an export that guesses.
+
+A scene group of `groups.json` that names its scenes with their numbers (`"scenes": { "harbor": { "id": 12 } }`) groups the scene list of the viewer.
+
 ## What the game exports
 
 ```js
@@ -35,9 +60,9 @@ A step is one of:
 | `{ kind: 'label', id }` | A place that a jump names |
 | `{ kind: 'jump', id }` | Go on behind that label, also in the script of another scene, and do not come back |
 | `{ kind: 'branch', flag, id }` | The same when a flag of the game is set. Each way that loads other files becomes a scene of its own, named "…, with flag $2A" |
-| `{ kind: 'display', id }` | The display record of this scene |
+| `{ kind: 'display', id, after? }` | The display record of this scene. `after`: a label to go on behind once the script has ended, for a game that writes that jump before the loads of the scene itself |
 
-A display is `{ shifted, registers?, forced? }`. `shifted`: the game adds 256 to the tile numbers of layer 2. `registers`: `{ tm, ts, cgwsel, cgadsub }`, the values for $212C, $212D, $2130 and $2131, where the record has them; `@gaialabs/view` mixes the layers from them. `forced`: the priority bit is set on every tile of layer 1, layer 2. A scene without a record gets `{ shifted: true }`.
+A display is `{ shifted, registers?, forced?, swapped? }`. `shifted`: the game adds 256 to the tile numbers of layer 2. `registers`: `{ tm, ts, cgwsel, cgadsub }`, the values for $212C, $212D, $2130 and $2131, where the record has them; `@gaialabs/view` mixes the layers from them. `forced`: the priority bit is set on every tile of layer 1, layer 2. `swapped`: the game shows layer 2 on BG1 and layer 1 on BG2, so layer 2 is in front where both have the same priority; `registers` and `forced` stay by layer (bit 0 is layer 1), so a record that the game writes to the registers as it is has its two lowest bits exchanged here. A scene without a record gets `{ shifted: true }`.
 
 The module stays a plain ES module without imports from packages, as for codecs. Put nothing of the scenes into gaia-kit: a command name or a table name in a tool is a bug.
 
