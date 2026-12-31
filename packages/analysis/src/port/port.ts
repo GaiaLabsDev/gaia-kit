@@ -179,7 +179,7 @@ export function addressMask(dir: string, rom: Uint8Array, opcodes: Opcodes, { ev
                 }
                 continue;
             }
-            const n = typeof kind === 'number' ? kind : /#[@&^]/.test(operand) ? (operand.includes('^') ? 1 : 2) : Math.ceil((/#\$([0-9A-F]+)/i.exec(operand)?.[1].length ?? 2) / 2);
+            const n = typeof kind === 'number' ? kind : /#\$?[@&^]/.test(operand) ? (/#\$?\^/.test(operand) ? 1 : 2) : Math.ceil((/#\$([0-9A-F]+)/i.exec(operand)?.[1].length ?? 2) / 2);
             // absolute and long operands are addresses too, also of RAM, whose layout may differ between regions
             const absolute = typeof kind === 'number' && (everyOperand ? kind >= 1 && !IMMEDIATE_8.has(rom[at]) && !IMMEDIATE_16.has(rom[at]) : kind >= 2 && !IMMEDIATE_16.has(rom[at]) && !RELATIVE_16.has(rom[at]));
             if (n > 0 && (absolute || isLabel(operand))) mask.fill(1, at + 1, at + 1 + n);

@@ -1,7 +1,7 @@
 /** Project configuration, command line, names, audit, address arithmetic and the asm index. */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import * as core from '@gaialabs/core';
@@ -187,6 +187,25 @@ describe('names', () => {
         blocks({ AlphaMain: { start: 33000, end: 33005, type: 'Code' }, AlphaLoop: { start: 33005, end: 33010, type: 'Code' } });
         writeJson(root, 'db-us/names/bank00.json', {});
         assert.match(quiet(() => applyNames(project, toBlock, { dryRun: true })).value.errors.join('\n'), /'alpha_block' is already a label/);
+    }));
+
+    test('a file of files.json is renamed by its name: its key, its notes and its mentions, no names entry (terranigma-R22)', withProject(({ root, project }) => {
+        writeText(root, 'src/names.ts', NAMES_TS);
+        writeJson(root, 'db-us/files.json', { unsorted: { '': { filler_010000: { start: 65536, end: 65600, type: 'Filler' } } } });
+        writeJson(root, 'db-us/labels.json', { '1234': '&filler_010000+4' });
+        writeJson(root, 'notes/blockNotes/bank01.json', { filler_010000: 'filler_010000 is never read.' });
+        const errors = (...entries: object[]) => quiet(() => applyNames(project, writeJson(root, 'spec.json', entries), { dryRun: true })).value.errors.join('\n');
+        assert.match(errors({ address: 65540, old: 'filler_010000', new: 'unused_space_010000' }), /'filler_010000' is at 65536 \(its file in db-us\/files\.json\), not at 65540/);
+        assert.match(errors({ address: 65536, old: null, new: 'unused_space_010000' }), /prints 'filler_010000' at 65536: give "old": "filler_010000"/);
+        assert.match(errors({ address: 33005, old: 'AlphaLoop', new: 'filler_010000' }), /'filler_010000' is already a label/);
+
+        const { value, out } = quiet(() => applyNames(project, writeJson(root, 'spec.json', [{ address: 65536, old: 'filler_010000', new: 'unused_space_010000' }])));
+        assert.deepEqual(value.errors, []);
+        assert.match(out, /rename files\.json +65536 +filler_010000 -> unused_space_010000/);
+        assert.deepEqual(Object.keys(JSON.parse(readText(root, 'db-us/files.json')).unsorted['']), ['unused_space_010000']);
+        assert.deepEqual(JSON.parse(readText(root, 'db-us/labels.json')), { '1234': '&unused_space_010000+4' });
+        assert.deepEqual(readNotes(root, 'blockNotes', 1), { unused_space_010000: 'unused_space_010000 is never read.' });
+        assert.ok(!existsSync(join(root, 'db-us/names/bank01.json')), 'the file keeps its name in files.json, not in names/');
     }));
 
     test('an old label that is not in the extraction is refused', withProject(({ root, project }) => {

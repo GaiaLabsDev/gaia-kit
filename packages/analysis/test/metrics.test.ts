@@ -925,6 +925,20 @@ describe('Documented', () => {
         assert.equal(thin.count.through!.parents, 1);
     });
 
+    test('terranigma-F12: naming such a record keeps it counting through its parents', () => {
+        // two explained animations refer to one frame; first with a generated name, then with a name of its own and no note
+        const run = (frame: string) => {
+            const asm = [`RunAnim [\n  &${frame}   ;00\n]`, `JumpAnim [\n  &${frame}   ;00\n]`, `${frame} [\n  #$0001   ;00\n]`].join('\n\n') + '\n';
+            const e = evidence(asm, { RunAnim: [0, 8, '&Word'], JumpAnim: [8, 16, '&Word'], [frame]: [0x40, 0x48, 'Word'] });
+            return measureDocumented({ map: e.map, units: e.units, tree: e.tree, partNotes: { RunAnim: note, JumpAnim: note }, blockNotes: {} });
+        };
+        for (const frame of ['frame_def_000040', 'SharedFrame']) {
+            const d = run(frame);
+            assert.deepEqual(d.undocumented.map(p => p.name), [], frame);
+            assert.equal(d.count.through!.parents, 1, frame);
+        }
+    });
+
     test('blazer-F10: a text that a fully documented routine shows counts through it; its own words never', () => {
         const asm = ['Main {\n    LDA $&text_000070 ; {0}\n}', 'Thin {\n    LDA $&text_000078 ; {4}\n}', 'text_000070 `Hello there`', 'text_000078 `Goodbye`',
             'Plain [\n  &text_000088   ;00\n]', 'text_000088 `Alone`', 'Both {\n    LDA $&text_000098 ; {8}\n}', 'Words [\n  &text_000098   ;00\n]', 'text_000098 `Twice`',

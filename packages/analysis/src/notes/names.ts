@@ -29,7 +29,9 @@
  *            picks `bankNN.json`.
  *   old      the label the extracted .asm prints at that address now (the current names value, or an auto label
  *            such as `loc_00C2C7`). null = brand-new name, nothing to rewrite. The source is the .asm files,
- *            never blocks.json / files.json.
+ *            never blocks.json / files.json. A file of files.json has no label line in the .asm: its name there is its
+ *            label (`filler_3E0000`, also when references print it only with an offset), and a rename rewrites its key in
+ *            files.json, its notes and its mentions; no names entry is added for it.
  *   new      the new label (identifier, unused everywhere), or null to drop the names entry at the address (`old` is
  *            that name). A dropped name that is still used is refused, unless another entry gives it to another address.
  *   An entry whose `old` sits at another address than the spec gives is refused, with the address it has: the tag of
@@ -86,7 +88,7 @@ export interface NamesResult {
 interface SpecEntry { address?: number | string; ram?: number | string; old: string | null; new: string | null; row?: string; note?: string }
 interface RamOp { kind: OpKind; address: number; old: string | null; name: string; index: number }
 type OpKind = 'add' | 'rename' | 'unchanged';
-interface Op { kind: OpKind | 'remove'; address: number; bank: number; old: string | null; name: string; index: number; shadowed?: string }
+interface Op { kind: OpKind | 'remove'; address: number; bank: number; old: string | null; name: string; index: number; shadowed?: string; file?: true }
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** A RAM name that is an offset of another RAM name, as core reads it: `storyFlags+2` (hex offset). */
@@ -268,16 +270,30 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
             }
         } catch { /* blocks.json that does not parse is reported by the commands that read it */ }
     }
+    // files of files.json: the extraction writes each as a file of its own, under its name, without a label line; a
+    // reference prints that name (`@packed_33DEB2+100`). A rename of one rewrites its key like any other mention (terranigma-R22)
+    const fileStart = new Map<string, number>();                      // file name -> start (files.json)
+    const filesPath = join(project.dbDir, 'files.json');
+    if (existsSync(filesPath)) {
+        try {
+            const raw = JSON.parse(readFileSync(filesPath, 'utf-8')) as Record<string, Record<string, Record<string, any>>>;
+            for (const scenes of Object.values(raw ?? {})) for (const files of Object.values(scenes ?? {})) for (const [name, f] of Object.entries(files ?? {})) {
+                if (typeof f?.start === 'number') { fileStart.set(name, f.start); extractedLabels.add(name); }
+            }
+        } catch { /* files.json that does not parse is reported by the commands that read it */ }
+    }
     /** Where the extraction has `label`, and how that is known; null when the tools cannot tell. */
     const whereIs = (label: string): { at: number; from: string } | null => {
         if (taggedAt.has(label)) return { at: taggedAt.get(label)!, from: 'the tag of its first instruction' };
         if (partStart.has(label)) return { at: partStart.get(label)!, from: `its part in ${project.db}/blocks.json` };
+        if (fileStart.has(label)) return { at: fileStart.get(label)!, from: `its file in ${project.db}/files.json` };
         if (nameOwner.has(label)) return { at: nameOwner.get(label)!, from: `${project.db}/names` };
         if (AUTO_LABEL.test(label)) return { at: parseInt(label.slice(-6), 16), from: 'the file offset its name ends in' };
         return null;
     };
     const labelAt = new Map<number, string>();                        // address -> a label the extraction prints there
     for (const label of definedLabels) { const w = whereIs(label); if (w && !labelAt.has(w.at)) labelAt.set(w.at, label); }
+    for (const [file, at] of fileStart) if (!labelAt.has(at)) labelAt.set(at, file);
     /** An error when `old` is known to sit at another address than the spec gives. */
     const misplaced = (old: string, address: number): string | null => {
         const w = whereIs(old);
@@ -367,6 +383,8 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         if (!extractedLabels.has(old)) { fail(`${where}: old label '${old}' is not defined in ${project.extracted}/ (stale extraction, or a typo; address ${address})`); return; }
         const bad = misplaced(old, address);
         if (bad) { fail(`${where}: ${bad}`); return; }
+        // a file of files.json is named by its key there, which the rewrite below renames: no names entry to add
+        if (fileStart.has(old)) { ops.push({ kind: 'rename', address, bank, old, name: e.new, index: i, file: true }); return; }
         ops.push({ kind: 'add', address, bank, old, name: e.new, index: i });
     });
 
@@ -447,6 +465,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
     const newBanks: number[] = [];
     const changedNames = new Set<number>();
     for (const o of ops) {
+        if (o.file) continue;
         if (o.kind === 'add' || o.kind === 'rename') {
             if (!nameBanks.has(o.bank)) { nameBanks.set(o.bank, {}); newBanks.push(o.bank); }
             nameBanks.get(o.bank)![String(o.address)] = o.name;
@@ -610,7 +629,7 @@ export function applyNames(project: Project, specPath: string, options: NamesOpt
         if (o.kind === 'unchanged') continue;
         console.log(o.kind === 'remove'
             ? `  drop   ${bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old}`
-            : `  ${o.kind.padEnd(6)} ${bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old ?? '(new)'} -> ${o.name}`);
+            : `  ${o.kind.padEnd(6)} ${o.file ? 'files.json ' : bankFileName(o.bank)} ${String(o.address).padStart(8)}  ${o.old ?? '(new)'} -> ${o.name}`);
     }
     for (const [f, n] of perFile.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} ref  ${f}`);
     for (const [f, n] of docsKept.sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${String(n).padStart(5)} kept ${f} (the main region has this label too, and the docs mean that one: change by hand what means this region)`);

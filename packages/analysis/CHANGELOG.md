@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 (2026-12-31)
+
+- `names` renames a file of files.json by its name, also one that the extract never prints as a label
+- `metrics` and `port` treat an immediate operand written `#$&label` as an address of two bytes, so a routine of a second region that differs from its base only there counts as the same
+- Documented keeps counting a record or table entry through its documented parent when it gets a name of its own
+
 ## 0.9.0 (2026-12-30)
 
 - `show` prints the routine, table or label at a name, file offset or CPU address, with its block and part notes, from the extract; it says why when a place is not in the extract yet

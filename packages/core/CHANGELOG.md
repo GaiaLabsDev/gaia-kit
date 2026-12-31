@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1 (2026-12-31)
+
+- A labels.json value `"$XX"` or `""` on an absolute operand names the label at that address in bank XX (or the bank of the code) instead of the start of the bank
+
 ## 1.5.0 (2026-12-30)
 
 - A game's code module may export `scenes`, and `readScenes`, `runScripts`, `scenesOf` and `scenesWith` give the scenes of a ROM from it: what each loads, where it lands, and its display registers

@@ -298,7 +298,8 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
     // a stub counts with the pieces (`through.pieces`): a code piece that rests on the documentation of another routine
     const throughParent = (i: number) => inSpan(i) || throughStub(i);
     // blazer-F4: a leaf of an explained data table, by the same rule as Named
-    const leaves = namedThroughParent(map, units, tree, explained, generated);
+    // terranigma-F12 (User decision 2026-12-30): a leaf with a name of its own counts too, so that naming it never lowers Documented
+    const leaves = namedThroughParent(map, units, tree, explained, () => true);
     // terranigma-F6: every reference from data units of one explained data part
     const fromOf = (i: number) => [...callers.get(list[i].asmKey!) ?? []].map(from => placeOf.get(from));
     const throughTable = (i: number) => {
@@ -327,10 +328,11 @@ export function measureDocumented({ map, units, tree, partNotes, blockNotes, com
         if (rules[i] !== undefined || p.asmKey === null || p.code || p.file || !missed[i].note || missed[i].name || !isText(i)) continue;
         if (fromOf(i).some(at => at !== undefined && at !== i && documentedBefore[at])) rules[i] = 'texts';
     }
-    // brainlord-F15/F16: a record with a generated name that only documented data units reach (frames of an animation, the
-    // lists of a map entry). Once, after the rules above: what counts this way is never the parent of another
+    // brainlord-F15/F16: a record that only documented data units reach (frames of an animation, the lists of a map entry).
+    // terranigma-F12 (User decision 2026-12-30): also one with a name of its own, so that naming it never lowers Documented.
+    // Once, after the rules above: what counts this way is never the parent of another
     for (const [i, p] of list.entries()) {
-        if (rules[i] !== undefined || p.asmKey === null || p.code || p.file || !missed[i].note || !missed[i].name || isText(i)) continue;
+        if (rules[i] !== undefined || p.asmKey === null || p.code || p.file || !missed[i].note || isText(i)) continue;
         const from = fromOf(i);
         if (from.length && from.every(at => at !== undefined && at !== i && !list[at].code && documentedBefore[at])) rules[i] = 'parents';
     }
