@@ -2,7 +2,7 @@ import { RomDataReader } from './reader';
 import { ReferenceManager } from './references';
 import { RomProcessingConstants } from '../../types/constants';
 import type { BlockReader } from './blocks';
-import { Address, AddressType } from '../../types/addressing';
+import { Address, AddressType, MemoryMapMode } from '../../types/addressing';
 import { indexOfAny, LocationWrapper } from '../..';
 
 /**
@@ -64,7 +64,7 @@ export class TransformProcessor {
     let snes : number | undefined;
 
     if (transform === '' || transform[0] === '$') {
-      const offset = operand && 'value' in operand ? operand['value'] : operand as number;
+      const offset = this.operandWord(operand);
       const bank = transform[0] === '$' 
         ? parseInt(transform.substring(1), 16) 
         : Address.resolveBank(this._romDataReader.position, this._blockReader._root.config.memoryMode);
@@ -85,6 +85,20 @@ export class TransformProcessor {
     }
 
     return loc !== undefined ? new LocationWrapper(loc, type, snes) : transform;
+  }
+
+  /**
+   * The 16-bit number an operand holds, for `""` and `"$XX"`: the value of an immediate, or of an absolute operand, which the
+   * reader has already made a location in the data bank it assumed (a LocationWrapper). Its low 16 bits are the
+   * operand as encoded (in LoROM the low 15, with bit 15 set: a ROM address of a LoROM bank), so the entry's bank
+   * replaces only that assumption (dkc-F12).
+   */
+  private operandWord(operand: any): number {
+    if (operand instanceof LocationWrapper) {
+      if (operand.snes !== undefined) return operand.snes & 0xFFFF;
+      return this._blockReader._root.config.memoryMode === MemoryMapMode.Lo ? (operand.location & 0x7FFF) | 0x8000 : operand.location & 0xFFFF;
+    }
+    return operand && typeof operand === 'object' && 'value' in operand ? operand['value'] : operand as number;
   }
 
   private cleanTransformName(transform: string): string {

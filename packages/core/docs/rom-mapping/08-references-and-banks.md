@@ -40,7 +40,7 @@ Tells core how to read **one** operand. The key is the decimal file offset of th
 | Value | Operand | Meaning |
 |---|---|---|
 | `""` | 2 bytes | Address in the bank of this code |
-| `"$C3"` | 2 bytes | Address in bank `$C3` (hex) |
+| `"$C3"` | 2 bytes | Address in bank `$C3` (hex): the operand's own 16 bits in that bank. Any mirror of the bank names the same place (`"$36"`, `"$B6"`, `"$F6"` in HiROM) |
 | `"$7E"`, `"$7F"` | 2 bytes | Address in work RAM: printed by its name in mnemonics.json (`LDX #$S_bg1Scroll`, with `!S_bg1Scroll 8188` in the file), or as the number when it has none |
 | `"^0A8000"` | 1 byte | Bank of file offset `0x0A8000` |
 | `"*0A8000"` | 2 bytes | The same, as a word |
@@ -48,7 +48,9 @@ Tells core how to read **one** operand. The key is the decimal file offset of th
 | `">0A8000"` | 1 byte | High byte (bits 8-15) of that address |
 | Any other text, such as `"#$0000"` | | Written as it is |
 
-`^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address. The form also sets the size of the operand: `^`, `<` and `>` write 1 byte, `*`, `""` and `$XX` 2. An immediate of A, X or Y has 2 bytes where M or X is 0, so the bank of a label in a 16-bit `LDA #$00E5` is `"*252DC4"`, not `"^252DC4"` (that one shifts every byte after it). The `blocks` dry run refuses an entry of the wrong size and names the instruction, its operand and the form to write. It also refuses a sigil before a number that is no label name (`"&252DC4"`, which core would write as `#`^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address.252DC4`): `&` takes a label name (`"&part+N"`); for a file offset write `""` or `"$XX"` for the address, `^` or `*` for its bank.
+`^`, `*`, `<` and `>` need exactly six hex digits, and these are a **file offset**, not a SNES address. The form also sets the size of the operand: `^`, `<` and `>` write 1 byte, `*`, `""` and `$XX` 2. An immediate of A, X or Y has 2 bytes where M or X is 0, so the bank of a label in a 16-bit `LDA #$00E5` is `"*252DC4"`, not `"^252DC4"` (that one shifts every byte after it). The `blocks` dry run refuses an entry of the wrong size and names the instruction, its operand and the form to write. It also refuses a sigil before a number that is no label name (`"&252DC4"`, which core would write as `#$252DC4`): `&` takes a label name (`"&part+N"`); for a file offset write `""` or `"$XX"` for the address, `^` or `*` for its bank.
+
+`""` and `"$XX"` work the same on an immediate (`LDA #$A0A8`) and on an absolute operand (`LDA $A0A8,Y`): the operand keeps its 16 bits and the entry gives the bank, in place of the data bank that core assumed. `LDA $A0A8,Y` with `"$F6"` prints `LDA A `PEA` with an entry reads its word as the address itselfbyte_36A0A8,Y` (HiROM, file offset 0x36A0A8). Before 2026-12-30 an absolute operand with such an entry printed the start of the bank (`A `PEA` with an entry reads its word as the address itselfchunk_360000...`) and the rebuild wrote `00 00` (dkc-F12); the label written as it is (`"&byte_36A0A8"`) worked then and still does.
 
 A `PEA` with an entry reads its word as the address itself, as a 16-bit immediate: `""` gives `PEA $&map_layer_palette_init`. Without an entry core reads a `PEA` of a ROM address as a return address that an `RTS` or `RTL` goes on at (`PEA $&label-1`), and notes code there. So give an entry to every `PEA` that pushes the address of data, such as the source of a copy.
 
