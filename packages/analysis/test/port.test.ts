@@ -166,6 +166,18 @@ test('port cuts a unit of another type out of a struct part, not out of a table 
     assert.match(item.detail, /inside table \(&Code\), but it is a table of other entries/);
 });
 
+test('brainlord-R7: an immediate label in the form #$&label masks both bytes, #$^label one', () => {
+    const ops: Opcodes = Array(256).fill(0);
+    Object.assign(ops, { 0xA9: 'm', 0xC2: 1, 0x6B: 0 });
+    // REP #$20 ; LDA #$&loc_02D95D ; SEP... (8-bit: LDA #$^loc_02D95D) ; RTL
+    const code = [0xC2, 0x20, 0xA9, 0x5D, 0xD9, 0xA9, 0x02, 0x6B], r = Uint8Array.from(code);
+    const dir = mkdtempSync(join(tmpdir(), 'port-immediate-'));
+    try {
+        writeFileSync(join(dir, 'a.asm'), ['R {', '    REP #$20 ; {0}', '    LDA #$&loc_02D95D ; {2}', '    LDA #$^loc_02D95D ; {5}', '    RTL ; {7}', '}'].join('\n'));
+        assert.deepEqual([...addressMask(dir, r, ops, { everyOperand: true })], [0, 0, 0, 1, 1, 0, 1, 0]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('D3: with everyOperand the mask sets every operand aside but immediate constants, from the tagged extract', () => {
     const ops: Opcodes = Array(256).fill(0);
     Object.assign(ops, { 0xA9: 'm', 0xC2: 1, 0xE6: 1, 0xD0: 1, 0x8D: 2, 0x6B: 0 });
