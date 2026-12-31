@@ -25,6 +25,7 @@ import { runPort } from './port/port.ts';
 import { runAudio } from './audio/audio.ts';
 import { runRender } from './render/render.ts';
 import { runQuery } from './query/query.ts';
+import { runLabels } from './query/labels.ts';
 
 type Values = Record<string, string | boolean | undefined>;
 interface Command {
@@ -178,6 +179,12 @@ const COMMANDS: Record<string, Command> = {
             if (!args.length || (top !== undefined && (!Number.isInteger(top) || top < 1))) return null;
             return runQuery(project, 'refs', args, { raw: v.raw === true, top, json: v.json === true });
         },
+    },
+    labels: {
+        usage: 'labels [--notes] [--out=<path>]',
+        summary: 'write the names, RAM names and comments of the region as one file for an emulator or a viewer (writes only that file)',
+        options: { notes: flag, out: text },
+        run(project, args, v) { return args.length ? null : runLabels(project, { out: str(v.out), notes: v.notes === true }); },
     },
     audio: {
         usage: 'audio [<file>...] [--out=<folder>]',
