@@ -4,6 +4,10 @@ What changed in the tools that an agent who maps a game should know, newest firs
 
 This is not the release changelog (`CHANGELOG.md`): an entry is written in the commit that makes the change, so it is here as soon as User builds the tools, before any release. Format of an entry: AGENTS.md of gaia-kit, "Requests".
 
+## 2026-12-31 · metrics, render, views
+`metrics` lists **Lumps**: stored (not packed) files that are probably several things in one range. Two signs: a file that reads as `Palette` and is longer than 512 bytes, and a file that references land inside (`@file+$800`, or a name of the map in its range). They are a warning and still count as verified; a later version counts them as not verified. Cut such a file (`blocks`, `file-tail`), give a table of palettes `"colors": <colours of one palette>` in its `bgr555` view, or record a review when code takes slices of one sheet. Two view parameters are new, and need the core release after 1.6.0: `colors` of `bgr555`, and `palette` with `row` of `snes-planar`, which say where the colours of a sheet are that no scene loads; `render` uses them when the call has no `--palette`. Core guide 10, "Views" and "Lumps".
+Run: `npm run metrics <game> <region>`. Expect: a line `Lumps  <n>  stored files that are probably several things ...` and the list `Lumps:` with each file and why, or neither when the region has none (iog us has 2, rs1 jp 13).
+
 ## 2026-12-31 · scenes
 The map viewer opens a game at one of three levels, and each follows from the map: nothing, each file with a view alone, or scenes (guide 20, "What a game needs for the map viewer"). For a scenes export, two things are new: a display step may carry `after`, a label to go on behind once the script has ended (a game that writes that jump before the loads of the scene itself), and a display may say `swapped` (the game shows layer 2 on BG1).
 Run: nothing, unless you write or change `types/scenes.mjs`; then `npm run test:check` in gaia-games. Expect: `test/scenes.test.mjs` passes.

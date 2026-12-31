@@ -1036,6 +1036,25 @@ describe('raw blocks with references inside', () => {
         assert.deepEqual(found([unit('a', ['  LDA loops,Y', '  LDA loops+1,Y', '  LDA loops+3,Y'])]), [['loops', 1, [3]]]);
     });
 
+    test('lumps: a stored palette file over 512 bytes, and a stored file that references land inside', async () => {
+        const { fileLumps, lumpLine } = await import('../src/metrics/lumps.ts');
+        const files = { g: { '': {
+            bank: { start: 0x1000, end: 0x1400, type: 'Palette' }, table: { start: 0x1400, end: 0x1800, type: 'Palette', view: { codec: 'bgr555', colors: 16 } },
+            one: { start: 0x1800, end: 0x1A00, type: 'Palette' }, sheet: { start: 0x2000, end: 0x3000, type: 'Raw' }, whole: { start: 0x3000, end: 0x3400, type: 'Raw' },
+            packed: { start: 0x4000, end: 0x4800, type: 'Packed' }, blob: { start: 0x5000, end: 0x5800, type: 'Unknown' }, gap: { start: 0x5800, end: 0x6000, type: 'Filler' },
+        } } };
+        const fileTypes = { Palette: { type: 'Palette' }, Raw: { type: 'Bitmap' }, Packed: { type: 'Palette', compressed: true }, Unknown: { type: 'Binary' }, Filler: { type: 'Filler' } };
+        const map = buildMap(input({ size: 0x8000, blocks: { g: { code: { start: 0, end: 0x100, type: 'Code' } } }, files, fileTypes } as any));
+        const unit = (label: string, body: string[]) => ({ label, kind: 'code', fileName: 'f', leading: [], body: [label, ...body], subLabels: [], instructions: body.length, commented: 0 });
+        // sheet+$800 twice and a name of the map inside it; whole is only read from its start; code_002100 is a generated name, which says nothing about a file
+        const units = [unit('main', ['  LDA #&sheet+800', '  LDA @sheet+$800', '  LDA #&inside', '  LDA @whole', '  LDA @packed+10', '  LDA @table+20', '  JSR code_003100', '  LDA @blob+4', '  LDA @gap+4'])];
+        const tree = { root: '', files: new Map([['f', { name: 'f', rel: 'f.asm', group: 'g', scene: '', includes: [], units, lines: 0, hasBlockNoteText: false, bank: 0, oddLines: [] }]]), labels: new Map([['code_003100', { file: 'f', top: 'code_003100', sub: false, kind: 'code' }]]), refs: [], duplicates: new Map() } as any;
+        const lumps = fileLumps(tree, map, new Map([['inside', 0x2400]]), files, fileTypes);
+        assert.deepEqual(lumps.map(l => [l.name, l.why, l.bytes, l.refs ?? null, l.offsets ?? null]), [['sheet', 'inner', 0x1000, 3, 2], ['bank', 'palette', 0x400, null, null]]);
+        assert.match(lumpLine(lumps[0]), /3 reference\(s\) land inside at 2 place\(s\)/);
+        assert.match(lumpLine(lumps[1]), /"colors"/);
+    });
+
     test('a bare array counts as mapped with a name of its own, a note above the floor and nothing read inside it', async () => {
         const { explainedArrays, mappedOf: _m } = await import('../src/metrics/metrics.ts');
         const map = buildMap(input({ blocks: { g: { sine_table: { start: 0x100, end: 0x200, type: 'Word' }, word_000200: { start: 0x200, end: 0x300, type: 'Word' }, stats: { start: 0x300, end: 0x400, type: 'Word' }, thin: { start: 0x400, end: 0x500, type: 'Word' } } } }));

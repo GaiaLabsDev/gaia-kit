@@ -39,14 +39,18 @@ export function strideOf(offsets: readonly number[]): number | null {
     return distances >= STRIDE_MIN && n / distances >= STRIDE_SHARE ? best : null;
 }
 
-/** `offsets`: label to file offset for labels whose name does not tell it; a generated name (`binary_0A1B2C`) tells it */
-export function innerReferences(tree: AsmTree, map: RomMap, offsets: ReadonlyMap<string, number>): InnerReferences[] {
+/**
+ * `offsets`: label to file offset for labels whose name does not tell it; a generated name (`binary_0A1B2C`) tells it.
+ * @param among the blocks to look into, in place of the raw blocks of the map
+ * @param guess false: only labels of `offsets` count, not the address a generated name ends with (for files, which hold no labels of the asm)
+ */
+export function innerReferences(tree: AsmTree, map: RomMap, offsets: ReadonlyMap<string, number>, among: readonly RawBlock[] = map.rawBlocks.filter(b => b.kind !== 'opaque'), guess = true): InnerReferences[] {
     // by the owner of each byte: a raw part can hold typed entries of types.json, whose bytes are not its own
-    const blocks = map.rawBlocks.filter(b => b.kind !== 'opaque').map(b => ({ ...b, refs: 0, all: new Set<number>(), field: new Set<number>(), label: new Set<number>() }));
+    const blocks = among.map(b => ({ ...b, refs: 0, all: new Set<number>(), field: new Set<number>(), label: new Set<number>() }));
     if (!blocks.length) return [];
     const byEntry = new Map(blocks.map(b => [`${b.name}@${b.at}`, b]));
     const inside = (at: number) => { const o = at >= 0 && at < map.owner.length ? map.owner[at] : 0, e = o ? map.entries[o - 1] : null; return e ? byEntry.get(`${e.name}@${e.start}`) ?? null : null; };
-    const offsetOf = (label: string): number | undefined => offsets.get(label) ?? (/_([0-9A-F]{6})$/.test(label) ? parseInt(label.slice(-6), 16) : undefined);
+    const offsetOf = (label: string): number | undefined => offsets.get(label) ?? (guess && /_([0-9A-F]{6})$/.test(label) ? parseInt(label.slice(-6), 16) : undefined);
     for (const file of tree.files.values()) for (const unit of file.units) {
         // in a text, words are no labels: only a pointer in a command (`[JMP:&label]`) refers
         const text = /^\s*[^\s\w[<#$&@^*%!-]/.test(unit.body[0].slice(unit.label.length));
