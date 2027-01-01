@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0 (2027-01-01)
+
+- **Changed:** the bytes of a lump, a stored file that is probably several things, count as not verified in Accuracy
+
 ## 0.11.0 (2027-01-01)
 
 - `metrics` lists stored files that are probably several things in one range: palette files longer than all colours of the console, and files that references land inside

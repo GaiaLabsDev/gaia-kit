@@ -1053,6 +1053,11 @@ describe('raw blocks with references inside', () => {
         assert.deepEqual(lumps.map(l => [l.name, l.why, l.bytes, l.refs ?? null, l.offsets ?? null]), [['sheet', 'inner', 0x1000, 3, 2], ['bank', 'palette', 0x400, null, null]]);
         assert.match(lumpLine(lumps[0]), /3 reference\(s\) land inside at 2 place\(s\)/);
         assert.match(lumpLine(lumps[1]), /"colors"/);
+        // their bytes count as not verified, whatever verified them; a dispute stays, and so does what lies outside
+        const { unverifyLumps } = await import('../src/metrics/lumps.ts'), { NOTHING, REFERENCE, REVIEW, TWIN, DISPUTED } = await import('../src/metrics/evidence.ts');
+        const state = [REFERENCE, REFERENCE, REVIEW, TWIN, DISPUTED, NOTHING, REFERENCE];
+        unverifyLumps(state, [{ at: 1, bytes: 5 }]);
+        assert.deepEqual(state, [REFERENCE, NOTHING, NOTHING, NOTHING, DISPUTED, NOTHING, REFERENCE]);
     });
 
     test('a bare array counts as mapped with a name of its own, a note above the floor and nothing read inside it', async () => {

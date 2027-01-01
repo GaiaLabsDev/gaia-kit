@@ -135,7 +135,7 @@ A packed file proves its own end: its codec stops there. A file that is stored a
 | A file that reads as `Palette` and is longer than 512 bytes | The console has 256 colours. The file is a table of palettes | Find the loader: it copies a fixed number of colours from `file + n x size`. Either cut the file at each palette (`blocks`, `file-tail`), or keep the table and give its view `"colors": <colours of one palette>` |
 | References land inside the file (`@file+$800`, or a name of the map inside its range) | What they point at is loaded on its own: a file of its own | Cut the file there and name the pieces. When the code reads slices of one sheet (a DMA of a few tiles from a sprite page), it is one file: say so in a review (`npm run review`) |
 
-Lumps are a warning today and still count as verified. A later version of the tools counts them as not verified, like bare arrays, so settle them before M6. The size alone says little: a sheet of `` bytes or a sample of 40 KB is usual, a palette of 4 KB is not.
+The bytes of a lump count as not verified in Accuracy, like bare arrays, until it is settled. The size alone says little: a sheet of 16 KB or a sample of 40 KB is usual, a palette of 4 KB is not.
 
 | Format | Size check |
 |---|---|
