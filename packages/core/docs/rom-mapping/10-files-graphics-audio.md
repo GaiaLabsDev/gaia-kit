@@ -83,10 +83,10 @@ A view says how to read the bytes of a file as pixels, colours, map cells, sprit
 
 | Codec | Reads | Parameters (default) |
 |---|---|---|
-| `snes-planar` | 8 x 8 tiles in bit planes | `bpp` 1 to 8 (4), `width` of the sheet in tiles (16), `block` |
+| `snes-planar` | 8 x 8 tiles in bit planes | `bpp` 1 to 8 (4), `width` of the sheet in tiles (16), `block`; `palette` and `row`: where its colours are, when no scene says it |
 | `mode7-tiles` | 8 x 8 tiles of Mode 7, a byte per pixel | `width` (16), `block` |
 | `mode7-map` | Map of Mode 7, a byte per cell | `width` in cells (128), `block` |
-| `bgr555` | Colours of 2 bytes | |
+| `bgr555` | Colours of 2 bytes | `colors`: colours of one palette, when the file is a table of palettes |
 | `snes-tilemap` | Tile map entries of the PPU, 2 bytes: tile, palette, flips, priority | `width` in cells (32), `block` |
 | `snes-brr` | One sample of the sound chip | `loop`: bytes from the start of the sample to the block where it repeats; `rate`: values a second (32000) |
 | `sprite-frames` | Which tiles make up the figures of a sprite sheet, as the Quintet games store it. It only reads | `base`: added to all offsets (0); `step`: bytes in a step of an animation (4); `head`: bytes of a frame in front of the count (12); `count`: bytes of the count (1); `piece`: 7 or 5 bytes (7); `frames`: words at the end of the table that lead to frames, not animations (0) |
@@ -96,6 +96,8 @@ A view says how to read the bytes of a file as pixels, colours, map cells, sprit
 - The codec gets the file as it is extracted: unpacked.
 - `snes-brr` needs `"skip": 2` when the file keeps a size word in front. A type with `"header": -2` does not keep it, and needs none. The codec refuses a file whose end mark is not in its last block: the `skip` is wrong, or the file is not one sample. `loop` is for a single file: the second word minus the first word of its entry in the sample directory, always a multiple of 9. Without it a program knows that the sample repeats, but not from where. The view then also holds the sound as the console plays it: on the chip the repeated part sounds different on its first passes, in 31 of 38 samples of Illusion of Gaia.
 - `sprite-frames`: the file starts with a table of words, one for each animation. The first word minus the size of the table is `base`. An animation is a list of steps up to `$FFFF`; the last word of a step leads to a frame. Illusion of Gaia: `"base": 16384`; Soul Blazer: `"base": 14336, "step": 8, "count": 2`; Robotrek: no parameters; Terranigma (PackedActor): `"head": 16, "frames": 1`. With a wrong one it says at which offset it got lost. A table may end with a word that leads to a frame: when that frame is the first one the steps show, it needs nothing; when it stands in front of them, the codec reads it as an animation and stops with `the frame at <n> leads to <m>`, and `"frames": 1` reads it as a frame. Such frames come after those of the animations in the view.
+- `palette` and `row` of `snes-planar` are a hint, and change no pixel: `{ "codec": "snes-planar", "palette": "pal_player", "row": 2 }` says that the sheet is drawn with row 2 (colours 32 to 47 at 4 bpp) of the file `pal_player`. Give it to a sheet that code sends to VRAM by itself (player and effect sprites, menus, fonts), so that no scene loads it together with its colours; in Illusion of Gaia that is 5 of 49 sprite sheets. A sheet that a scene loads needs none: the scene knows its palettes, also when the tiles of one sheet use several rows ([20](20-scenes.md)). Whether tiles are sprites or background is not a property of the file either: the command that loads them decides it, so there is no file type for sprite tiles. `render` uses the hint when the call names no `--palette`.
+- `colors` of `bgr555`: `{ "codec": "bgr555", "colors": 16 }` says that the file is a table of palettes of 16 colours each, which the game picks from by number. Without it a file is one palette, and one longer than 512 bytes (all 256 colours of the console) is a [lump](#lumps).
 - 3 `bpp` is 16 bytes of planes 0 and 1, then 8 bytes of plane 2, as games store tiles that they widen to 4.
 - Find the number of bits with your eyes: with the wrong one, letters come out doubled or in stripes. Vertical stripes in every setting mean Mode 7 pixels.
 
@@ -123,6 +125,17 @@ Set the view of a type with `json`, and that of a single file with `blocks`:
 - **Gaps** between known files are the next candidates.
 
 Take the end from the loader's size or from the format, not from the start of the next asset. Bytes between are separate data: RS1 had extra bytes behind a world map, split off with `file-tail`.
+
+### Lumps
+
+A packed file proves its own end: its codec stops there. A file that is stored as it is proves nothing, and one pointer to its start verifies every byte up to the end the map gives it. `npm run metrics <game> <region>` therefore lists **Lumps**: stored files that are probably several things in one range.
+
+| Sign | What it means | What to do |
+|---|---|---|
+| A file that reads as `Palette` and is longer than 512 bytes | The console has 256 colours. The file is a table of palettes | Find the loader: it copies a fixed number of colours from `file + n x size`. Either cut the file at each palette (`blocks`, `file-tail`), or keep the table and give its view `"colors": <colours of one palette>` |
+| References land inside the file (`@file+$800`, or a name of the map inside its range) | What they point at is loaded on its own: a file of its own | Cut the file there and name the pieces. When the code reads slices of one sheet (a DMA of a few tiles from a sprite page), it is one file: say so in a review (`npm run review`) |
+
+Lumps are a warning today and still count as verified. A later version of the tools counts them as not verified, like bare arrays, so settle them before M6. The size alone says little: a sheet of `` bytes or a sample of 40 KB is usual, a palette of 4 KB is not.
 
 | Format | Size check |
 |---|---|

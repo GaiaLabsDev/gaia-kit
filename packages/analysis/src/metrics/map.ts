@@ -76,7 +76,8 @@ export interface RomMap {
     rawBlocks: RawBlock[];
 }
 
-export interface RawBlock { name: string; at: number; bytes: number; type: string; kind: 'binary' | 'opaque' | 'array' }
+/** `file`: no raw block of the map, a stored file that lumps.ts looks into */
+export interface RawBlock { name: string; at: number; bytes: number; type: string; kind: 'binary' | 'opaque' | 'array' | 'file' }
 
 /** From this many bytes of its own an entry of raw bytes is a block: a bare Byte or Word array no longer counts as mapped, and the gate counts it */
 export const RAW_ARRAY_MIN = 64;

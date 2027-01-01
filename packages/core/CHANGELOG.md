@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0 (2027-01-01)
+
+- The `snes-planar` view takes `palette` and `row`, which say where the colours of a sheet are, and `bgr555` takes `colors` for a file that is a table of palettes
+
 ## 1.6.0 (2026-12-31)
 
 - A display step of a scenes export may name a label to go on behind when the script has ended (`after`), and a display may say that the game shows layer 2 on BG1 (`swapped`)

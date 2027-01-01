@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0 (2027-01-01)
+
+- `metrics` lists stored files that are probably several things in one range: palette files longer than all colours of the console, and files that references land inside
+- `labels` writes the names, RAM names and comments of a region as one JSON file for an emulator or a viewer
+- `render` colours a sheet with the palette its view names when the call gives no `--palette`
+
 ## 0.10.0 (2026-12-31)
 
 - `names` renames a file of files.json by its name, also one that the extract never prints as a label

@@ -22,6 +22,11 @@ export interface IndexedImageView extends ViewBase {
   pixels: Uint8Array;
   /** The sheet may end with room for more tiles than there are: `count` is how many are real */
   tile: { width: number; height: number; count: number };
+  /**
+   * Where the colours come from when nothing else says it (`palette` and `row` of the view spec): the name of a palette
+   * file and the row of 2^bpp colours in it. A hint for a program that shows the sheet; a scene that loads it knows better
+   */
+  colors?: { palette: string; row: number };
 }
 
 export interface PaletteView extends ViewBase {
@@ -30,6 +35,8 @@ export interface PaletteView extends ViewBase {
   colors: Uint16Array;
   /** Red, green, blue of each colour, 0 to 255, for display. An encoder reads `colors`, not this */
   rgb: Uint8Array;
+  /** Colours of one palette, when the file is a table of palettes (`colors` of the view spec) */
+  perPalette?: number;
 }
 
 /** Bits of `TilemapView.flags` */

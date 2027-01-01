@@ -100,7 +100,7 @@ npm run feedback <game> -- kit F<n> <answer> "<what you did or will do>"
 
 An entry about slow tools: run `npm run timings <game>` in your linked worktree on the gate of that region, and answer with the steps that take the time, not with a guess.
 
-Answer a concern like any other entry: what you can settle, settle; what needs User, `user` with the question. Name every entry under "For User" in your final answer to User. A `pitfall` that two games report is a guide page to repair at the place the agent was reading, or a check. Never answer by changing the entry's text.
+Answer a concern like any other entry: what you can settle, settle; what needs User, `user` with the question. Name every entry under "For User" in your final answer to User. A `pitfall` that two games report is a guide page to repair at the place the agent was reading, or a check. Since 2026-12-31 a commit with `--corrects` writes a `pitfall` by itself (topic `correction`): what was wrong in work already committed, and how it was found. Read them as a list of where the map of a game has been wrong before; answer one only when a tool or a guide page led to the mistake. Never answer by changing the entry's text.
 
 ### Requests for GaiaMesen
 
@@ -123,13 +123,15 @@ Write the verdict as a `Kit (<date>, <status>):` line before you write code. Mos
 4. **Search** the [existing features](packages/core/docs/rom-mapping/13-core-changes-and-regression.md#before-you-ask-for-a-feature), [the commands](packages/analysis/AGENTS.md) and `CHANGES.md`. Found: `{declined}`, with the command or setting to use.
 5. **Look for a duplicate** among the open requests of the other games, and the branches that `npm start` lists.
 6. **Find the smallest change that also serves the next game.** A fix of a rule before an option for one ROM.
-7. **Classify the risk**, which decides who says yes and what you test:
+7. **A new check, warning or rule of a number: measure every game with it first.** Run it over all regions in your linked worktree and read what it names in `iog us`, the best-mapped region: what it flags there must be wrong in the map, or the rule is wrong. A flat size limit for files flagged 9 right files of iog us and missed the palettes it was meant for; the rule that became `Lumps` flags 2 (2026-12-31). Write the counts per game in the `Kit` line or the hand-over. A rule that takes bytes out of a number starts as a warning for one release, and counts only after User says so.
+8. **Classify the risk**, which decides who says yes and what you test:
 
 | Class | For example | Who decides | Test |
 |---|---|---|---|
 | Guide only | A page that is wrong or missing, a command that works as built | You | Run the commands the page quotes |
 | A command's output | A new `blocks` operation, a clearer error, `census` names | You | `npm test` here, and gaia-games `npm test` with your build |
 | What a command writes to a map | `names`, `merge`, `blocks` or `json` writing other files | You | Also the asker's dry run before and after |
+| What a number counts | Bytes that no longer count as mapped or verified, a new threshold of a milestone | User, one yes per change: `{needs-user}`. As a warning first: you | Also the numbers of every region before and after |
 | What core extracts or builds | A new key in `overrides.json`, bank limits of the packer | User, one yes per change: `{needs-user}` | Also every finished region byte-exact |
 
 A game whose test passed before and fails with the change: the change is wrong, or must be opt-in. Never loosen a check to make a request fit.
