@@ -1,5 +1,5 @@
 /**
- * Files that are probably several things in one range ("lumps"): a warning, not a number of the accuracy yet.
+ * Files that are probably several things in one range ("lumps"): their bytes count as not verified (metrics.ts).
  *
  * A packed file proves its own end: its codec stops there (files.ts). A file that is stored as it is proves nothing: one
  * pointer to its start verifies every byte up to wherever the map says it ends. Two signs say that such a range holds more
@@ -11,6 +11,7 @@
  *   (metrics.ts): code may take slices of one sheet.
  */
 import type { AsmTree } from '../lib/asm-index.ts';
+import { DISPUTED, NOTHING } from './evidence.ts';
 import { innerReferences } from './inner-refs.ts';
 import { isFiller, isRawType } from './map.ts';
 import type { RawBlock, RomMap } from './map.ts';
@@ -45,6 +46,11 @@ export function fileLumps(tree: AsmTree, map: RomMap, offsets: ReadonlyMap<strin
     // a table of palettes is read by entry: `+N` is expected there. Only names the map gives count: a file holds no labels of the asm
     for (const b of innerReferences(tree, map, withFiles, stored.filter(f => !named.has(f.name) && !f.table), false)) lumps.push({ name: b.name, at: b.at, bytes: b.bytes, type: b.type, why: 'inner', refs: b.refs, offsets: b.offsets, stride: b.stride });
     return lumps.sort((a, b) => b.bytes - a.bytes || a.at - b.at);
+}
+
+/** Takes back what verified the bytes of each lump, also a twin; a dispute stays. @param state the evidence of each byte, changed in place */
+export function unverifyLumps(state: Uint8Array | number[], lumps: readonly Pick<FileLump, 'at' | 'bytes'>[]): void {
+    for (const l of lumps) for (let at = l.at; at < l.at + l.bytes; at++) if (state[at] !== DISPUTED) state[at] = NOTHING;
 }
 
 export const lumpLine = (l: FileLump): string => l.why === 'palette'

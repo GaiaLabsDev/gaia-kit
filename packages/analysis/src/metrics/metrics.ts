@@ -36,7 +36,7 @@ import { readTraces, traceFiles, tracesDir } from './trace.ts';
 import type { TraceRun } from './trace.ts';
 import { checkFillers } from './filler-check.ts';
 import { innerReferences } from './inner-refs.ts';
-import { LUMPS_MAX, PALETTE_MAX, fileLumps, lumpLine } from './lumps.ts';
+import { LUMPS_MAX, PALETTE_MAX, fileLumps, lumpLine, unverifyLumps } from './lumps.ts';
 import type { FileLump } from './lumps.ts';
 import { noteProblem } from '../audit/note-floor.ts';
 import type { InnerReferences } from './inner-refs.ts';
@@ -103,7 +103,7 @@ export interface MetricsReport {
     rawBlocks?: { min: number; count: number; bytes: number;
         /** Raw blocks (not opaque files) that references land inside, after their start: records, not an array (inner-refs.ts) */
         inner?: { count: number; bytes: number; refs: number } };
-    /** Stored files that are probably several things in one range (lumps.ts): a warning, they still count as verified. Reports before 2026-12-31 lack it */
+    /** Stored files that are probably several things in one range (lumps.ts): their bytes count as not verified since 2027-01-01. Reports before 2026-12-31 lack it */
     lumps?: { count: number; bytes: number; palettes: number; inner: number };
     /** `bytes` is the sum of the four `by` numbers. The accuracy is bytes / (mapped.bytes + opaque + arrays): `accuracyOf` */
     verified: { bytes: number; byTrace: number; byReference: number; byCheck: number; byReview: number; byTwin?: number; disputed: number };
@@ -476,6 +476,9 @@ export async function measureRegion(project: Project, options: MeasureOptions = 
     const { core } = project, { rom, sha1, tree, map, evidence, reviews, traces, executed, runs, textDelimiters, inner, lumps, explained, extractTypes: typedByExtract, generated, fileTypes, chains } = await span('evidence', () => evidenceOf(project, options));
     const twins = options.twin === false ? null : await span('twin evidence', () => twinEvidence(project, map, evidence.state, evidence.units)), twin = twins?.twin ?? null;
     const unverified = span('unverified units', () => evidence.unverified());
+    // a lump counts as not verified (User decision 2027-01-01): one pointer to its start proves nothing about where it ends.
+    // After the twins and the list above, so that no twin verifies it and it is listed once, under Lumps
+    unverifyLumps(evidence.state, lumps);
 
     // ---- bytes, by evidence and by group
     const by = [0, 0, 0, 0, 0, 0, 0], groups: Record<string, GroupMetrics> = {};
@@ -730,7 +733,7 @@ export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: bo
         ...(r.milestone ? [milestoneLine(r.milestone)] : []),
         `  Mapped     ${percent(r.mapped.bytes, r.mapped.of).padStart(7)}  ${r.mapped.bytes} of ${r.mapped.of} bytes have a type that says what they are; ${r.mapped.binary} are Binary${r.mapped.opaque ? `, ${r.mapped.opaque} in files whose type reads as Binary` : ''}${r.mapped.arrays ? `, ${r.mapped.arrays} in bare Byte or Word arrays of ${r.rawBlocks?.min ?? RAW_ARRAY_MIN} bytes or more` : ''}`,
         ...(r.rawBlocks?.count ? [`  Raw blocks ${String(r.rawBlocks.count).padStart(7)}  entries of ${r.rawBlocks.min} bytes or more that print as hex or as bare numbers, ${r.rawBlocks.bytes} bytes${r.rawBlocks.inner?.count ? `; ${r.rawBlocks.inner.count} of them have ${r.rawBlocks.inner.refs} references inside` : ''}. A finished region has none`] : []),
-        ...(r.lumps?.count ? [`  Lumps      ${String(r.lumps.count).padStart(7)}  stored files that are probably several things, ${r.lumps.bytes} bytes: ${r.lumps.palettes} palette file(s) over ${PALETTE_MAX} bytes, ${r.lumps.inner} with references inside. A warning for now`] : []),
+        ...(r.lumps?.count ? [`  Lumps      ${String(r.lumps.count).padStart(7)}  stored files that are probably several things, ${r.lumps.bytes} bytes: ${r.lumps.palettes} palette file(s) over ${PALETTE_MAX} bytes, ${r.lumps.inner} with references inside. They count as not verified`] : []),
         `  Accuracy   ${percent(v.bytes, accuracyBase(r)).padStart(7)}  of those${r.mapped.opaque || r.mapped.arrays ? ' and the opaque files and bare arrays, which count as not verified' : ''}: ${v.byTrace} by a trace, ${v.byReference} by reference, ${v.byCheck} by their bytes, ${v.byReview} by review${v.byTwin ? `, ${v.byTwin} by the twin in ${(r.twin as { with: string }).with}` : ''}; ${v.disputed} disputed`,
         `  Named      ${percent(d.named.labels, d.named.of).padStart(7)}  ${d.named.labels} of ${d.named.of} labels${d.named.parts ? `; the ${d.named.of - d.named.labels} unnamed lie in ${d.named.parts} part(s), --unnamed lists them` : ''}${d.named.baseAddress ? `; ${d.named.baseAddress} count as unnamed because they are a name of ${(r.agreement as { with: string } | null)?.with ?? 'the base'} with this region's address added: give them the base name` : ''}`,
         ...(d.comments ? [`  Comments   ${percent(d.comments.own, d.comments.instructions).padStart(7)}  ${d.comments.own} of ${d.comments.instructions} instructions have a comment of their own${d.comments.twin !== undefined ? `; ${d.comments.twin} more (${percent(d.comments.twin, d.comments.instructions)}) have none here and one in the same routine of ${(r.twin as { with: string } | null)?.with ?? 'the base'}` : ''}`] : []),
@@ -763,7 +766,7 @@ export function printMetrics(r: MetricsReport, top = 10, options: { unnamed?: bo
     };
     list(`Raw blocks, the largest first: type them for what they are (a struct, code, text, a file type that says what it holds)`, (r.lists.rawBlocks ?? []).map(b => ({ name: `${b.name} ${b.type}`, at: b.at, bytes: b.bytes })), r.rawBlocks?.count ?? 0);
     list(`Raw blocks that references land inside: records, not an array. Fields are +N on its own label, members a reader uses; the code says the record size. Inner labels every N bytes: likely records of N bytes. Cut them there, or type the struct`, (r.lists.rawInner ?? []).map(b => ({ name: `${b.name} ${b.type}`, at: b.at, bytes: b.bytes, why: `${b.refs} reference${b.refs === 1 ? '' : 's'} to ${b.offsets} offset${b.offsets === 1 ? '' : 's'} inside${b.fields?.length ? `; fields ${b.fields.map(f => '+' + f.toString(16).toUpperCase()).join(' ')}: a record longer than the last` : ''}${b.stride ? `; inner labels every ${b.stride} bytes` : ''}` })), r.rawBlocks?.inner?.count ?? 0);
-    list(`Lumps: stored files that are probably several things. They still count as verified; a later version of the tools will not count them (core guide 10, "Lumps")`, (r.lists.lumps ?? []).map(l => ({ name: `${l.name} ${l.type}`, at: l.at, bytes: l.bytes, why: lumpLine(l) })), r.lumps?.count ?? 0);
+    list(`Lumps: stored files that are probably several things. They count as not verified until they are cut, get a view that says so, or are reviewed (core guide 10, "Lumps")`, (r.lists.lumps ?? []).map(l => ({ name: `${l.name} ${l.type}`, at: l.at, bytes: l.bytes, why: lumpLine(l) })), r.lumps?.count ?? 0);
     list('Disputed: the bytes speak against the type', r.lists.disputed);
     list('Reached, but the range does not fit the type', r.lists.unfit);
     list('Names that mean something else in the other region', r.lists.conflicts);
